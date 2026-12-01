@@ -59,6 +59,7 @@ final class Chips {
     /** Called from Glass on every keyboard show (InputView). */
     static void attach(final View root) {
         try {
+            if (chip == null && covered != null) uncover(false);   // never leave the toolbar hidden without a chip
             if (!(root instanceof ViewGroup) || !Prefs.b(root.getContext(), Prefs.SMART_CLIP)) return;
             host = (ViewGroup) root;
             if (cm == null) {
@@ -163,6 +164,17 @@ final class Chips {
         });
         chip = v;
         host.addView(v);
+        // the chip takes the toolbar row for itself: Gboard's icons and its own clipboard
+        // suggestion fade out underneath (they used to show through / overlap the chip)
+        View hdr = Glass.header(host);
+        if (hdr != null) {
+            covered = new java.lang.ref.WeakReference<>(hdr);
+            hdr.animate().cancel();
+            final View h0 = hdr;
+            hdr.animate().alpha(0f).setDuration(140).withEndAction(new Runnable() {
+                @Override public void run() { if (chip != null && covered != null && covered.get() == h0) h0.setVisibility(View.INVISIBLE); }
+            }).start();
+        }
         v.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
             @Override public void onLayoutChange(View x, int l, int t, int r, int b, int ol, int ot, int or, int ob) {
                 if (r - l == or - ol && b - t == ob - ot) return;
@@ -217,8 +229,21 @@ final class Chips {
         }
     }
 
+    private static java.lang.ref.WeakReference<View> covered;
+
+    /** Give the toolbar row back (always, even if the chip was already gone). */
+    private static void uncover(boolean animate) {
+        View h = covered != null ? covered.get() : null;
+        covered = null;
+        if (h == null) return;
+        h.animate().cancel();
+        h.setVisibility(View.VISIBLE);
+        if (animate) h.animate().alpha(1f).setDuration(200).start(); else h.setAlpha(1f);
+    }
+
     private static void hide(boolean animate) {
         if (host != null) host.removeCallbacks(HIDE);
+        uncover(animate);
         final TextView v = chip;
         chip = null;
         if (v == null || v.getParent() == null) return;

@@ -1,5 +1,7 @@
 # LiquidGboard
 
+[![Support on Ko-fi](https://img.shields.io/badge/Ko--fi-support%20the%20project-ff5e5b?logo=ko-fi&logoColor=white)](https://ko-fi.com/senthil27)
+
 **Gboard, rebuilt in liquid glass.** A patcher that turns your own copy of Gboard into a keyboard
 made of Honor MagicOS 11's real system liquid glass: every key is a lens that refracts the app
 behind it, presses swell and wobble under your finger like a drop of water, neighbouring keys
@@ -139,6 +141,12 @@ dictionary export / import works.
 
 **Is it safe?** No network permissions are added; the patches only change look, feel and flags.
 Read the patcher and helper: it is all here.
+
+## Support
+
+LiquidGboard is free and open source, built and tested on a phone. If it made your phone feel nicer,
+you can buy me a coffee on **[Ko-fi](https://ko-fi.com/senthil27)** ☕. It keeps the builds and fixes
+coming. Feature requests in the message are welcome.
 
 ## Credits
 

@@ -190,12 +190,14 @@ public class SettingsActivity extends Activity {
         LinearLayout sp = glassCard();
         action(sp, "Support & about  →", "Report a bug, share a log, version and credits", v ->
                 startActivity(new android.content.Intent(this, SettingsActivity.class).putExtra("section", "support")));
+        action(sp, "Buy me a coffee  ☕", "Free and open source. Support it on Ko-fi", v -> open(KOFI));
         addCard(sp);
         credits();
     }
 
-    static final String VERSION = "0.42";
+    static final String VERSION = "0.45";
     private static final String REPO = "https://github.com/SenthilOMG1/LiquidGboard";
+    private static final String KOFI = "https://ko-fi.com/senthil27";
 
     /** Footer on every page. */
     private void credits() {
@@ -216,6 +218,7 @@ public class SettingsActivity extends Activity {
         });
         action(h, "Share glass log", "The keyboard's glass/haptics log (never contains what you type). You pick where it goes.", v -> shareLog());
         action(h, "Project page", "Source, releases and how to patch your own Gboard", v -> open(REPO));
+        action(h, "Buy me a coffee  ☕", "LiquidGboard is free. If it made your phone feel nicer, support it on Ko-fi", v -> open(KOFI));
         addCard(h);
 
         section("About");
