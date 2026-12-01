@@ -54,7 +54,7 @@ public final class Patcher {
 
     private final String newPkg;
     private final Log log;
-    private DexDirectory dex;
+    private DexFile dex;     // the code file being worked on
 
     public Patcher(String newPkg, Log log) {
         this.newPkg = newPkg;
@@ -71,23 +71,62 @@ public final class Patcher {
 
     // ------------------------------------------------------------------ entry
 
-    /** Patches the merged module in place and adds the LiquidGboard helper dex. */
-    public void patch(ApkModule m, byte[] helperDex) throws Exception {
+    /**
+     * Step 1, code: reads the dex files straight from Gboard's base APK (only the base has code),
+     * one at a time, and writes the changed ones plus the patched-classes dex and our helper dex
+     * into {@code outDir}. Done before merging the splits: the merged app (~200 MB) and one open
+     * dex (~250-290 MB) don't fit together in an app's 512 MB heap.
+     * @return code file name -> file to put in the APK
+     */
+    public java.util.Map<String, java.io.File> patchCode(java.io.File baseApk, byte[] helperDex, java.io.File outDir) throws Exception {
+        outDir.mkdirs();
+        java.util.Map<String, java.io.File> out = new java.util.LinkedHashMap<>();
+        log.line("[0] finding Gboard's internals by fingerprint, one code file at a time");
+        try (java.util.zip.ZipFile z = new java.util.zip.ZipFile(baseApk)) {
+            int n = 1;
+            for (; z.getEntry(n == 1 ? "classes.dex" : "classes" + n + ".dex") != null; n++) {
+                String name = n == 1 ? "classes.dex" : "classes" + n + ".dex";
+                byte[] bytes;
+                try (java.io.InputStream in = z.getInputStream(z.getEntry(name))) { bytes = readAll(in); }
+                dex = DexFile.read(bytes);
+                bytes = null;
+                int before = applied;
+                scan(dex);
+                rules();
+                if (applied > before) {
+                    dex.refreshFull();      // recompute sizes, offsets, checksums and sort tables before writing
+                    java.io.File f = new java.io.File(outDir, name);
+                    try (java.io.OutputStream o = new java.io.FileOutputStream(f)) { dex.write(o); }
+                    out.put(name, f);
+                }
+                dex.close();
+                dex = null;
+                System.gc();
+            }
+            checkRequired();
+            java.io.File pf = new java.io.File(outDir, "classes" + n + ".dex");
+            patched.refreshFull();   // sorts the string / type / method tables: ART rejects an unsorted dex
+            try (java.io.OutputStream o = new java.io.FileOutputStream(pf)) { patched.write(o); }
+            patched.close();
+            patched = null;
+            out.put(pf.getName(), pf);
+            log.line("patched Gboard classes -> " + pf.getName() + " (" + pf.length() / 1024 + " KB)");
+            java.io.File hf = new java.io.File(outDir, "classes" + (n + 1) + ".dex");
+            try (java.io.OutputStream o = new java.io.FileOutputStream(hf)) { o.write(helperDex); }
+            out.put(hf.getName(), hf);
+            log.line("LiquidGboard helper -> " + hf.getName() + " (" + hf.length() / 1024 + " KB)");
+        }
+        System.gc();
+        return out;
+    }
+
+    /** Step 2, the merged app: patched code files in, manifest + settings screens. */
+    public void patchApp(ApkModule m, java.util.Map<String, java.io.File> code) throws Exception {
         AndroidManifestBlock mf = m.getAndroidManifest();
         String old = mf.getPackageName();
         if (!GBOARD.equals(old)) die("not Gboard: " + old);
-
-        dex = DexDirectory.fromZip(m.getZipEntryMap());
-        code();
-        log.line("writing code…");
-        dex.refreshFull();          // recompute sizes, offsets and checksums before writing
-        dex.save();
-        java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
-        patched.refreshFull();   // sorts the string / type / method tables: ART rejects an unsorted dex
-        patched.write(bo);
-        addDex(m, bo.toByteArray(), "patched Gboard classes");
-        addDex(m, helperDex, "LiquidGboard helper");
-
+        for (java.util.Map.Entry<String, java.io.File> e : code.entrySet())
+            m.getZipEntryMap().add(new com.reandroid.archive.FileInputSource(e.getValue(), e.getKey()));
         manifest(mf, old);
         m.keepManifestChanges();
         settings(m, old);
@@ -216,10 +255,12 @@ public final class Patcher {
 
     private final java.util.Map<String, String> owner = new java.util.HashMap<>();   // fingerprint string -> class
 
-    /** One pass over every instruction: which class uses each fingerprint string. */
-    private void scan() {
-        java.util.Set<String> want = new java.util.HashSet<>(java.util.Arrays.asList(FP_PRESS, FP_LANG_QUEUE, FP_SIGNATURE, FP_FLAG));
-        for (DexFile f : dex) {
+    private static final java.util.Set<String> WANT = new java.util.HashSet<>(java.util.Arrays.asList(FP_PRESS, FP_LANG_QUEUE, FP_SIGNATURE, FP_FLAG));
+
+    /** One pass over every instruction of a code file: which class uses each fingerprint string. */
+    private void scan(DexFile f) {
+        java.util.Set<String> want = WANT;
+        {
             for (DexLayout l : f) {
                 Iterator<com.reandroid.dex.model.DexInstruction> it = l.getDexInstructions();
                 while (it.hasNext() && owner.size() < want.size()) {
@@ -234,7 +275,6 @@ public final class Patcher {
                 }
             }
         }
-        log.line("  fingerprints: " + owner.size() + "/" + want.size() + " found " + owner.values());
     }
 
     private String ownerOf(String fp, String what) throws PatchException {
@@ -257,132 +297,174 @@ public final class Patcher {
         return s.substring(0, at) + add + s.substring(at);
     }
 
-    private void code() throws Exception {
-        log.line("[0] finding Gboard's internals by fingerprint");
-        scan();
+    // ---- rules: each runs once, in whichever code file holds its target class
+    private int applied;
+    private final java.util.Set<String> done = new java.util.HashSet<>();
+    private int popupCount;
 
-        log.line("[1] haptics: Gboard's press effects -> Honor haptic engine");
-        String press = ownerOf(FP_PRESS, "key press effects");
-        String s = get(press);
-        Matcher mo = Pattern.compile("invoke-virtual \\{(\\w+), (\\w+)\\}, Landroid/view/View;->performHapticFeedback\\(I\\)Z").matcher(s);
-        int n = 0;
-        StringBuffer sb = new StringBuffer();
-        while (mo.find()) {
-            n++;
-            mo.appendReplacement(sb, Matcher.quoteReplacement("invoke-static {" + mo.group(1) + ", " + mo.group(2) + "}, " + H + "->perform(Landroid/view/View;I)Z"));
+    private boolean here(String type) {
+        return type != null && dex.getDexClass(TypeKey.create(type)) != null;
+    }
+
+    private boolean once(String rule, String type) {
+        if (done.contains(rule) || !here(type)) return false;
+        done.add(rule);
+        applied++;
+        return true;
+    }
+
+    private static final String T_INPUT_VIEW = "Lcom/google/android/libraries/inputmethod/inputview/InputView;";
+    private static final String T_SOFT_KEY = "Lcom/google/android/libraries/inputmethod/widgets/SoftKeyView;";
+    private static final String T_DRAG = "Lcom/google/android/libraries/inputmethod/accesspoint/impl/AccessPointDragPopupView;";
+    private static final String T_RAMBLER = "Lcom/google/android/libraries/inputmethod/companionwidget/widget/RamblerAlWidgetSoftKeyboardView;";
+
+    private void rules() throws Exception {
+        String s;
+        if (once("press", owner.get(FP_PRESS))) {
+            log.line("[1] haptics: Gboard's press effects -> Honor haptic engine");
+            String press = ownerOf(FP_PRESS, "key press effects");
+            s = get(press);
+            Matcher mo = Pattern.compile("invoke-virtual \\{(\\w+), (\\w+)\\}, Landroid/view/View;->performHapticFeedback\\(I\\)Z").matcher(s);
+            int n = 0;
+            StringBuffer sb = new StringBuffer();
+            while (mo.find()) {
+                n++;
+                mo.appendReplacement(sb, Matcher.quoteReplacement("invoke-static {" + mo.group(1) + ", " + mo.group(2) + "}, " + H + "->perform(Landroid/view/View;I)Z"));
+            }
+            mo.appendTail(sb);
+            s = sb.toString();
+            if (n == 0) die("haptic calls");
+            // the (View, int) effect entry point: the one that plays the basic tap effect
+            Matcher d = methodHeader(s, "\\w+\\(Landroid/view/View;I\\)V", "performBasicTapEffect");
+            if (d == null) die("press effect entry");
+            s = insertAt(s, d.end(), "\n    invoke-static {p1}, " + H + "->note(Landroid/view/View;)V\n");
+            // the custom-strength path: the (int) method that builds a VibrationEffect
+            Matcher f = methodHeader(s, "\\w+\\(I\\)V", "VibrationEffect");
+            if (f == null) f = methodHeader(s, "\\w+\\(I\\)V", null);
+            if (f == null || Integer.parseInt(f.group(1)) < 1) die("custom vibration method");
+            s = insertAt(s, f.end(), "\n    invoke-static {p1}, " + H + "->vibrate(I)Z\n\n    move-result v0\n\n    if-eqz v0, :lkb_0\n\n    return-void\n\n    :lkb_0\n");
+            put(press, s);
+
         }
-        mo.appendTail(sb);
-        s = sb.toString();
-        if (n == 0) die("haptic calls");
-        // the (View, int) effect entry point: the one that plays the basic tap effect
-        Matcher d = methodHeader(s, "\\w+\\(Landroid/view/View;I\\)V", "performBasicTapEffect");
-        if (d == null) die("press effect entry");
-        s = insertAt(s, d.end(), "\n    invoke-static {p1}, " + H + "->note(Landroid/view/View;)V\n");
-        // the custom-strength path: the (int) method that builds a VibrationEffect
-        Matcher f = methodHeader(s, "\\w+\\(I\\)V", "VibrationEffect");
-        if (f == null) f = methodHeader(s, "\\w+\\(I\\)V", null);
-        if (f == null || Integer.parseInt(f.group(1)) < 1) die("custom vibration method");
-        s = insertAt(s, f.end(), "\n    invoke-static {p1}, " + H + "->vibrate(I)Z\n\n    move-result v0\n\n    if-eqz v0, :lkb_0\n\n    return-void\n\n    :lkb_0\n");
-        put(press, s);
+        if (once("inputview", T_INPUT_VIEW)) {
+            log.line("[2] glass + touch hooks on the keyboard view");
+            String iv = "Lcom/google/android/libraries/inputmethod/inputview/InputView;";
+            s = get(iv);
+            Matcher dt = Pattern.compile("(\\.method public [^\\n]*dispatchTouchEvent\\(Landroid/view/MotionEvent;\\)Z\\n    \\.locals \\d+\\n)").matcher(s);
+            if (!dt.find()) die("InputView.dispatchTouchEvent");
+            s = s.substring(0, dt.end()) + "\n    invoke-static {p0, p1}, " + H + "->touch(Landroid/view/View;Landroid/view/MotionEvent;)V\n" + s.substring(dt.end());
+            if (s.contains("onAttachedToWindow()V")) die("InputView already has onAttachedToWindow");
+            put(iv, s + attachMethod(superOf(iv), "attach"));
 
-        log.line("[2] glass + touch hooks on the keyboard view");
-        String iv = "Lcom/google/android/libraries/inputmethod/inputview/InputView;";
-        s = get(iv);
-        Matcher dt = Pattern.compile("(\\.method public [^\\n]*dispatchTouchEvent\\(Landroid/view/MotionEvent;\\)Z\\n    \\.locals \\d+\\n)").matcher(s);
-        if (!dt.find()) die("InputView.dispatchTouchEvent");
-        s = s.substring(0, dt.end()) + "\n    invoke-static {p0, p1}, " + H + "->touch(Landroid/view/View;Landroid/view/MotionEvent;)V\n" + s.substring(dt.end());
-        if (s.contains("onAttachedToWindow()V")) die("InputView already has onAttachedToWindow");
-        put(iv, s + attachMethod(superOf(iv), "attach"));
-
-        log.line("[3] popups (every popup view type), keys, drag tile");
-        int popups = 0;
+        }
         for (String t : popupClasses()) {
-            if (get(t).contains("onAttachedToWindow()V")) continue;
+            if (done.contains("popup:" + t) || get(t).contains("onAttachedToWindow()V")) continue;
+            done.add("popup:" + t);
+            applied++;
             addAttach(t, superOf(t), "popup");
-            popups++;
+            popupCount++;
         }
-        String drag = "Lcom/google/android/libraries/inputmethod/accesspoint/impl/AccessPointDragPopupView;";
-        if (has(drag) && !get(drag).contains("onAttachedToWindow()V")) { addAttach(drag, superOf(drag), "popup"); popups++; }
-        log.line("  " + popups + " popup types");
-        String key = "Lcom/google/android/libraries/inputmethod/widgets/SoftKeyView;";
-        String keySuper = superOf(key);
-        addAttach(key, keySuper, "key");
+        if (once("drag", T_DRAG) && !get(T_DRAG).contains("onAttachedToWindow()V")) { addAttach(T_DRAG, superOf(T_DRAG), "popup"); popupCount++; }
+        if (once("key", T_SOFT_KEY)) {
+            log.line("[3] keys: glass + background gate");
+            String key = "Lcom/google/android/libraries/inputmethod/widgets/SoftKeyView;";
+            String keySuper = superOf(key);
+            addAttach(key, keySuper, "key");
 
-        log.line("[4] key background gate");
-        s = get(key);
-        if (s.contains("setBackgroundDrawable(Landroid/graphics/drawable/Drawable;)V\n")) die("SoftKeyView already overrides setBackgroundDrawable");
-        put(key, s + "\n.method public setBackgroundDrawable(Landroid/graphics/drawable/Drawable;)V\n    .locals 1\n\n"
-                + "    invoke-static {p0, p1}, " + G + "->keyBackground(Landroid/view/View;Landroid/graphics/drawable/Drawable;)Z\n\n"
-                + "    move-result v0\n\n    if-eqz v0, :lkb_set\n\n    return-void\n\n    :lkb_set\n"
-                + "    invoke-super {p0, p1}, " + keySuper + "->setBackgroundDrawable(Landroid/graphics/drawable/Drawable;)V\n\n"
-                + "    return-void\n.end method\n");
+            s = get(key);
+            if (s.contains("setBackgroundDrawable(Landroid/graphics/drawable/Drawable;)V\n")) die("SoftKeyView already overrides setBackgroundDrawable");
+            put(key, s + "\n.method public setBackgroundDrawable(Landroid/graphics/drawable/Drawable;)V\n    .locals 1\n\n"
+                    + "    invoke-static {p0, p1}, " + G + "->keyBackground(Landroid/view/View;Landroid/graphics/drawable/Drawable;)Z\n\n"
+                    + "    move-result v0\n\n    if-eqz v0, :lkb_set\n\n    return-void\n\n    :lkb_set\n"
+                    + "    invoke-super {p0, p1}, " + keySuper + "->setBackgroundDrawable(Landroid/graphics/drawable/Drawable;)V\n\n"
+                    + "    return-void\n.end method\n");
 
-        log.line("[5] held-delete ticks");
+        }
         String ims = imeService();
-        s = get(ims);
-        Matcher us = methodHeader(s, "onUpdateSelection\\(IIIIII\\)V", null);
-        if (us == null) die("onUpdateSelection");
-        put(ims, insertAt(s, us.end(), "\n    invoke-static {p1, p3}, " + H + "->selection(II)V\n"));
+        if (once("ime", ims)) {
+            log.line("[4] held-delete ticks");
+            s = get(ims);
+            Matcher us = methodHeader(s, "onUpdateSelection\\(IIIIII\\)V", null);
+            if (us == null) die("onUpdateSelection");
+            put(ims, insertAt(s, us.end(), "\n    invoke-static {p1, p3}, " + H + "->selection(II)V\n"));
 
-        log.line("[6] Rambler voice + AI Writing Tools flags, download guard");
-        String flag = ownerOf(FP_FLAG, "feature flag class");
-        s = get(flag);
-        String fc = Pattern.quote(flag);
-        // value getter: iget-object vX, p0, <flag>-><holder>:<H>  ...  iget-object p0, vX, <H>-><v>:Object ... return-object p0
-        // the value getter: the ()Object method that throws "Invalid flag: "
-        Matcher gm = methodHeader(s, "\\w+\\(\\)Ljava/lang/Object;", FP_FLAG);
-        if (gm == null) die("flag getter");
-        int gEnd = s.indexOf(".end method", gm.end());
-        String body = s.substring(gm.end(), gEnd);
-        // iget-object vX, p0, <flag>-><holder>:<Holder> ... iget-object p0, vX, <Holder>-><v>:Object ... return-object p0
-        Matcher fg = Pattern.compile("^(.*?iget-object (v\\d+), p0, " + fc + "->\\w+:(L[^;]+;).*?)iget-object p0, \\2, \\3->(\\w+):Ljava/lang/Object;(.*?)return-object p0", Pattern.DOTALL).matcher(body);
-        if (!fg.find()) die("flag getter body");
-        Matcher nameField = Pattern.compile("iget-object (\\w+), \\1, " + fc + "->(\\w+):Ljava/lang/String;\\n").matcher(s);
-        if (!nameField.find()) die("flag name field");
-        if (Integer.parseInt(gm.group(1)) < 2) die("flag getter registers");
-        String reg = fg.group(2), other = reg.equals("v0") ? "v1" : "v0";
-        String newBody = fg.group(1)
-                + "iget-object " + other + ", " + reg + ", " + fg.group(3) + "->" + fg.group(4) + ":Ljava/lang/Object;\n\n"
-                + "    iget-object " + reg + ", p0, " + flag + "->" + nameField.group(2) + ":Ljava/lang/String;\n\n"
-                + "    invoke-static {" + reg + ", " + other + "}, Lcom/liquidglass/kb/Flags;->value(Ljava/lang/String;Ljava/lang/Object;)Ljava/lang/Object;\n\n"
-                + "    move-result-object p0\n" + fg.group(5) + "return-object p0" + body.substring(fg.end());
-        s = s.substring(0, gm.end()) + newBody + s.substring(gEnd);
-        put(flag, s);
-        String queue = owner.get(FP_LANG_QUEUE);
-        if (queue != null) {
-            s = get(queue);
-            Matcher dl = methodHeader(s, "\\w+\\(Ljava/lang/String;L[^;]+;Ljava/util/function/Consumer;\\)V", null);
-            if (dl != null && Integer.parseInt(dl.group(1)) >= 1) {
-                put(queue, insertAt(s, dl.end(), "\n    invoke-static {p1, p2}, Lcom/liquidglass/kb/Flags;->skipDownload(Ljava/lang/String;Ljava/lang/Object;)Z\n\n"
-                        + "    move-result v0\n\n    if-eqz v0, :lkb_dl\n\n    return-void\n\n    :lkb_dl\n"));
-            } else log.line("  (download guard method not found: skipped)");
-        } else log.line("  (no language download queue in this build: skipped)");
-
-        log.line("[7] signature check (Gboard refuses to run when not signed by Google)");
-        String sig = ownerOf(FP_SIGNATURE, "signature check");
-        s = get(sig);
-        Matcher sc = methodHeader(s, "static \\w+\\(Landroid/content/Context;Ljava/lang/String;\\)Z", null);
-        if (sc == null) die("signature verifier");
-        if (Integer.parseInt(sc.group(1)) < 1) die("signature verifier registers");
-        if (!s.startsWith("\n    const/4 v0, 0x1\n\n    return v0", sc.end())) {
-            put(sig, insertAt(s, sc.end(), "\n    const/4 v0, 0x1\n\n    return v0\n"));
         }
+        if (once("flag", owner.get(FP_FLAG))) {
+            log.line("[5] Rambler voice + AI Writing Tools flags");
+            String flag = ownerOf(FP_FLAG, "feature flag class");
+            s = get(flag);
+            String fc = Pattern.quote(flag);
+            // value getter: iget-object vX, p0, <flag>-><holder>:<H>  ...  iget-object p0, vX, <H>-><v>:Object ... return-object p0
+            // the value getter: the ()Object method that throws "Invalid flag: "
+            Matcher gm = methodHeader(s, "\\w+\\(\\)Ljava/lang/Object;", FP_FLAG);
+            if (gm == null) die("flag getter");
+            int gEnd = s.indexOf(".end method", gm.end());
+            String body = s.substring(gm.end(), gEnd);
+            // iget-object vX, p0, <flag>-><holder>:<Holder> ... iget-object p0, vX, <Holder>-><v>:Object ... return-object p0
+            Matcher fg = Pattern.compile("^(.*?iget-object (v\\d+), p0, " + fc + "->\\w+:(L[^;]+;).*?)iget-object p0, \\2, \\3->(\\w+):Ljava/lang/Object;(.*?)return-object p0", Pattern.DOTALL).matcher(body);
+            if (!fg.find()) die("flag getter body");
+            Matcher nameField = Pattern.compile("iget-object (\\w+), \\1, " + fc + "->(\\w+):Ljava/lang/String;\\n").matcher(s);
+            if (!nameField.find()) die("flag name field");
+            if (Integer.parseInt(gm.group(1)) < 2) die("flag getter registers");
+            String reg = fg.group(2), other = reg.equals("v0") ? "v1" : "v0";
+            String newBody = fg.group(1)
+                    + "iget-object " + other + ", " + reg + ", " + fg.group(3) + "->" + fg.group(4) + ":Ljava/lang/Object;\n\n"
+                    + "    iget-object " + reg + ", p0, " + flag + "->" + nameField.group(2) + ":Ljava/lang/String;\n\n"
+                    + "    invoke-static {" + reg + ", " + other + "}, Lcom/liquidglass/kb/Flags;->value(Ljava/lang/String;Ljava/lang/Object;)Ljava/lang/Object;\n\n"
+                    + "    move-result-object p0\n" + fg.group(5) + "return-object p0" + body.substring(fg.end());
+            s = s.substring(0, gm.end()) + newBody + s.substring(gEnd);
+            put(flag, s);
+        }
+        if (once("queue", owner.get(FP_LANG_QUEUE))) {
+            log.line("[6] language download guard");
+            String queue = owner.get(FP_LANG_QUEUE);
+            {
+                s = get(queue);
+                Matcher dl = methodHeader(s, "\\w+\\(Ljava/lang/String;L[^;]+;Ljava/util/function/Consumer;\\)V", null);
+                if (dl != null && Integer.parseInt(dl.group(1)) >= 1) {
+                    put(queue, insertAt(s, dl.end(), "\n    invoke-static {p1, p2}, Lcom/liquidglass/kb/Flags;->skipDownload(Ljava/lang/String;Ljava/lang/Object;)Z\n\n"
+                            + "    move-result v0\n\n    if-eqz v0, :lkb_dl\n\n    return-void\n\n    :lkb_dl\n"));
+                } else log.line("  (download guard method not found: skipped)");
+            }
 
-        String rw = "Lcom/google/android/libraries/inputmethod/companionwidget/widget/RamblerAlWidgetSoftKeyboardView;";
-        if (has(rw)) {
+        }
+        if (once("signature", owner.get(FP_SIGNATURE))) {
+            log.line("[7] signature check (Gboard refuses to run when not signed by Google)");
+            String sig = ownerOf(FP_SIGNATURE, "signature check");
+            s = get(sig);
+            Matcher sc = methodHeader(s, "static \\w+\\(Landroid/content/Context;Ljava/lang/String;\\)Z", null);
+            if (sc == null) die("signature verifier");
+            if (Integer.parseInt(sc.group(1)) < 1) die("signature verifier registers");
+            if (!s.startsWith("\n    const/4 v0, 0x1\n\n    return v0", sc.end())) {
+                put(sig, insertAt(s, sc.end(), "\n    const/4 v0, 0x1\n\n    return v0\n"));
+            }
+
+        }
+        if (once("rambler", T_RAMBLER)) {
             log.line("[8] Rambler widget hooks");
-            s = get(rw);
-            String hook = "\n    invoke-static {p0}, " + G + "->ramblerWidget(Landroid/view/View;)V\n";
-            if (!s.contains("Glass;->ramblerWidget")) {
-                Matcher a = Pattern.compile("invoke-super \\{p0\\}, L[^;]+;->onDetachedFromWindow\\(\\)V\\n").matcher(s);
-                Matcher b = Pattern.compile("invoke-super \\{p0, p1, p2\\}, L[^;]+;->onVisibilityChanged\\(Landroid/view/View;I\\)V\\n").matcher(s);
-                if (a.find() && b.find()) {
-                    int first = Math.min(a.end(), b.end()), second = Math.max(a.end(), b.end());
-                    s = insertAt(insertAt(s, second, hook), first, hook);
-                    put(rw, s);
-                } else log.line("  (Rambler widget changed: glow hook skipped)");
+            String rw = T_RAMBLER;
+        {
+                s = get(rw);
+                String hook = "\n    invoke-static {p0}, " + G + "->ramblerWidget(Landroid/view/View;)V\n";
+                if (!s.contains("Glass;->ramblerWidget")) {
+                    Matcher a = Pattern.compile("invoke-super \\{p0\\}, L[^;]+;->onDetachedFromWindow\\(\\)V\\n").matcher(s);
+                    Matcher b = Pattern.compile("invoke-super \\{p0, p1, p2\\}, L[^;]+;->onVisibilityChanged\\(Landroid/view/View;I\\)V\\n").matcher(s);
+                    if (a.find() && b.find()) {
+                        int first = Math.min(a.end(), b.end()), second = Math.max(a.end(), b.end());
+                        s = insertAt(insertAt(s, second, hook), first, hook);
+                        put(rw, s);
+                    } else log.line("  (Rambler widget changed: glow hook skipped)");
+                }
             }
         }
+    }
+
+    private void checkRequired() throws PatchException {
+        String[][] req = {{"press", "key press effects (haptics)"}, {"inputview", "keyboard view"}, {"key", "key view"},
+                {"ime", "keyboard service"}, {"flag", "feature flags"}, {"signature", "signature check"}};
+        for (String[] r : req) if (!done.contains(r[0])) die(r[1] + " not found (fingerprint changed in this Gboard build)");
+        log.line("  " + popupCount + " popup types" + (done.contains("queue") ? "" : ", no download queue (skipped)")
+                + (done.contains("rambler") ? "" : ", no Rambler widget (skipped)"));
     }
 
     private String superOf(String type) throws Exception {
@@ -399,8 +481,7 @@ public final class Patcher {
             Iterator<com.reandroid.dex.model.DexMethod> ms = c.getDeclaredMethods();
             while (ms.hasNext()) if ("onUpdateSelection".equals(ms.next().getName())) return c.getKey().getTypeName();
         }
-        die("keyboard service");
-        return null;
+        return null;   // not in this code file
     }
 
     /** Every popup view type: a View subclass with Gboard's popup method (SoftKeyboardView, View, x, y, ActionDef, ...). */

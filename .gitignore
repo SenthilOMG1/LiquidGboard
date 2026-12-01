@@ -15,3 +15,5 @@ __pycache__/
 *.pyc
 *.log
 QUEUE.md
+work-installer/
+installer/work-installer/
