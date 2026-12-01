@@ -69,6 +69,12 @@ final class Goo {
         return o instanceof Goo ? (Goo) o : null;
     }
 
+    /** Current press amount of a key's spring (0 when idle): the universal glass glows with it. */
+    static float pressOf(View key) {
+        Goo g = peek(key);
+        return g == null ? 0f : Math.max(0f, Math.min(1.2f, g.press.value));
+    }
+
     /** The finger-tracked spring has driven this key at some point: it owns its scale + press glass. */
     static boolean owns(View key) {
         return peek(key) != null;
@@ -228,6 +234,10 @@ final class Goo {
             key.setScaleX(1f); key.setScaleY(1f);
             key.setTranslationX(0f); key.setTranslationY(0f);
             key.setTranslationZ(0f);
+            if (!HonorGlass.available()) {
+                Universal.lens(key, 0f, 0, 0);
+                if (key.getBackground() instanceof Glass.KeyDrawable) key.getBackground().invalidateSelf();
+            }
             return false;
         }
         return true;
@@ -247,7 +257,7 @@ final class Goo {
             if (capO instanceof RectF) Glass.reglass(key);
             return;
         }
-        if (root == null || amount <= 0.01f || !HonorGlass.available()) {
+        if (root == null || amount <= 0.01f || !(HonorGlass.available() || Universal.shaders())) {
             if (connected) { connected = false; partner = null; bridge.target = 0f; }   // never leave the loop waiting on a neck
             return;
         }
@@ -301,14 +311,19 @@ final class Goo {
         android.graphics.Path body = want ? fusedOutline(cap, dp) : null;
         float radius = Glass.capRadius(cap, dp);
         boolean dark = Glass.dark(key.getContext());
+        boolean honor = HonorGlass.available();
         if (body != null) {
-            HonorGlass.applyShape(key, Glass.kindOf(key), body, dark,
-                    Math.max(cap.left, Math.min(cap.right, lx)), Math.max(cap.top, Math.min(cap.bottom, ly)), down ? 2 : 1);
+            if (honor) {
+                HonorGlass.applyShape(key, Glass.kindOf(key), body, dark,
+                        Math.max(cap.left, Math.min(cap.right, lx)), Math.max(cap.top, Math.min(cap.bottom, ly)), down ? 2 : 1);
+            } else {
+                universalShape(true);
+            }
             if (!bridgeShown || hidden != partner) {
                 // the neighbour is now part of our drop: hide its own glass so there's one body
                 // (a quick re-merge into a different key first gives the previous one its glass back)
                 if (hidden != null && hidden != partner) restoreHidden(dark, dp);
-                HonorGlass.clear(partner);
+                if (honor) HonorGlass.clear(partner); else universalHide(partner, true);
                 hidden = partner;
                 shownAt = android.os.SystemClock.uptimeMillis();
                 Haptics.connect(key.getContext()); // the drops join: a soft thud when you can see it
@@ -317,7 +332,8 @@ final class Goo {
             bridgeShown = true;
         } else if (bridgeShown) {
             // the field split in two: the neck pinched off
-            HonorGlass.apply(key, Glass.kindOf(key), cap, radius, dark, 0, 0, -1);
+            if (honor) HonorGlass.apply(key, Glass.kindOf(key), cap, radius, dark, 0, 0, -1);
+            else universalShape(false);
             restoreHidden(dark, dp);
             bridgeShown = false;
             if (connected) snap();
@@ -330,12 +346,35 @@ final class Goo {
 
     private void restoreHidden(boolean dark, float dp) {
         if (hidden == null) return;
+        if (!HonorGlass.available()) { universalHide(hidden, false); hidden = null; return; }
         Object c = hidden.getTag(Glass.TAG_CAP);
         if (c instanceof RectF) {
             RectF r = (RectF) c;
             HonorGlass.apply(hidden, Glass.kindOf(hidden), r, Glass.capRadius(r, dp), dark, 0, 0, -1);
         }
         hidden = null;
+    }
+
+    /** The last fused geometry (key coordinates): the universal path draws it with the cap shader. */
+    private RectF lastN;
+    private float lastK, lastRb;
+
+    /** Universal path: the dragged key's drawn cap becomes the fused drop, or a lone cap again (null). */
+    private void universalShape(boolean fused) {
+        if (!(key.getBackground() instanceof Glass.KeyDrawable)) return;
+        Glass.KeyDrawable kd = (Glass.KeyDrawable) key.getBackground();
+        if (fused && lastN != null) {
+            RectF cap = kd.capRect();
+            RectF n = new RectF(lastN);
+            n.offset(-cap.left, -cap.top);
+            kd.merge(n, lastK, lastRb);
+        } else {
+            kd.merge(null, 0, 0);
+        }
+    }
+
+    private static void universalHide(View v, boolean h) {
+        if (v != null && v.getBackground() instanceof Glass.KeyDrawable) ((Glass.KeyDrawable) v.getBackground()).hide(h);
     }
 
     // ---- signed-distance fusion (same maths as Honor's HnFusionView: smooth-min of shape SDFs)
@@ -370,6 +409,7 @@ final class Goo {
         // blend radius grows with the bridge spring: the drops reach out, fuse, and on letting go
         // the shrinking k pinches the neck off by itself
         float k = (rest * 3f + 4 * dp) * Math.max(0f, Math.min(1.15f, bridge.value));
+        lastN = n; lastK = k; lastRb = rb;
         boolean hor = bdirX != 0;
         RectF box = new RectF(cap);
         box.union(n);
@@ -554,6 +594,13 @@ final class Goo {
     private void applyTransform(float amount) {
         float w = key.getWidth(), h = key.getHeight();
         float p = press.value;
+        // universal glass (no MagicOS 11): the drawn cap glows with the spring, the letter bends under the finger
+        if (!HonorGlass.available()) {
+            if (key.getBackground() instanceof Glass.KeyDrawable) key.getBackground().invalidateSelf();
+            // no lens while merged: it makes the key an offscreen layer clipped to its own box,
+            // which cut the fused body reaching into the neighbour (the black patch)
+            Universal.lens(key, bridgeShown || connected ? 0f : p * amount, Math.max(0, Math.min(w, lx)), Math.max(0, Math.min(h, ly)));
+        }
         float ax = Math.abs(ox.value), ay = Math.abs(oy.value);
         // lens swell under the finger
         float swell = 1f + 0.10f * p * amount;

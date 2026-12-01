@@ -62,6 +62,7 @@ public final class Glass {
     public static void attach(final View root) {
         try {
             L.init(root.getContext());
+            HonorGlass.forceUniversal = Prefs.b(root.getContext(), Prefs.UNIVERSAL);
             privacyDefaults(root.getContext());
             listenPrefs(root.getContext());
             Mic.init(root.getContext(), MIC_CHANGED);
@@ -77,6 +78,7 @@ public final class Glass {
                 root.setTag(TAG_SIG, restyle);
                 root.getViewTreeObserver().addOnWindowVisibilityChangeListener(new ViewTreeObserver.OnWindowVisibilityChangeListener() {
                     @Override public void onWindowVisibilityChanged(int vis) {
+                        if (root.getTag(TAG_POPUP_ROOT) == null) Universal.light(root.getContext(), vis == View.VISIBLE);
                         if (vis != View.VISIBLE) return;
                         if (root.getTag(TAG_POPUP_ROOT) == null) Chips.attach(root);
                         // the window surface (and with it the window blur layer) is recreated on
@@ -425,7 +427,11 @@ public final class Glass {
     /** Put a key's own cap glass back (after a liquid merge was torn down). */
     static void reglass(View k) {
         Object c = k.getTag(TAG_CAP);
-        if (!(c instanceof RectF) || !HonorGlass.available()) return;
+        if (!HonorGlass.available()) {      // universal: the drawn cap stands alone again
+            if (k.getBackground() instanceof KeyDrawable) { ((KeyDrawable) k.getBackground()).merge(null, 0, 0); ((KeyDrawable) k.getBackground()).hide(false); }
+            return;
+        }
+        if (!(c instanceof RectF)) return;
         RectF r = (RectF) c;
         float dp = k.getResources().getDisplayMetrics().density;
         HonorGlass.apply(k, kindOf(k), r, capRadius(r, dp), dark(k.getContext()), 0, 0, -1);
@@ -913,7 +919,7 @@ public final class Glass {
         try { clipUnderBar((ViewGroup) root, keys, panel); } catch (Throwable t) { L.e("clip under bar", t); }
 
         boolean keyGlass = Prefs.b(c, Prefs.KEY_GLASS);
-        if (root.getTag(TAG_POPUP_ROOT) == null) Goo.setKeys(keys);   // a popup's keys must not replace the board's (liquid merge)
+        if (root.getTag(TAG_POPUP_ROOT) == null) { Goo.setKeys(keys); Universal.setKeys(keys); }   // a popup's keys must not replace the board's (liquid merge)
         for (View k : keys) {
             try { styleKey(k, honor && keyGlass, keyGlass, dark, dp, sig); } catch (Throwable t) { L.e("style key", t); }
             int lc = labelColor(c);
@@ -1290,7 +1296,10 @@ public final class Glass {
             k.setTag(TAG_CAP, cap);
             k.setBackground(new Probe(k, cap, radius));
         } else {
-            k.setBackground(new KeyDrawable(k, dark, dp));
+            KeyDrawable kd = new KeyDrawable(k, dark, dp);
+            kd.round = inHeader(k);   // toolbar buttons: round glass, like the Honor path
+            k.setBackground(kd);
+            k.setTag(TAG_CAP, capRect(k, dp));   // the liquid merge reads the cap shape
         }
     }
 
@@ -1427,7 +1436,27 @@ public final class Glass {
             L.d("popup glass on " + target.getClass().getSimpleName() + " " + target.getWidth() + "x" + target.getHeight());
             if (target instanceof ViewGroup) glassHighlights((ViewGroup) target, dark, dp);
         } else {
-            target.setBackground(new KeyDrawable(target, dark, dp));
+            // universal: the bubble is one glass panel (system blur + lens shader), denser than keys
+            KeyDrawable kd = new KeyDrawable(target, dark, dp);
+            kd.panel = true;
+            kd.panelRadius = Math.min(18 * dp, Math.min(target.getWidth(), target.getHeight()) / 2.4f);
+            target.setBackground(kd);
+            if (target instanceof ViewGroup) universalHighlights((ViewGroup) target, dark, dp);
+            L.d("popup universal glass on " + target.getClass().getSimpleName());
+        }
+    }
+
+    /** Universal path: the accent picker's selection marker becomes a round glass lens. */
+    private static void universalHighlights(ViewGroup bubble, boolean dark, float dp) {
+        for (int i = 0; i < bubble.getChildCount(); i++) {
+            View ch = bubble.getChildAt(i);
+            if (ch instanceof TextView || ch instanceof ImageView || ch instanceof ViewGroup && ((ViewGroup) ch).getChildCount() > 0) continue;
+            if (ch.getVisibility() != View.VISIBLE || ch.getWidth() == 0) continue;
+            if (ch.getBackground() == null || ch.getBackground() instanceof KeyDrawable) continue;
+            KeyDrawable lens = new KeyDrawable(ch, dark, dp);
+            lens.round = true;
+            lens.panel = false;
+            ch.setBackground(lens);
         }
     }
 
@@ -1715,7 +1744,7 @@ public final class Glass {
             slab.set(r);
             float top = slab.top, bottom = slab.bottom;
             tint.setShader(new LinearGradient(0, top, 0, bottom,
-                    dark ? 0x5a1a1d24 : 0x66f6f7fb, dark ? 0x7a101217 : 0x80e9ecf2, Shader.TileMode.CLAMP));
+                    dark ? 0x261a1d24 : 0x40f6f7fb, dark ? 0x3a101217 : 0x55e9ecf2, Shader.TileMode.CLAMP));   // see-through: the blur does the frosting
             rim.setShader(new LinearGradient(0, top, 0, top + 24 * dp,
                     dark ? 0x66ffffff : 0xe6ffffff, 0x00ffffff, Shader.TileMode.CLAMP));
             sheen.setShader(new LinearGradient(0, top, 0, top + 90 * dp,
@@ -1778,9 +1807,54 @@ public final class Glass {
             lip.setStrokeWidth(1.4f * dp);
         }
 
+        /** Toolbar buttons are round glass (like Honor's path), keys are rounded rects. */
+        boolean round;
+        /** Popup / accent picker: the whole view is the glass, denser (it floats over other keys). */
+        boolean panel;
+        float panelRadius;
+        private Drawable blur;
+        private boolean blurTried;
+        // liquid merge (universal path): neighbour cap in this cap's coordinates + blend radius
+        private RectF mergeRect;
+        private float mergeK, mergeRadius;
+        private boolean hidden;
+
+        void merge(RectF neighbourInCap, float k, float radius) {
+            mergeRect = neighbourInCap;
+            mergeK = k;
+            mergeRadius = radius;
+            invalidateSelf();
+        }
+
+        /** The neighbour of a merge: its cap is drawn by the dragged key as one body. */
+        void hide(boolean h) {
+            if (hidden == h) return;
+            hidden = h;
+            invalidateSelf();
+        }
+
+        RectF capRect() { return cap; }
+
+        /**
+         * Glass casts no shadow. Without this Android derives a plain dark rectangle from the
+         * bounds, and the finger spring lifts the key (elevation) -> a black patch shows through
+         * the see-through cap, worst while dragging a merge.
+         */
+        @Override public void getOutline(android.graphics.Outline o) {
+            if (cap.isEmpty()) { o.setEmpty(); return; }
+            o.setRoundRect((int) cap.left, (int) cap.top, (int) cap.right, (int) cap.bottom, panel ? panelRadius : capRadius());
+            o.setAlpha(0f);
+        }
+
+        float capRadius() { return round ? cap.height() / 2f : Math.min(11 * dp, cap.height() / 2f); }
+
         @Override protected void onBoundsChange(Rect b) {
-            float ix = 3 * dp, iy = 5 * dp;
+            float ix = panel ? 0 : 3 * dp, iy = panel ? 0 : 5 * dp;
             cap.set(b.left + ix, b.top + iy, b.right - ix, b.bottom - iy);
+            if (round) {
+                float d = Math.min(b.width(), b.height()) - 10 * dp;
+                cap.set(b.exactCenterX() - d / 2f, b.exactCenterY() - d / 2f, b.exactCenterX() + d / 2f, b.exactCenterY() + d / 2f);
+            }
             fill.setShader(new LinearGradient(0, cap.top, 0, cap.bottom,
                     dark ? 0x2effffff : 0x8cffffff, dark ? 0x12ffffff : 0x59ffffff, Shader.TileMode.CLAMP));
             // Rim lit from the top-left, fading to a faint edge bottom-right: reads as a curved edge
@@ -1797,9 +1871,52 @@ public final class Glass {
                     dark ? 0x40ffffff : 0x66ffffff, 0x00ffffff, Shader.TileMode.CLAMP));
         }
 
+        private android.graphics.RuntimeShader shader;
+        private final Paint glass = new Paint(Paint.ANTI_ALIAS_FLAG);
+
         @Override public void draw(Canvas c) {
-            if (cap.isEmpty()) return;
-            float r = Math.min(11 * dp, cap.height() / 2f);
+            if (cap.isEmpty() || hidden) return;
+            float r = panel ? panelRadius : capRadius();
+            if (panel && !blurTried) {
+                blurTried = true;
+                blur = createBlur(key, 40, r);   // popups: the system blur behind the bubble
+            }
+            if (blur != null) {
+                blur.setBounds((int) cap.left, (int) cap.top, (int) cap.right, (int) cap.bottom);
+                blur.draw(c);
+            }
+            if (Universal.shaders()) {
+                try {
+                    // one shader pass per key: SDF lens, compressed rim, dispersion, tilt-lit specular
+                    if (shader == null) { shader = new android.graphics.RuntimeShader(Universal.CAP); glass.setShader(shader); }
+                    shader.setFloatUniform("size", cap.width(), cap.height());
+                    shader.setFloatUniform("radius", r);
+                    shader.setFloatUniform("dark", dark ? 1f : 0f);
+                    shader.setFloatUniform("light", Universal.lightX, Universal.lightY);
+                    shader.setFloatUniform("press", Math.min(1f, Math.max(press, Goo.pressOf(key))));
+                    shader.setFloatUniform("dp", dp);
+                    shader.setFloatUniform("density", panel ? 2.4f : 1f);
+                    RectF m = mergeRect;
+                    shader.setFloatUniform("merge", m != null ? 1f : 0f);
+                    shader.setFloatUniform("rectB", m != null ? m.left : 0f, m != null ? m.top : 0f, m != null ? m.right : 0f, m != null ? m.bottom : 0f);
+                    shader.setFloatUniform("radiusB", mergeRadius);
+                    shader.setFloatUniform("k", mergeK);
+                    c.save();
+                    c.translate(cap.left, cap.top);
+                    if (m != null) {
+                        // the fused drop reaches over the neighbour: draw the union (ancestors are unclipped)
+                        float pad = mergeK;
+                        c.drawRect(Math.min(0, m.left) - pad, Math.min(0, m.top) - pad,
+                                Math.max(cap.width(), m.right) + pad, Math.max(cap.height(), m.bottom) + pad, glass);
+                    } else {
+                        c.drawRect(0, 0, cap.width(), cap.height(), glass);
+                    }
+                    c.restore();
+                    return;
+                } catch (Throwable t) {
+                    L.e("glass shader", t);   // fall through to the drawn gradients
+                }
+            }
             c.drawRoundRect(cap, r, r, fill);
             c.drawRoundRect(cap, r, r, spec);
             if (press > 0.01f) {
