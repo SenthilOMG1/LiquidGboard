@@ -32,35 +32,57 @@ final class Tint {
         return blackLabels;
     }
 
-    /** Lift of dark-glass keys (alpha of the white mask): constant, the glass never adapts. */
-    static int keyLift() {
-        return 0x34;
+    /** Near-black behind the keys (Chrome's strip, dark apps): the glass gets a light frosted lift. */
+    private static volatile boolean lifted;
+
+    static boolean lifted() {
+        return lifted;
     }
 
-    static void start(final View rootView) {
-        if (started && startedRoot != null && startedRoot.get() != rootView) {
-            View cur = startedRoot.get();
-            // never take the listener from a keyboard that is still on screen
-            if (cur != null && cur.isAttachedToWindow() && cur.getWindowVisibility() == View.VISIBLE) return;
-            if (!rootView.isShown()) return;
+    /** Lift of dark-glass keys (alpha of the white mask): stronger over near-black so keys read as glass. */
+    static int keyLift() {
+        return lifted ? 0x5c : 0x34;
+    }
+
+    private static java.lang.ref.WeakReference<View> pickView;
+
+    /**
+     * @param target the view whose backdrop is sampled: a glassed key in the middle of the board,
+     *               so only what is BEHIND THE KEYS counts (the root spans the whole full-screen
+     *               window and averaged the app above the keyboard in: Chrome's black strip under
+     *               a white page gave mid values and black letters on black). null = the root.
+     */
+    static void start(final View rootView, View target) {
+        final View want = target != null ? target : rootView;
+        if (started) {
+            View cur = pickView != null ? pickView.get() : null;
+            View curRoot = startedRoot != null ? startedRoot.get() : null;
+            if (cur == want) return;
+            if (curRoot != rootView) {
+                // never take the listener from a keyboard that is still on screen
+                if (curRoot != null && curRoot.isAttachedToWindow() && curRoot.getWindowVisibility() == View.VISIBLE) return;
+                if (!rootView.isShown()) return;
+            } else if (cur != null && cur != rootView && cur.isAttachedToWindow() && cur.isShown()) {
+                return;                      // keep a key that is still on screen: no re-register churn
+            }
             stop();
         }
-        if (started || !HonorGlass.available() || !Prefs.b(rootView.getContext(), Prefs.ADAPT_COLOR)) return;
+        if (!HonorGlass.available() || !Prefs.b(rootView.getContext(), Prefs.ADAPT_COLOR)) return;
         final View root = rootView;
         try {
             HnMaterialManager.ColorPickParams p = new HnMaterialManager.ColorPickParams();
-            p.frameInterval = 15;            // ~8 samples/s at 120 Hz: labels follow scrolling content
+            p.frameInterval = 10;            // ~12 samples/s at 120 Hz: follows Chrome repainting behind the keys
             p.crossLayer = true;             // what is BEHIND the keyboard window
             p.mode = HnMaterialManager.ColorPickParams.COLOR_PICK_MODE_VALUE;
             p.needCallback = true;
-            HnMaterialManager.setColorPickListener(root, new HnMaterialManager.IColorPickListenerEx() {
+            HnMaterialManager.setColorPickListener(want, new HnMaterialManager.IColorPickListenerEx() {
                 @Override public void colorChangedEx(long frame, HnMaterialManager.ColorPickResult r) {
                     final int v = r.avgValue;
                     MAIN.post(new Runnable() {
                         @Override public void run() {
                             try {
-                                // a late sample from a keyboard we already left: ignore
-                                if (!started || startedRoot == null || startedRoot.get() != root) return;
+                                // a late sample from a view we already left: ignore
+                                if (!started || pickView == null || pickView.get() != want) return;
                                 if (rawLogged < 12) { rawLogged++; L.d("colour pick value=" + v); }
                                 if (v < 0 || v > 100) return;            // Honor discards out-of-range samples too
                                 onValue(root, v / 100f);
@@ -70,8 +92,9 @@ final class Tint {
                 }
             }, p);
             startedRoot = new java.lang.ref.WeakReference<>(rootView);
+            pickView = new java.lang.ref.WeakReference<>(want);
             started = true;                  // only once the listener is really in place
-            L.d("adaptive labels: colour pick listening");
+            L.d("adaptive labels: sampling behind " + (want == rootView ? "the keyboard" : "a key"));
         } catch (Throwable t) {
             L.d("adaptive labels unavailable: " + t);
         }
@@ -80,16 +103,18 @@ final class Tint {
     /** Adaptive labels or glass turned off, or the keyboard moved: stop sampling. */
     static void stop() {
         if (!started) return;
-        View cur = startedRoot != null ? startedRoot.get() : null;
+        View cur = pickView != null ? pickView.get() : null;
         try { if (cur != null) HnMaterialManager.removeColorPickListener(cur); } catch (Throwable ignored) {}
         started = false;
         startedRoot = null;
+        pickView = null;
+        lifted = false;
         value = -1f;
     }
 
     private static void onValue(View root, float v) {
         // ease toward the new value so scrolling content doesn't strobe the labels
-        value = value < 0 ? v : value + (v - value) * 0.35f;
+        value = value < 0 ? v : value + (v - value) * 0.5f;
         // black over bright, white over dark; the switch points sit around the contrast crossover
         // (~0.46) with hysteresis so a mid-grey app doesn't make the labels flicker
         Boolean want = blackLabels == null ? Boolean.valueOf(value > 0.50f)
@@ -98,6 +123,13 @@ final class Tint {
             blackLabels = want;
             L.d("labels -> " + (want ? "black" : "white") + " value=" + String.format("%.2f", value));
             Glass.recolor(root);
+        }
+        // frosted lift over near-black, with hysteresis (on < 0.10, off > 0.18) so it never flickers
+        boolean lift = lifted ? value < 0.18f : value < 0.10f;
+        if (lift != lifted) {
+            lifted = lift;
+            L.d("frosted lift " + (lift ? "on" : "off") + " value=" + String.format("%.2f", value));
+            Glass.contrastChanged(root);     // restyle slab + keys with the new recipe
         }
     }
 }
