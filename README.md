@@ -183,8 +183,12 @@ coming. Feature requests in the message are welcome.
 
 ## Credits
 
-Made by Senthil & Miya. Thanks to the PixelBoard project (Akshay Kadam), whose work
-showed which Gboard flags enable Rambler, and to REAndroid for APKEditor.
+Made by Senthil & Miya.
+
+- **PixelBoard** (Akshay Kadam): its work showed which Gboard flags unlock Rambler and AI Writing Tools, and how
+  to get past Gboard's signature check. LiquidGboard is built from stock Gboard and contains no PixelBoard code.
+- **ARSCLib / APKEditor** (REAndroid): the APK, resource and dex engine behind the installer (Apache-2.0).
+- **apksig** (Android Open Source Project): signing in the installer (Apache-2.0).
 
 ## License
 
