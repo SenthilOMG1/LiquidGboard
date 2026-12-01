@@ -1,0 +1,1778 @@
+package com.liquidglass.kb;
+
+import android.animation.ValueAnimator;
+import android.content.Context;
+import android.content.ContextWrapper;
+import android.content.SharedPreferences;
+import android.content.res.Configuration;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.ColorFilter;
+import android.graphics.LinearGradient;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.PixelFormat;
+import android.graphics.RadialGradient;
+import android.graphics.Rect;
+import android.graphics.RectF;
+import android.graphics.Shader;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
+import android.inputmethodservice.InputMethodService;
+import android.util.Log;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
+import android.view.Window;
+import android.view.WindowManager;
+import android.view.animation.PathInterpolator;
+import android.widget.ImageView;
+import android.widget.TextView;
+
+import java.lang.ref.WeakReference;
+import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.WeakHashMap;
+
+/**
+ * Liquid glass for Gboard.
+ *
+ * Hooks (smali): InputView / popup views / SoftKeyView get onAttachedToWindow -> attach/popup/key.
+ *
+ * On MagicOS 11 everything is Honor's own system liquid glass ({@link HonorGlass}): the keyboard
+ * slab, every key and every popup (key previews, accent pickers) is an HnLiquidGlassMaterial that
+ * refracts the app behind the keyboard. Gboard's own theme fills are removed, not covered. On
+ * other systems it falls back to a blur + drawn glass look.
+ */
+public final class Glass {
+    static final String TAG = "LiquidKb";
+    private static final int TAG_DONE = 0x6c6b0001;
+    private static final int TAG_SIG = 0x6c6b0002;
+    private static final HashSet<String> dumpedRoots = new HashSet<>();
+    private static final ArrayList<WeakReference<View>> roots = new ArrayList<>();
+    private static int generation;
+    private static SharedPreferences.OnSharedPreferenceChangeListener prefListener;
+
+    private Glass() {}
+
+    // ---------------------------------------------------------------- entry points
+
+    public static void attach(final View root) {
+        try {
+            L.init(root.getContext());
+            privacyDefaults(root.getContext());
+            listenPrefs(root.getContext());
+            Mic.init(root.getContext(), MIC_CHANGED);
+            if (root.getTag(TAG_DONE) == null) {
+                root.setTag(TAG_DONE, Boolean.TRUE);
+                roots.add(new WeakReference<>(root));
+                final Runnable restyle = new Runnable() {
+                    @Override public void run() {
+                        try { apply(root); } catch (Throwable t) { L.e("apply failed", t); }
+                    }
+                };
+                root.setTag(TAG_SIG, restyle);
+                root.getViewTreeObserver().addOnWindowVisibilityChangeListener(new ViewTreeObserver.OnWindowVisibilityChangeListener() {
+                    @Override public void onWindowVisibilityChanged(int vis) {
+                        if (vis != View.VISIBLE) return;
+                        if (root.getTag(TAG_POPUP_ROOT) == null) Chips.attach(root);
+                        // the window surface (and with it the window blur layer) is recreated on
+                        // every show: force a full glass pass now and twice more as it settles
+                        styled.remove(root);
+                        root.setTag(TAG_SIG + 1, null);
+                        root.post(restyle);
+                        root.postDelayed(new Runnable() { @Override public void run() { styled.remove(root); root.post(restyle); } }, 160);
+                        root.postDelayed(new Runnable() { @Override public void run() { styled.remove(root); root.post(restyle); } }, 450);
+                    }
+                });
+                root.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+                    @Override public boolean onPreDraw() {
+                        try { guard(root, restyle); } catch (Throwable t) { L.e("frame guard", t); }
+                        return true;
+                    }
+                });
+                root.getViewTreeObserver().addOnGlobalLayoutListener(new ViewTreeObserver.OnGlobalLayoutListener() {
+                    @Override public void onGlobalLayout() {
+                        // Freshly inflated keys (letters <-> ?123 <-> emoji, new header chips) would
+                        // show Gboard's stock skin for the frames until the coalesced pass: global
+                        // layout runs before this frame's draw, so glass them right now.
+                        try {
+                            if (root.getWidth() > 0 && root.getWindowVisibility() == View.VISIBLE
+                                    && hasUnstyled((ViewGroup) root, root.getWidth())) {
+                                root.removeCallbacks(restyle);
+                                restyle.run();
+                                return;
+                            }
+                        } catch (Throwable t) { L.e("layout pass", t); }
+                        // Gboard animates panels with a layout per frame: coalesce to one glass
+                        // pass per 40 ms (plus a trailing one) instead of a full rebuild per frame
+                        root.removeCallbacks(restyle);
+                        long wait = Math.max(0, 40 - (android.os.SystemClock.uptimeMillis() - lastApplyAt));
+                        root.postDelayed(restyle, wait);
+                    }
+                });
+            }
+            root.post((Runnable) root.getTag(TAG_SIG));
+            if (root.getTag(TAG_POPUP_ROOT) == null) Chips.attach(root);
+        } catch (Throwable t) {
+            L.e("attach failed", t);
+        }
+    }
+
+    /** Dictation started/stopped: re-run the glass pass (glow + header keys) on live keyboards. */
+    private static final Runnable MIC_CHANGED = new Runnable() {
+        @Override public void run() {
+            for (WeakReference<View> r : roots) {
+                View root = r.get();
+                if (root == null || !root.isAttachedToWindow()) continue;
+                Object restyle = root.getTag(TAG_SIG);
+                if (restyle instanceof Runnable) { root.removeCallbacks((Runnable) restyle); root.post((Runnable) restyle); }
+                Object slab = root.getTag(TAG_SIG + 1);
+                if (slab instanceof Rect && !((Rect) slab).isEmpty()) AiGlow.update(root, (Rect) slab, aiSeen || ramblerShowing() || Mic.listening());
+            }
+        }
+    };
+
+    private static WeakReference<View> rambler;
+
+    /** Gboard's Rambler widget (own window with the ✕ / ✓ keys): glass its keys, drive the AI glow. */
+    public static void ramblerWidget(final View w) {
+        try {
+            rambler = new WeakReference<>(w);
+            android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper()); // runs even after detach
+            h.post(new Runnable() { @Override public void run() { ramblerPass(w); } });
+            h.postDelayed(new Runnable() { @Override public void run() { ramblerPass(w); } }, 250);
+        } catch (Throwable t) {
+            L.e("rambler hook", t);
+        }
+    }
+
+    static boolean ramblerShowing() {
+        View w = rambler != null ? rambler.get() : null;
+        return w != null && w.isAttachedToWindow() && w.isShown() && w.getWidth() > 0;
+    }
+
+    private static void ramblerPass(View w) {
+        boolean on = ramblerShowing();
+        L.d("rambler widget shown=" + on + " inInputView=" + isInInputView(w) + " root=" + w.getRootView().getClass().getSimpleName());
+        if (on && Prefs.b(w.getContext(), Prefs.GLASS_ON) && w instanceof ViewGroup) {
+            ArrayList<View> ks = new ArrayList<>();
+            collectKeys((ViewGroup) w, ks);
+            boolean honor = HonorGlass.available(), dark = dark(w.getContext());
+            float dp = w.getResources().getDisplayMetrics().density;
+            View right = null;
+            for (View k : ks) if (right == null || k.getX() > right.getX()) right = k;
+            for (View k : ks) {
+                if (k.getWidth() == 0) continue;
+                stripBackgrounds(k);
+                float d = Math.min(k.getWidth(), k.getHeight()) - 6 * dp;
+                RectF cap = new RectF((k.getWidth() - d) / 2f, (k.getHeight() - d) / 2f, (k.getWidth() + d) / 2f, (k.getHeight() + d) / 2f);
+                if (honor) {
+                    HonorGlass.apply(k, k == right ? HonorGlass.Kind.ACCENT : HonorGlass.Kind.KEY, cap, d / 2f, dark, 0, 0, -1);
+                    k.setTag(TAG_CAP, cap);
+                    k.setBackground(new Probe(k, cap, d / 2f));
+                } else {
+                    k.setBackground(new KeyDrawable(k, dark, dp));
+                }
+            }
+        }
+        // glow on the keyboard body
+        for (WeakReference<View> r : roots) {
+            View root = r.get();
+            if (root == null || !root.isAttachedToWindow()) continue;
+            Object slab = root.getTag(TAG_SIG + 1);
+            if (slab instanceof Rect && !((Rect) slab).isEmpty()) AiGlow.update(root, (Rect) slab, on || aiSeen || Mic.listening());
+        }
+    }
+
+    private static final HashSet<String> loggedFills = new HashSet<>();
+    /** Header keys whose Gboard circle was replaced by accent circle glass (styleKey leaves them be). */
+    private static final WeakHashMap<View, Boolean> accentKeys = new WeakHashMap<>();
+
+    /**
+     * Rambler mode swaps the header keys' icons; the confirm key paints its own filled circle that
+     * covers the glass. Drop painted shape fills inside header keys and give that key accent glass.
+     */
+    private static void headerFills(View root, boolean dark, float dp) {
+        View hdr = findById(root, "keyboard_header_view_holder");
+        if (!(hdr instanceof ViewGroup)) return;
+        headerPills(hdr, root.getWidth(), dark, dp, false);
+        ArrayList<View> ks = new ArrayList<>();
+        collectKeys((ViewGroup) hdr, ks);
+        for (View k : ks) {
+            if (k.getWidth() == 0) continue;
+            StringBuilder desc = loggedFills.size() < 40 ? new StringBuilder(idName(k)).append(" bg=").append(dn(k.getBackground())) : null;
+            boolean filled = fills(k, k, desc);
+            if (desc != null && loggedFills.add(desc.toString())) L.d("header key " + desc + (filled ? " -> accent glass" : ""));
+            // the mic / Rambler confirm key: Gboard's filled circle becomes accent circle glass
+            if ((filled || accentKeys.containsKey(k)) && "key_pos_header_power_key".equals(idName(k)) && HonorGlass.available()) {
+                accentKeys.put(k, Boolean.TRUE);
+                String sig = "accent:" + k.getWidth() + "x" + k.getHeight() + ":" + dark + ":" + generation;
+                if (sig.equals(styled.get(k)) && k.getBackground() instanceof Probe) continue;
+                styled.put(k, sig);
+                float d = Math.min(k.getWidth(), k.getHeight()) - 10 * dp;
+                RectF cap = new RectF((k.getWidth() - d) / 2f, (k.getHeight() - d) / 2f, (k.getWidth() + d) / 2f, (k.getHeight() + d) / 2f);
+                HonorGlass.apply(k, HonorGlass.Kind.ACCENT, cap, d / 2f, dark, 0, 0, -1);
+                k.setTag(TAG_CAP, cap);
+                k.setBackground(new Probe(k, cap, d / 2f));
+            }
+        }
+    }
+
+    private static final WeakHashMap<View, String> pillDone = new WeakHashMap<>();
+
+    /**
+     * Gboard's chips in the top row (proactive suggestions after Rambler: close, undo, clipboard
+     * "Screenshot" chip...) paint their own solid pills. Turn every such pill into a glass pill; inside
+     * an already glassed key just drop the paint.
+     */
+    private static void headerPills(View v, int rootW, boolean dark, float dp, boolean insideGlass) {
+        if (v.getVisibility() != View.VISIBLE || v.getWidth() == 0 || v.getHeight() == 0) return;
+        String cls = v.getClass().getName();
+        if (cls.contains("AccessPoint")) return;                 // toolbar icons: glassed elsewhere
+        if (cls.endsWith("CardView") || v instanceof android.widget.ImageView) return; // thumbnails clip to their card
+        Drawable bg = v.getBackground();
+        if (bg instanceof Probe || bg instanceof KeyDrawable || accentKeys.containsKey(v) || cls.endsWith("SoftKeyView")) {
+            // already glass, or a key that styleKey glasses right after this pass: never a second
+            // glass inside it (was: circle glass inside the ✨ / mic key's square on the first pass)
+            insideGlass = true;
+        } else if (hasShape(bg) && v.getHeight() >= 24 * dp && v.getHeight() <= 64 * dp && v.getWidth() <= rootW * 0.8f) {
+            String desc = cls.substring(cls.lastIndexOf('.') + 1) + " " + idName(v) + " " + v.getWidth() + "x" + v.getHeight() + " bg=" + dn(bg);
+            if (loggedFills.size() < 60 && loggedFills.add(desc)) L.d("header pill " + desc + (insideGlass ? " (paint dropped)" : " -> glass"));
+            v.setBackground(null);
+            if (!insideGlass && HonorGlass.available()) {
+                RectF r = new RectF(0, 0, v.getWidth(), v.getHeight());
+                HonorGlass.apply(v, HonorGlass.Kind.KEY, r, v.getHeight() / 2f, dark, 0, 0, -1);
+                v.setTag(TAG_CAP, r);
+                v.setBackground(new Probe(v, r, v.getHeight() / 2f));
+                pillDone.put(v, v.getWidth() + "x" + v.getHeight() + dark + generation);
+                insideGlass = true;
+            }
+        }
+        if (bg instanceof Probe && pillDone.containsKey(v)) {
+            String sig = v.getWidth() + "x" + v.getHeight() + dark + generation;
+            if (!sig.equals(pillDone.get(v))) {                  // chip resized (new text): re-shape its glass
+                RectF r = new RectF(0, 0, v.getWidth(), v.getHeight());
+                HonorGlass.apply(v, HonorGlass.Kind.KEY, r, v.getHeight() / 2f, dark, 0, 0, -1);
+                v.setTag(TAG_CAP, r);
+                v.setBackground(new Probe(v, r, v.getHeight() / 2f));
+                pillDone.put(v, sig);
+            }
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) headerPills(g.getChildAt(i), rootW, dark, dp, insideGlass);
+        }
+    }
+
+    private static String dn(Drawable d) {
+        if (d == null) return "-";
+        String n = d.getClass().getSimpleName();
+        if (d instanceof android.graphics.drawable.LayerDrawable) {
+            android.graphics.drawable.LayerDrawable l = (android.graphics.drawable.LayerDrawable) d;
+            StringBuilder b = new StringBuilder(n).append('[');
+            for (int i = 0; i < l.getNumberOfLayers(); i++) b.append(i > 0 ? "," : "").append(dn(l.getDrawable(i)));
+            return b.append(']').toString();
+        }
+        if (d instanceof android.graphics.drawable.DrawableWrapper) return n + "(" + dn(((android.graphics.drawable.DrawableWrapper) d).getDrawable()) + ")";
+        if (d instanceof android.graphics.drawable.StateListDrawable || d instanceof android.graphics.drawable.DrawableContainer) return n + "(" + dn(d.getCurrent() == d ? null : d.getCurrent()) + ")";
+        return n;
+    }
+
+    /** A painted fill anywhere inside (wrappers, layers, ripples, state lists): Gboard's old button look. */
+    private static boolean hasShape(Drawable d) {
+        if (d == null) return false;
+        if (isShape(d)) return true;
+        if (d instanceof android.graphics.drawable.DrawableWrapper) return hasShape(((android.graphics.drawable.DrawableWrapper) d).getDrawable());
+        if (d instanceof android.graphics.drawable.LayerDrawable) {
+            android.graphics.drawable.LayerDrawable l = (android.graphics.drawable.LayerDrawable) d;
+            for (int i = 0; i < l.getNumberOfLayers(); i++) if (hasShape(l.getDrawable(i))) return true;
+            return false;
+        }
+        if (d instanceof android.graphics.drawable.DrawableContainer) return d.getCurrent() != d && hasShape(d.getCurrent());
+        // Gboard's own wrapper classes (obfuscated, e.g. rhk / FocusRingDrawable) without the platform base
+        String n = d.getClass().getName();
+        return n.endsWith("FocusRingDrawable") || (!n.startsWith("android.") && !n.startsWith("com.liquidglass") && n.indexOf('.') < 0);
+    }
+
+    private static boolean isShape(Drawable d) {
+        return d instanceof GradientDrawable || d instanceof android.graphics.drawable.ShapeDrawable;
+    }
+
+    /** Remove shape fills (circle backgrounds) from a key's inner views and layered icons. */
+    private static boolean fills(View v, View key, StringBuilder desc) {
+        boolean found = false;
+        if (v != key) {
+            Drawable bg = v.getBackground();
+            if (bg != null && desc != null) desc.append(" | ").append(v.getClass().getSimpleName()).append(' ').append(v.getWidth()).append("x").append(v.getHeight()).append(" bg=").append(dn(bg));
+            if (hasShape(bg)) { v.setBackground(null); found = true; }
+            if (v instanceof android.widget.ImageView) {
+                Drawable img = ((android.widget.ImageView) v).getDrawable();
+                if (desc != null) desc.append(" | img ").append(v.getWidth()).append("x").append(v.getHeight()).append(' ').append(dn(img));
+                if (img instanceof android.graphics.drawable.LayerDrawable) {
+                    android.graphics.drawable.LayerDrawable l = (android.graphics.drawable.LayerDrawable) img;
+                    for (int i = 0; i < l.getNumberOfLayers(); i++) {
+                        if (isShape(l.getDrawable(i)) && l.getDrawable(i).getAlpha() != 0) { l.getDrawable(i).setAlpha(0); found = true; }
+                    }
+                }
+            }
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) found |= fills(g.getChildAt(i), key, desc);
+        }
+        return found;
+    }
+
+    private static void collectKeys(ViewGroup g, ArrayList<View> out) {
+        for (int i = 0; i < g.getChildCount(); i++) {
+            View v = g.getChildAt(i);
+            if (v.getVisibility() != View.VISIBLE) continue;
+            if (v.getClass().getName().endsWith("SoftKeyView")) out.add(v);
+            else if (v instanceof ViewGroup) collectKeys((ViewGroup) v, out);
+        }
+    }
+
+    private static final int TAG_KEYS = 0x6c6b0013;
+    private static long guardRanAt;
+
+    /**
+     * Last line of defence, before every frame: no key (or anything inside it) may draw Gboard's own
+     * skin over the glass, whatever path Gboard used to set it (inner holders, state changes,
+     * theme refresh, no layout pass). Inner fills are dropped on the spot; a key that lost its
+     * glass entirely gets a synchronous glass pass (rate limited, so a stubborn view can't loop).
+     */
+    @SuppressWarnings("unchecked")
+    private static void guard(View root, Runnable restyle) {
+        if (root.getWidth() == 0 || root.getWindowVisibility() != View.VISIBLE) return;
+        Context c = root.getContext();
+        if (!Prefs.b(c, Prefs.GLASS_ON)) return;
+        Drawable rb = root.getBackground();
+        if (rb != null && !(rb instanceof BodyDrawable) && HonorGlass.available()) root.setBackground(null);
+        Object o = root.getTag(TAG_KEYS);
+        if (!(o instanceof ArrayList)) return;
+        boolean lost = false;
+        int lc = labelColor(c);
+        for (View k : (ArrayList<View>) o) {
+            if (k.getWidth() == 0 || !k.isAttachedToWindow() || k.getVisibility() != View.VISIBLE) continue;
+            Drawable bg = k.getBackground();
+            if (!(bg instanceof Probe) && !(bg instanceof KeyDrawable)) { lost = true; continue; }
+            if (k instanceof ViewGroup && innerFill((ViewGroup) k)) stripBackgrounds(k);
+            if (lc != 0 || k.getTag(TAG_LBL) != null) labelCheck(k, lc);
+        }
+        if (lost) {
+            long now = android.os.SystemClock.uptimeMillis();
+            if (now - guardRanAt < 120) return;
+            guardRanAt = now;
+            root.removeCallbacks(restyle);
+            restyle.run();
+        }
+    }
+
+    /** Cheap per-frame check: first label off colour -> repaint the key's labels. */
+    private static void labelCheck(View k, int lc) {
+        TextView t = firstText(k);
+        boolean off = t != null && lc != 0 && t.getCurrentTextColor() != lc;
+        if (off || (lc == 0 && k.getTag(TAG_LBL) != null)) {
+            paintLabels(k, lc);
+            k.setTag(TAG_LBL, lc != 0 ? Boolean.TRUE : null);   // key-level marker: labels were recoloured
+        } else if (lc != 0 && k.getTag(TAG_LBL) == null) {
+            paintLabels(k, lc);                                     // icons-only keys (shift, delete, mic)
+            k.setTag(TAG_LBL, Boolean.TRUE);
+        }
+    }
+
+    private static boolean innerFill(ViewGroup g) {
+        for (int i = 0; i < g.getChildCount(); i++) {
+            View ch = g.getChildAt(i);
+            if (ch.getBackground() != null && !ch.getClass().getName().endsWith("CardView")) return true;
+            if (ch instanceof ViewGroup && !(ch instanceof TextView) && innerFill((ViewGroup) ch)) return true;
+        }
+        return false;
+    }
+
+    /** Put a key's own cap glass back (after a liquid merge was torn down). */
+    static void reglass(View k) {
+        Object c = k.getTag(TAG_CAP);
+        if (!(c instanceof RectF) || !HonorGlass.available()) return;
+        RectF r = (RectF) c;
+        float dp = k.getResources().getDisplayMetrics().density;
+        HonorGlass.apply(k, isAccentKey(k) || accentKeys.containsKey(k) ? HonorGlass.Kind.ACCENT : HonorGlass.Kind.KEY,
+                r, capRadius(r, dp), dark(k.getContext()), 0, 0, -1);
+    }
+
+    /** A visible key the glass pass would style that still wears Gboard's skin (or none of ours). */
+    private static boolean hasUnstyled(ViewGroup g, int rootW) {
+        for (int i = 0; i < g.getChildCount(); i++) {
+            View v = g.getChildAt(i);
+            if (v.getVisibility() != View.VISIBLE) continue;
+            if (v.getClass().getName().endsWith("SoftKeyView")) {
+                if (v.getWidth() == 0 || v.getHeight() == 0) continue;
+                if (!(v.getWidth() < rootW * 0.7f || isCandidate(v))) continue;
+                Drawable bg = v.getBackground();
+                if (!(bg instanceof Probe) && !(bg instanceof KeyDrawable)) return true;
+                if (bg instanceof Probe && sizeChanged(v)) return true;
+            } else if (v instanceof ViewGroup) {
+                if (hasUnstyled((ViewGroup) v, rootW)) return true;
+            }
+        }
+        return false;
+    }
+
+    /** Key resized since its glass was shaped (Gboard reuses key views across layouts). */
+    private static boolean sizeChanged(View k) {
+        String s = styled.get(k);
+        if (s == null) return true;
+        int x = s.lastIndexOf(':' + "" + k.getWidth() + "x" + k.getHeight() + ":");
+        return x < 0;
+    }
+
+    /** Key preview bubbles, long-press accent pickers and other Gboard popups. */
+    public static void popup(final View v) {
+        try {
+            L.init(v.getContext());
+            if (!Prefs.b(v.getContext(), Prefs.GLASS_ON) || !Prefs.b(v.getContext(), Prefs.POPUP_GLASS)) return;
+            v.post(new Runnable() {
+                @Override public void run() {
+                    try { stylePopup(v); } catch (Throwable t) { L.e("popup failed", t); }
+                }
+            });
+            if (v.getTag(TAG_DONE + 12) != null) return; // listeners already registered for this popup
+            v.setTag(TAG_DONE + 12, Boolean.TRUE);
+            v.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+                @Override public boolean onPreDraw() {
+                    try {
+                        View b = bubbleOf(v);
+                        if (b != null && b.getBackground() != null) { styled.remove(v); stylePopup(v); }
+                    } catch (Throwable t) { L.e("popup predraw", t); }
+                    return true;
+                }
+            });
+            v.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+                @Override public void onLayoutChange(View x, int l, int t, int r, int b, int ol, int ot, int or, int ob) {
+                    if (r - l != or - ol || b - t != ob - ot) {
+                        try { stylePopup(v); } catch (Throwable e) { L.e("popup relayout failed", e); }
+                    }
+                }
+            });
+        } catch (Throwable t) {
+            L.e("popup hook failed", t);
+        }
+    }
+
+    /** Every SoftKeyView: if it lives outside the main keyboard (a popup window), glass that window. */
+    public static void key(View k) {
+        try {
+            View root = k.getRootView();
+            if (root != null && root.getTag(TAG_DONE) == null && !(isInInputView(k))) {
+                root.setTag(TAG_POPUP_ROOT, Boolean.TRUE);
+                attach(root);
+            }
+        } catch (Throwable t) {
+            L.e("key hook failed", t);
+        }
+    }
+
+    private static boolean isInInputView(View v) {
+        for (Object p = v.getParent(); p instanceof View; p = ((View) p).getParent()) {
+            if (((View) p).getTag(TAG_DONE) != null) return true;
+        }
+        return false;
+    }
+
+    /** Smart contrast flipped: restyle everything and recolour the labels. */
+    static void contrastChanged(View root) {
+        generation++;
+        root.removeCallbacks((Runnable) root.getTag(TAG_SIG));
+        root.post((Runnable) root.getTag(TAG_SIG));
+    }
+
+    /** Re-apply only the body/panel glass (adaptive tint changed): no key restyle. */
+    static void refreshBody(View root) {
+        try {
+            Object r = root.getTag(TAG_SIG + 1);
+            if (!(r instanceof Rect) || ((Rect) r).isEmpty()) return;
+            float dp = root.getResources().getDisplayMetrics().density;
+            boolean dark = dark(root.getContext());
+            HonorGlass.apply(root, lastPanel ? HonorGlass.Kind.PANEL : HonorGlass.Kind.BODY, new RectF((Rect) r), 28 * dp, dark, 0, 0, -1);
+        } catch (Throwable t) {
+            L.e("tint refresh", t);
+        }
+    }
+
+    private static boolean lastPanel;
+
+    private static void listenPrefs(Context c) {
+        if (prefListener != null) return;
+        prefListener = new SharedPreferences.OnSharedPreferenceChangeListener() {
+            @Override public void onSharedPreferenceChanged(SharedPreferences sp, String key) {
+                generation++;
+                for (WeakReference<View> w : roots) {
+                    View r = w.get();
+                    if (r != null) {
+                        r.removeCallbacks((Runnable) r.getTag(TAG_SIG));
+                        r.post((Runnable) r.getTag(TAG_SIG));
+                    }
+                }
+            }
+        };
+        Prefs.get(c).registerOnSharedPreferenceChangeListener(prefListener);
+        try {
+            android.database.ContentObserver obs = new android.database.ContentObserver(new android.os.Handler(android.os.Looper.getMainLooper())) {
+                @Override public void onChange(boolean self) {
+                    SystemGlass.invalidate();
+                    L.d("system glass changed: " + SystemGlass.describe(appCtx));
+                    prefListener.onSharedPreferenceChanged(null, "system");
+                }
+            };
+            appCtx = c.getApplicationContext();
+            for (String k : SystemGlass.KEYS) {
+                c.getContentResolver().registerContentObserver(android.provider.Settings.System.getUriFor(k), false, obs);
+            }
+            L.d("system glass: " + SystemGlass.describe(c));
+        } catch (Throwable t) {
+            L.e("system glass observer failed", t);
+        }
+    }
+
+    private static Context appCtx;
+
+    static final int TAG_CAP = 0x6c6b0010;
+    private static final int TAG_POPUP_ROOT = 0x6c6b0011;
+    private static final int TAG_REFRESH = 0x6c6b0012;
+
+    /**
+     * SoftKeyView.setBackgroundDrawable hook. Gboard re-skins keys on every refresh; once a key wears
+     * our glass, its own fills (the pill-shaped action key, state tints) are refused.
+     * @return true to swallow Gboard's background
+     */
+    public static boolean keyBackground(View k, Drawable d) {
+        try {
+            if (d == null || d instanceof Probe || d instanceof KeyDrawable) return false;
+            if (k.getTag(TAG_CAP) == null && !(k.getBackground() instanceof Probe)) return false; // not styled yet
+            if (!Prefs.b(k.getContext(), Prefs.GLASS_ON)) return false;
+            refreshBeforeDraw(k);
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /**
+     * Gboard re-skins the key's inner holders together with the key. A posted runnable runs after
+     * the next frame (Choreographer's async frame message jumps the queue), so the stock pill
+     * flashed for a frame: strip it in a one-shot pre-draw of the same traversal instead.
+     */
+    private static void refreshBeforeDraw(final View k) {
+        if (k.getTag(TAG_REFRESH) != null) return;
+        k.setTag(TAG_REFRESH, Boolean.TRUE);
+        final ViewTreeObserver vto = k.getViewTreeObserver();
+        vto.addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+            @Override public boolean onPreDraw() {
+                try {
+                    ViewTreeObserver o = vto.isAlive() ? vto : k.getViewTreeObserver();
+                    o.removeOnPreDrawListener(this);
+                } catch (Throwable ignored) {}
+                k.setTag(TAG_REFRESH, null);
+                keyRefreshed(k);
+                return true;
+            }
+        });
+        k.invalidate();
+    }
+
+    /** After Gboard refreshed a key: its inner holders lose their fills again, labels follow contrast. */
+    static void keyRefreshed(View k) {
+        try { stripInner(k); } catch (Throwable t) { L.e("key refresh", t); }
+    }
+
+    /** Gboard paints the action key's pill on an inner holder view, not on the key itself. */
+    private static void stripInner(View v) {
+        if (!(v instanceof ViewGroup)) return;
+        ViewGroup g = (ViewGroup) v;
+        for (int i = 0; i < g.getChildCount(); i++) {
+            View ch = g.getChildAt(i);
+            if (ch.getBackground() != null && !(ch instanceof ImageView) && !(ch instanceof TextView)) ch.setBackground(null);
+            stripInner(ch);
+        }
+    }
+
+    /** The action (enter / search / send) key: Gboard draws it as a solid accent pill. */
+    static boolean isAccentKey(View k) {
+        String id = idName(k);
+        if (id != null && id.endsWith("ime_action")) return true;   // key_pos_ime_action, key_pos_candidates_ime_action
+        Object t = k.getTag();
+        return t instanceof String && ((String) t).contains("action-key");
+    }
+    /** Set from the active Gboard theme's key label colour; null until a keyboard was seen. */
+    private static Boolean themeDark;
+
+    /**
+     * Dark glass or light glass. Follows the Gboard theme actually in use (light letters -> dark
+     * glass, dark letters -> light glass), so any theme stays readable; falls back to night mode.
+     */
+    private static boolean privacyDone;
+
+    /** "Improve for everyone" (federated training) and usage statistics off. */
+    private static void privacyDefaults(Context c) {
+        if (privacyDone) return;
+        privacyDone = true;
+        try {
+            SharedPreferences gp = c.getApplicationContext().getSharedPreferences(c.getPackageName() + "_preferences", Context.MODE_PRIVATE);
+            if (gp.getBoolean("user_enable_federated_training", true) || gp.getBoolean("enable_user_metrics", true)) {
+                gp.edit().putBoolean("user_enable_federated_training", false).putBoolean("enable_user_metrics", false).apply();
+                L.d("privacy: federated training + usage metrics off");
+            }
+        } catch (Throwable t) {
+            L.e("privacy defaults", t);
+        }
+    }
+
+    static boolean dark(Context c) {
+        Boolean sc = Prefs.b(c, Prefs.ADAPT_COLOR) ? Tint.contrastDark() : null;
+        if (sc != null) return sc;
+        if (themeDark != null) return themeDark;
+        return (c.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+                == Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    private static final int TAG_ORIG_COLOR = 0x6c6b0015;
+    private static final int TAG_LBL = 0x6c6b0016;   // key's labels carry our adaptive colour
+
+    /** Wanted label colour, or 0 to leave Gboard's own (adaptive colour off / backdrop unknown). */
+    private static int labelColor(Context c) {
+        if (!Prefs.b(c, Prefs.ADAPT_COLOR) || !Prefs.b(c, Prefs.GLASS_ON)) return 0;
+        Boolean b = Tint.blackLabels();
+        return b == null ? 0 : b ? 0xff000000 : 0xffffffff;
+    }
+
+    /** Backdrop flipped bright/dark: recolour every key label and icon now (no glass rebuild). */
+    static void recolor(View root) {
+        try {
+            Object o = root.getTag(TAG_KEYS);
+            if (!(o instanceof ArrayList)) return;
+            int col = labelColor(root.getContext());
+            for (Object k : (ArrayList<?>) o) paintLabels((View) k, col);
+            root.invalidate();
+        } catch (Throwable t) {
+            L.e("recolor", t);
+        }
+    }
+
+    /** Text and icons inside a key take {@code col} (0 = restore Gboard's colours). */
+    private static void paintLabels(View v, int col) {
+        if (v instanceof TextView) {
+            TextView t = (TextView) v;
+            Object orig = t.getTag(TAG_ORIG_COLOR);
+            int cur = t.getCurrentTextColor();
+            if (col != 0) {
+                if (orig == null || (cur != col && cur != (Integer) orig)) t.setTag(TAG_ORIG_COLOR, cur == col && orig != null ? orig : (Object) cur);
+                if (cur != col) t.setTextColor(col);
+            } else if (orig != null) {
+                if (cur != (Integer) orig) t.setTextColor((Integer) orig);
+                t.setTag(TAG_ORIG_COLOR, null);
+            }
+        } else if (v instanceof ImageView) {
+            ImageView iv = (ImageView) v;
+            Object had = iv.getTag(TAG_ORIG_COLOR);
+            if (col != 0) {
+                if (!Integer.valueOf(col).equals(had)) {
+                    iv.setColorFilter(col, android.graphics.PorterDuff.Mode.SRC_IN);
+                    iv.setTag(TAG_ORIG_COLOR, col);
+                }
+            } else if (had != null) {
+                iv.clearColorFilter();
+                iv.setTag(TAG_ORIG_COLOR, null);
+            }
+        } else if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                View ch = g.getChildAt(i);
+                if (ch.getClass().getName().endsWith("CardView")) continue; // clipboard thumbnails keep their pixels
+                paintLabels(ch, col);
+            }
+        }
+    }
+
+    private static void detectTheme(ArrayList<View> keys) {
+        for (View k : keys) {
+            TextView t = firstText(k);
+            if (t == null || t.getText() == null || t.getText().length() == 0) continue;
+            Object orig = t.getTag(TAG_ORIG_COLOR);   // our adaptive recolour must not flip the glass theme
+            int col = orig instanceof Integer ? (Integer) orig : t.getCurrentTextColor();
+            double lum = (0.2126 * Color.red(col) + 0.7152 * Color.green(col) + 0.0722 * Color.blue(col)) / 255.0;
+            boolean d = lum > 0.5;
+            if (themeDark == null || themeDark != d) {
+                L.d("theme labels #" + Integer.toHexString(col) + " lum=" + String.format("%.2f", lum) + " -> " + (d ? "dark" : "light") + " glass");
+                themeDark = d;
+                generation++;
+            }
+            return;
+        }
+    }
+
+    private static TextView firstText(View v) {
+        if (v instanceof TextView) return (TextView) v;
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                TextView t = firstText(g.getChildAt(i));
+                if (t != null) return t;
+            }
+        }
+        return null;
+    }
+
+    // ---------------------------------------------------------------- main keyboard
+
+    private static final WeakHashMap<View, String> styled = new WeakHashMap<>();
+    private static boolean panelShowing, aiSeen;
+    private static int treeSig;
+    private static final ArrayList<WeakReference<View>> tabs = new ArrayList<>();
+    private static final ArrayList<View> pills = new ArrayList<>();
+    private static final ArrayList<View> lenses = new ArrayList<>();
+    private static final ArrayList<ViewGroup> tracks = new ArrayList<>();
+    private static final WeakHashMap<View, Boolean> tabState = new WeakHashMap<>();
+
+    private static long lastApplyAt;
+
+    private static void apply(View root) {
+        if (!(root instanceof ViewGroup) || root.getWidth() == 0) return;
+        lastApplyAt = android.os.SystemClock.uptimeMillis();
+        if (root.getHeight() != lastRootH) {
+            lastRootH = root.getHeight();
+            L.d("root h=" + lastRootH + " padBottom=" + root.getPaddingBottom());
+        }
+        Context c = root.getContext();
+        String rootName = root.getClass().getName();
+        if (dumpedRoots.add(rootName + root.getWidth())) {
+            L.d("---- tree of " + rootName + " ----");
+            dump(root, 0);
+        }
+        if (!Prefs.b(c, Prefs.GLASS_ON)) return;
+        float dp = c.getResources().getDisplayMetrics().density;
+        boolean honor = HonorGlass.available();
+
+        makeWindowTranslucent(root);
+
+        Rect slab = new Rect();
+        ArrayList<View> keys = new ArrayList<>();
+        panelShowing = false;
+        aiSeen = false;
+        treeSig = 0;
+        tabs.clear();
+        pills.clear();
+        lenses.clear();
+        tracks.clear();
+        walk((ViewGroup) root, root, slab, keys, false);
+        detectTheme(keys);
+        boolean dark = dark(c);
+        // The glass slab hugs the keyboard: from just above the topmost key / toolbar icon to the
+        // bottom. Gboard sometimes adds full-screen layers (expanded toolbar panel); those must
+        // never pull the glass up over the app.
+        // Gboard's keyboard_holder wraps whatever is showing (letters, emoji grid, panels); keys
+        // alone miss the emoji grid. Union both, and never accept something near full screen.
+        int screenH = root.getResources().getDisplayMetrics().heightPixels;
+        Rect content = new Rect();
+        keyBounds((ViewGroup) root, root, content);
+        View holder = findById(root, "keyboard_holder");
+        if (holder != null && holder.getVisibility() == View.VISIBLE && holder.getHeight() > 0
+                && holder.getHeight() < screenH * 0.8f) {
+            Rect hr = new Rect();
+            holder.getDrawingRect(hr);
+            ((ViewGroup) root).offsetDescendantRectToMyCoords(holder, hr);
+            content.union(hr);
+        }
+        if (!content.isEmpty() && root.getHeight() - content.top > screenH * 0.8f && holder != null) {
+            // a stray key far up (hidden placeholder): trust the holder only
+            Rect hr = new Rect();
+            holder.getDrawingRect(hr);
+            ((ViewGroup) root).offsetDescendantRectToMyCoords(holder, hr);
+            content.set(hr);
+        }
+        if (!content.isEmpty() && root.getHeight() - content.top < screenH * 0.85f) {
+            slab.set(0, Math.max(0, content.top - (int) (10 * dp)), root.getWidth(), root.getHeight());
+        } else if (!slab.isEmpty()) {
+            slab.bottom = Math.max(slab.bottom, root.getHeight());
+            if (slab.height() > screenH * 0.6f) slab.setEmpty();
+        }
+        stripSolidBars((ViewGroup) root);
+
+        // few key caps (emoji grid, toolbar panel) = the slab itself must carry the frost
+        boolean panel = keys.size() < 14 || panelShowing;
+        lastPanel = panel;
+        if (root.getTag(TAG_POPUP_ROOT) == null) {     // adaptive tint follows the main keyboard only
+            Tint.start(root);
+            if (!slab.isEmpty()) Tint.place(root, slab.top);
+        }
+        boolean ai = aiSeen || ramblerShowing() || Mic.listening();
+        headerFills(root, dark, dp);
+        if (root.getTag(TAG_POPUP_ROOT) == null) {     // glow + chips live on the main keyboard only
+            AiGlow.update(root, slab, ai);
+            if (root.getTag(TAG_POPUP_ROOT) == null) Chips.attach(root);
+        }
+        String sig = generation + ":" + dark + ":" + panel;
+        if (DEBUG_TREES && dumpedRoots.size() < 60 && dumpedRoots.add("sig:" + treeSig)) {
+            L.d("---- tree (structure changed, ai=" + aiSeen + ", " + keys.size() + " keys) ----");
+            dump(root, 0);
+        } else if (dumpedRoots.add("mode:" + panel + ":" + keys.size() / 5)) {
+            L.d("---- tree (" + (panel ? "panel" : "keys") + " mode, " + keys.size() + " keys) ----");
+            dump(root, 0);
+        }
+        if (honor) {
+            if (!sig.equals(styled.get(root)) || slabChanged(root, slab)) {
+                boolean win = HonorGlass.window(root, c, dark, panel);
+                RectF r = slab.isEmpty() ? null : new RectF(slab);
+                boolean body = HonorGlass.apply(root, panel ? HonorGlass.Kind.PANEL : HonorGlass.Kind.BODY, r, 28 * dp, dark, 0, 0, -1);
+                root.setTag(TAG_SIG + 1, new Rect(slab));
+                if (win && body) styled.put(root, sig);       // surface not ready: retry next pass
+                else root.postDelayed(new Runnable() { @Override public void run() { styled.remove(root); Object rs = root.getTag(TAG_SIG); if (rs instanceof Runnable) ((Runnable) rs).run(); } }, 120);
+                glassOutsideRoot(root, dark, panel, dp);
+                L.d("body glass slab=" + slab + " keys=" + keys.size());
+            }
+            if (root.getBackground() != null && !(root.getBackground() instanceof ColorDrawable
+                    && ((ColorDrawable) root.getBackground()).getColor() == Color.TRANSPARENT)) {
+                root.setBackground(null);
+            }
+        } else {
+            Drawable bg = root.getBackground();
+            BodyDrawable body = bg instanceof BodyDrawable ? (BodyDrawable) bg : null;
+            if (body == null || body.dark != dark) {
+                body = new BodyDrawable(root, dark, dp);
+                root.setBackground(body);
+            }
+            if (!slab.isEmpty()) body.setSlab(slab);
+        }
+
+        glassPills(dark, dp, sig);
+        glassTabs(root, dark);
+        if (HonorGlass.available()) for (ViewGroup t : tracks) attachSlider(t);
+
+        try { clipUnderBar((ViewGroup) root, keys, panel); } catch (Throwable t) { L.e("clip under bar", t); }
+
+        boolean keyGlass = Prefs.b(c, Prefs.KEY_GLASS);
+        Goo.setKeys(keys);
+        for (View k : keys) {
+            try { styleKey(k, honor && keyGlass, keyGlass, dark, dp, sig); } catch (Throwable t) { L.e("style key", t); }
+            int lc = labelColor(c);
+            if (lc != 0) { paintLabels(k, lc); k.setTag(TAG_LBL, Boolean.TRUE); }
+        }
+        root.setTag(TAG_KEYS, keys);
+    }
+
+    private static final int TAG_CLIPPED = 0x6c6b0014;
+    private static final ArrayList<WeakReference<View>> clipped = new ArrayList<>();
+
+    /**
+     * Emoji / GIF / sticker grids scroll on under the bottom bar (ABC, tabs, delete): Gboard hid
+     * that with the bar's solid fill, which the glass replaced, so emojis showed through the bar.
+     * Clip every vertically scrolling panel to end at the bar's top edge.
+     */
+    private static void clipUnderBar(ViewGroup root, ArrayList<View> keys, boolean panel) {
+        int barTop = Integer.MAX_VALUE;
+        if (panel) {
+            int h = root.getHeight();
+            for (ViewGroup t : tracks) {
+                if (!t.isShown() || t.getHeight() == 0) continue;
+                int top = topIn(root, t);
+                if (top > h * 0.55f) barTop = Math.min(barTop, top);  // bottom tabs, not the category row up top
+            }
+            for (View k : keys) {
+                if (!k.isShown() || k.getHeight() == 0) continue;
+                int top = topIn(root, k);
+                if (top > h * 0.55f) barTop = Math.min(barTop, top);  // bottom-row keys only (ABC, delete)
+            }
+        }
+        // drop clips that no longer apply (letters showing again, panel closed)
+        for (int i = clipped.size() - 1; i >= 0; i--) {
+            View v = clipped.get(i).get();
+            if (v == null) { clipped.remove(i); continue; }
+            if (barTop == Integer.MAX_VALUE || !v.isAttachedToWindow()) {
+                v.setClipBounds(null);
+                v.setTag(TAG_CLIPPED, null);
+                clipped.remove(i);
+            }
+        }
+        if (barTop == Integer.MAX_VALUE) return;
+        scrollers(root, root, barTop);
+    }
+
+    private static void scrollers(ViewGroup g, ViewGroup root, int barTop) {
+        for (int i = 0; i < g.getChildCount(); i++) {
+            View v = g.getChildAt(i);
+            if (v.getVisibility() != View.VISIBLE || v.getHeight() == 0) continue;
+            if (v.getClass().getName().endsWith("SoftKeyView")) continue;
+            if (v instanceof ViewGroup && v.getWidth() >= root.getWidth() * 0.6f
+                    && (v.canScrollVertically(1) || v.canScrollVertically(-1))) {
+                int top = topIn(root, v), bottom = top + v.getHeight();
+                if (top < barTop && bottom > barTop + 2) {
+                    Rect want = new Rect(0, 0, v.getWidth(), barTop - top);
+                    if (!want.equals(v.getClipBounds())) v.setClipBounds(want);
+                    if (v.getTag(TAG_CLIPPED) == null) {
+                        v.setTag(TAG_CLIPPED, Boolean.TRUE);
+                        clipped.add(new WeakReference<>(v));
+                        if (loggedFills.add("clip:" + v.getClass().getName())) L.d("clip under bar " + v.getClass().getSimpleName() + " top=" + top + " bottom=" + bottom + " bar=" + barTop);
+                    }
+                } else if (v.getTag(TAG_CLIPPED) != null && v.getClipBounds() != null) {
+                    v.setClipBounds(null);
+                }
+                continue;  // the scroller clips its own children
+            }
+            if (v instanceof ViewGroup) scrollers((ViewGroup) v, root, barTop);
+        }
+    }
+
+    private static int topIn(ViewGroup root, View v) {
+        Rect r = new Rect();
+        v.getDrawingRect(r);
+        root.offsetDescendantRectToMyCoords(v, r);
+        return r.top;
+    }
+
+    /** Gboard paints a solid #181920 spacer under the keys (nav-bar padding); clear any such fill. */
+    private static void stripSolidBars(ViewGroup g) {
+        for (int i = 0; i < g.getChildCount(); i++) {
+            View v = g.getChildAt(i);
+            Drawable bg = v.getBackground();
+            if (bg instanceof ColorDrawable && Color.alpha(((ColorDrawable) bg).getColor()) > 0) v.setBackground(null);
+            if (v instanceof ViewGroup && !v.getClass().getName().endsWith("SoftKeyView")) stripSolidBars((ViewGroup) v);
+        }
+    }
+
+    private static View findById(View v, String name) {
+        try {
+            if (v.getId() != View.NO_ID && name.equals(v.getResources().getResourceEntryName(v.getId()))) return v;
+        } catch (Throwable ignored) {}
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                View r = findById(g.getChildAt(i), name);
+                if (r != null) return r;
+            }
+        }
+        return null;
+    }
+
+    private static void keyBounds(ViewGroup g, View root, Rect out) {
+        for (int i = 0; i < g.getChildCount(); i++) {
+            View v = g.getChildAt(i);
+            if (v.getVisibility() != View.VISIBLE || v.getWidth() == 0 || v.getHeight() == 0 || v.getAlpha() < 0.02f) continue;
+            if (v.getClass().getName().endsWith("SoftKeyView")) {
+                Rect r = new Rect();
+                v.getDrawingRect(r);
+                ((ViewGroup) root).offsetDescendantRectToMyCoords(v, r);
+                out.union(r);
+            } else if (v instanceof ViewGroup) {
+                keyBounds((ViewGroup) v, root, out);
+            }
+        }
+    }
+
+    /**
+     * The IME window's own navigation-bar strip (back/hide chevron) is a sibling of Gboard's
+     * InputView inside the window decor, so the slab never covers it, and Gboard repaints its
+     * colour on every show. Clear it every time and give it the same glass as the body.
+     */
+    private static void glassOutsideRoot(View root, boolean dark, boolean panel, float dp) {
+        View decor = root.getRootView();
+        if (decor == null || decor == root) return;
+        InputMethodService ims = findIms(root.getContext());
+        try {
+            if (ims != null && ims.getWindow() != null && ims.getWindow().getWindow() != null) {
+                Window w = ims.getWindow().getWindow();
+                if (w.getNavigationBarColor() != Color.TRANSPARENT) w.setNavigationBarColor(Color.TRANSPARENT);
+            }
+        } catch (Throwable ignored) {}
+        int[] rl = new int[2];
+        root.getLocationInWindow(rl);
+        int rootBottom = rl[1] + root.getHeight();
+        if (dumpedRoots.add("decor")) {
+            L.d("---- decor (root at y=" + rl[1] + " h=" + root.getHeight() + " bottom=" + rootBottom + ", window h=" + decor.getHeight() + ") ----");
+            dumpDecor(decor, root, 0);
+        }
+        ArrayList<View> strips = new ArrayList<>();
+        collectOutside(decor, root, rootBottom, strips);
+        for (View v : strips) {
+            String sig = generation + ":" + dark + ":" + panel + ":" + v.getWidth() + "x" + v.getHeight();
+            if (sig.equals(styled.get(v)) && v.getBackground() == null) continue;
+            v.setBackground(null);
+            if (HonorGlass.available()) {
+                HonorGlass.apply(v, panel ? HonorGlass.Kind.PANEL : HonorGlass.Kind.BODY, null, 0f, dark, 0, 0, -1);
+            }
+            if (!sig.equals(styled.get(v))) L.d("nav strip glass " + v.getClass().getSimpleName() + " " + idName(v) + " " + v.getWidth() + "x" + v.getHeight());
+            styled.put(v, sig);
+        }
+    }
+
+    private static void dumpDecor(View v, View root, int depth) {
+        if (!DEBUG_TREES) return;
+        if (v == root) { L.d("decor " + "  ".repeat(depth) + "[InputView]"); return; }
+        int[] l = new int[2];
+        v.getLocationInWindow(l);
+        Drawable bg = v.getBackground();
+        L.d("decor " + "  ".repeat(depth) + v.getClass().getName() + " id=" + idName(v) + " y=" + l[1] + " " + v.getWidth() + "x" + v.getHeight()
+                + " bg=" + (bg == null ? "-" : bg.getClass().getSimpleName() + (bg instanceof ColorDrawable ? String.format("#%08x", ((ColorDrawable) bg).getColor()) : ""))
+                + (v.getVisibility() == View.VISIBLE ? "" : " hidden"));
+        if (v instanceof ViewGroup && depth < 8) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) dumpDecor(g.getChildAt(i), root, depth + 1);
+        }
+    }
+
+    private static void collectOutside(View v, View root, int rootBottom, ArrayList<View> out) {
+        if (v == root || v.getVisibility() != View.VISIBLE) return;
+        int[] l = new int[2];
+        v.getLocationInWindow(l);
+        boolean belowKeyboard = l[1] >= rootBottom - 4 && v.getHeight() > 0 && v.getHeight() < 400;
+        if (belowKeyboard && v.getWidth() >= root.getWidth() * 0.9f) {
+            out.add(v);
+            return;
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) collectOutside(g.getChildAt(i), root, rootBottom, out);
+        }
+        // a container spanning the whole window: its fill would sit behind the strip too
+        Drawable bg = v.getBackground();
+        if (!belowKeyboard && bg instanceof ColorDrawable && Color.alpha(((ColorDrawable) bg).getColor()) > 0 && !isAncestorOf(v, root)) {
+            v.setBackground(null);
+        }
+    }
+
+    private static boolean isAncestorOf(View a, View b) {
+        for (Object p = b.getParent(); p instanceof View; p = ((View) p).getParent()) if (p == a) return true;
+        return false;
+    }
+
+    /** Keys stay above the gesture bar: pad by its height; the glass slab still reaches the bottom. */
+    private static int lastRootH;
+
+    /** Translate bar, emoji search bar, one-handed side frame, header notices: glass pills/panels. */
+    private static void glassPills(boolean dark, float dp, String sig) {
+        if (!HonorGlass.available()) return;
+        for (View v : pills) {
+            if (v.getWidth() == 0 || v.getHeight() == 0) continue;
+            String s2 = sig + ":" + v.getWidth() + "x" + v.getHeight();
+            if (s2.equals(styled.get(v)) && v.getBackground() == null) continue;
+            v.setBackground(null);
+            boolean side = v.getClass().getName().endsWith("KeyboardSideFrame") || v.getTag(TAG_DONE + 11) != null;
+            // the visible pill is shorter than the view: keep the glass to that pill
+            RectF r = side ? null : new RectF(0, v.getHeight() * 0.12f, v.getWidth(), v.getHeight() * 0.88f);
+            if (side) r = new RectF(4 * dp, 6 * dp, v.getWidth() - 4 * dp, v.getHeight() - 6 * dp);
+            HonorGlass.apply(v, side ? HonorGlass.Kind.PANEL : HonorGlass.Kind.POPUP, r,
+                    side ? 18 * dp : v.getHeight() * 0.38f, dark, 0, 0, -1);
+            styled.put(v, s2);
+        }
+        for (View v : lenses) {
+            if (v.getWidth() == 0 || v.getHeight() == 0) continue;
+            String s2 = sig + ":" + v.getWidth() + "x" + v.getHeight();
+            if (s2.equals(styled.get(v)) && v.getBackground() == null) continue;
+            v.setBackground(null);
+            HonorGlass.apply(v, HonorGlass.Kind.HIGHLIGHT, null, Math.min(v.getWidth(), v.getHeight()) / 2f, dark, 0, 0, -1);
+            styled.put(v, s2);
+        }
+    }
+
+    /** Emoji / GIF / sticker bottom-nav tabs: the selected one is a glass lens, not an accent pill. */
+    private static void glassTabs(final View root, boolean dark) {
+        if (tabs.isEmpty() || !HonorGlass.available()) return;
+        for (WeakReference<View> w : tabs) {
+            View t = w.get();
+            if (t == null) continue;
+            if (t.getBackground() != null) t.setBackground(null);
+            boolean on = t.isActivated() || t.isSelected();
+            if (Boolean.valueOf(on).equals(tabState.get(t))) continue;
+            tabState.put(t, on);
+            HonorGlass.clear(t);
+            if (t.getParent() instanceof View) HonorGlass.clear((View) t.getParent()); // the slider draws the selection
+        }
+        if (root.getTag(TAG_DONE + 9) == null) {
+            root.setTag(TAG_DONE + 9, Boolean.TRUE);
+            // tab selection flips without a layout pass: check the few tabs before each frame
+            root.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+                @Override public boolean onPreDraw() {
+                    try {
+                    if (!tabs.isEmpty()) {
+                        for (WeakReference<View> w : tabs) {
+                            View t = w.get();
+                            if (t != null && !Boolean.valueOf(t.isActivated() || t.isSelected()).equals(tabState.get(t))) {
+                                glassTabs(root, dark(root.getContext()));
+                                break;
+                            }
+                        }
+                    }
+                    } catch (Throwable t) { L.e("tabs predraw", t); }
+                    return true;
+                }
+            });
+        }
+    }
+
+    private static void attachSlider(ViewGroup track) {
+        if ("keyboard_expression_header_middle_element_container".equals(idName(track))) {
+            // emoji categories: the item whose (hidden) selection circle is showing
+            Slider.attach(track, new Slider.Picker() {
+                @Override public View selected(ViewGroup g) {
+                    for (int i = 0; i < g.getChildCount(); i++) {
+                        View c = g.getChildAt(i);
+                        if (c.isSelected() || c.isActivated()) return c;
+                        if (c instanceof ViewGroup) {
+                            ViewGroup cg = (ViewGroup) c;
+                            for (int j = 0; j < cg.getChildCount(); j++) {
+                                View ind = cg.getChildAt(j);
+                                if ("id_0x7f0b0274".equals(idName(ind))) {
+                                    if (ind.getAlpha() != 0f) ind.setAlpha(0f);
+                                    if (ind.getBackground() != null) ind.setBackground(null);
+                                    if (ind.getVisibility() == View.VISIBLE) return c;
+                                }
+                            }
+                        }
+                    }
+                    return null;
+                }
+            }, 0.0f, true);
+        } else {
+            // expression tabs (emoji / GIF / stickers / emoticons): the activated tab
+            Slider.attach(track, new Slider.Picker() {
+                @Override public View selected(ViewGroup g) {
+                    for (int i = 0; i < g.getChildCount(); i++) {
+                        View c = g.getChildAt(i);
+                        if (c instanceof ViewGroup) {
+                            ViewGroup cg = (ViewGroup) c;
+                            for (int j = 0; j < cg.getChildCount(); j++) {
+                                View t = cg.getChildAt(j);
+                                Object tag = t.getTag();
+                                if (tag instanceof String && ((String) tag).contains("scrollable-expression-tab")) {
+                                    if (t.getBackground() != null) t.setBackground(null);
+                                    if (t.isActivated() || t.isSelected()) return c;
+                                }
+                            }
+                        }
+                    }
+                    return null;
+                }
+            }, 0.18f, false);
+        }
+    }
+
+    private static boolean slabChanged(View root, Rect slab) {
+        Object o = root.getTag(TAG_SIG + 1);
+        return !(o instanceof Rect) || !o.equals(slab);
+    }
+
+    private static final java.util.regex.Pattern THEME_CD = java.util.regex.Pattern.compile("^themes?\\b.*");
+    private static final java.util.regex.Pattern THEME_TXT = java.util.regex.Pattern.compile("^themes?$");
+
+    static boolean isThemeButton(View v) {
+        CharSequence cd = v.getContentDescription();
+        if (cd != null && THEME_CD.matcher(cd.toString().trim().toLowerCase()).matches()) return true;
+        // panel tiles: the caption under the icon
+        TextView t = firstText(v);
+        return t != null && t.getText() != null && THEME_TXT.matcher(t.getText().toString().trim().toLowerCase()).matches();
+    }
+
+    /** Suggestion-strip cell (inside Gboard's candidates holder). */
+    static boolean isCandidate(View v) {
+        for (Object p = v.getParent(); p instanceof View; p = ((View) p).getParent()) {
+            String n = p.getClass().getName();
+            if (n.contains("ReadingText")) return false;   // number-pad operator column: real keys
+            if (n.contains("CandidatesHolder")) return true;
+        }
+        return false;
+    }
+
+    private static void styleKey(View k, boolean honor, boolean keyGlass, boolean dark, float dp, String sig) {
+        if (honor && keyGlass && accentKeys.containsKey(k)) return;
+        boolean cand = isCandidate(k);
+        TextView label = cand ? firstText(k) : null;
+        String word = label != null && label.getText() != null ? label.getText().toString() : "";
+        String ksig = sig + ":" + k.getWidth() + "x" + k.getHeight() + ":" + honor + (cand ? ":" + word : "");
+        if (ksig.equals(styled.get(k)) && (k.getBackground() instanceof Probe || k.getBackground() instanceof KeyDrawable)) return;
+        styled.put(k, ksig);
+        stripBackgrounds(k);
+        if (!keyGlass) {
+            k.setBackground(new Probe(k, null, dp));
+            return;
+        }
+        if (honor && cand) {
+            // a pill hugging the word, centred: wide single suggestions and long words included
+            if (word.trim().isEmpty()) {
+                HonorGlass.clear(k);
+                k.setTag(TAG_CAP, null);
+                k.setBackground(new Probe(k, null, 0));
+                return;
+            }
+            float tw = label.getPaint().measureText(word) + 36 * dp;
+            float w = Math.min(k.getWidth() - 8 * dp, Math.max(tw, 64 * dp));
+            float h = Math.min(k.getHeight() - 20 * dp, 44 * dp);
+            RectF cap = new RectF((k.getWidth() - w) / 2f, (k.getHeight() - h) / 2f, (k.getWidth() + w) / 2f, (k.getHeight() + h) / 2f);
+            HonorGlass.apply(k, HonorGlass.Kind.KEY, cap, h / 2f, dark, 0, 0, -1);
+            k.setTag(TAG_CAP, cap);
+            k.setBackground(new Probe(k, cap, h / 2f));
+            return;
+        }
+        if (honor && inHeader(k)) {
+            // toolbar icon keys (✨, mic, menu...): one round glass button, like the mic accent
+            float d = Math.min(k.getWidth(), k.getHeight()) - 10 * dp;
+            RectF cap = new RectF((k.getWidth() - d) / 2f, (k.getHeight() - d) / 2f, (k.getWidth() + d) / 2f, (k.getHeight() + d) / 2f);
+            HonorGlass.apply(k, isAccentKey(k) ? HonorGlass.Kind.ACCENT : HonorGlass.Kind.KEY, cap, d / 2f, dark, 0, 0, -1);
+            k.setTag(TAG_CAP, cap);
+            k.setBackground(new Probe(k, cap, d / 2f));
+            return;
+        }
+        if (honor) {
+            RectF cap = capRect(k, dp);
+            float radius = Math.min(12 * dp, cap.height() / 2f);
+            HonorGlass.apply(k, isAccentKey(k) ? HonorGlass.Kind.ACCENT : HonorGlass.Kind.KEY, cap, radius, dark, 0, 0, -1);
+            k.setTag(TAG_CAP, cap);
+            k.setBackground(new Probe(k, cap, radius));
+        } else {
+            k.setBackground(new KeyDrawable(k, dark, dp));
+        }
+    }
+
+    /** Corner radius of a key cap: round buttons (square caps) stay circles, keys get 12 dp. */
+    static float capRadius(RectF cap, float dp) {
+        if (Math.abs(cap.width() - cap.height()) < 1.5f) return cap.height() / 2f;
+        return Math.min(12 * dp, cap.height() / 2f);
+    }
+
+    private static boolean inHeader(View k) {
+        for (Object p = k.getParent(); p instanceof View; p = ((View) p).getParent()) {
+            if ("keyboard_header_view_holder".equals(idName((View) p))) return true;
+            if (((View) p).getTag(TAG_DONE) != null) return false;
+        }
+        return false;
+    }
+
+    static RectF capRect(View k, float dp) {
+        float ix = Math.min(3.5f * dp, k.getWidth() * 0.08f), iy = Math.min(5 * dp, k.getHeight() * 0.1f);
+        return new RectF(ix, iy, k.getWidth() - ix, k.getHeight() - iy);
+    }
+
+    /** Remove Gboard's painted fills inside a key, keep its label/icon. */
+    private static void stripBackgrounds(View v) {
+        if (!(v.getBackground() instanceof Probe) && !(v.getBackground() instanceof KeyDrawable)) v.setBackground(null);
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                View ch = g.getChildAt(i);
+                if (ch.getBackground() instanceof Probe) HonorGlass.clear(ch);          // stale inner glass: one body per key
+                if (!ch.getClass().getName().endsWith("CardView")) ch.setBackground(null); // thumbnails clip to their card
+                if (ch instanceof ViewGroup && !(ch instanceof TextView)) stripBackgrounds(ch);
+            }
+        }
+    }
+
+    private static void walk(ViewGroup g, View root, Rect slab, ArrayList<View> keys, boolean inKeyboard) {
+        int rootW = root.getWidth();
+        for (int i = 0; i < g.getChildCount(); i++) {
+            View v = g.getChildAt(i);
+            if (v.getVisibility() != View.VISIBLE) continue;
+            String cls = v.getClass().getName();
+            if (DEBUG_TREES) treeSig = treeSig * 31 + cls.hashCode() + v.getId();
+            boolean isKey = cls.endsWith("SoftKeyView");
+            boolean isBoard = cls.endsWith(".SoftKeyboardView");
+            Drawable bg = v.getBackground();
+            // the toolbar's own pill/panel fills (seen in edit mode): the glass replaces them
+            if (cls.endsWith("AccessPointsPanel") && v.getHeight() > 0) panelShowing = true;
+            // Rambler voice / AI Writing Tools (Jarvis) / Gboard's assistant glow on screen = AI active
+            if (v.getWidth() > 0 && v.getHeight() > 0 && (cls.contains("Rambler") || cls.contains("Jarvis")
+                    || cls.endsWith("VoiceSolidPulsatingAnimationView") || cls.endsWith("AssistantP6GlowView"))) aiSeen = true;
+            Object vt = v.getTag();
+            if (vt instanceof String && ((String) vt).contains("scrollable-expression-tab")) tabs.add(new WeakReference<>(v));
+            String vid = idName(v);
+            if ("id_0x7f0b02c9".equals(vid)) pills.add(v);          // emoji search field
+            if ("id_0x7f0b0274".equals(vid)) {                       // Gboard's solid selected-category circle
+                if (v.getBackground() != null) v.setBackground(null);
+                v.setAlpha(0f);                                      // the liquid slider replaces it
+            }
+            if (v instanceof ViewGroup && ("keyboard_expression_header_middle_element_container".equals(vid)
+                    || "id_0x7f0b02a9".equals(vid))) tracks.add((ViewGroup) v);
+            if (cls.endsWith("ReadingTextCandidateHolderView") && v.getParent() instanceof View) {
+                // number pad: the operator column's frame paints a solid slate panel
+                View col = (View) v.getParent();
+                col.setTag(TAG_DONE + 11, Boolean.TRUE);
+                pills.add(col);
+            }
+            if (cls.endsWith("TranslateLanguageBar") || cls.endsWith("ExpressionSearchBar") || cls.endsWith("KeyboardSideFrame")
+                    || cls.endsWith("NoticeHolderView")) pills.add(v);
+            if (!isKey && bg != null && (cls.endsWith("AccessPointsBar") || cls.endsWith("AccessPointsPanel"))) {
+                v.setBackground(null);
+                bg = null;
+            }
+            boolean wide = v.getWidth() >= rootW * 0.9f && v.getHeight() > 0;
+            if (!isKey && wide && (bg != null || isBoard)) {
+                Rect r = new Rect();
+                v.getDrawingRect(r);
+                ((ViewGroup) root).offsetDescendantRectToMyCoords(v, r);
+                slab.union(r);
+                if (bg != null) v.setBackground(null);
+            }
+            if (isKey && isThemeButton(v)) {        // Theme menu removed: hide its toolbar / panel button
+                v.setVisibility(View.GONE);
+                continue;
+            }
+            if (isKey && v.getWidth() > 0 && (v.getWidth() < rootW * 0.7f || isCandidate(v))) {
+                keys.add(v);
+                continue;
+            }
+            if (v instanceof ViewGroup) walk((ViewGroup) v, root, slab, keys, inKeyboard || isBoard);
+        }
+    }
+
+    // ---------------------------------------------------------------- popups
+
+    private static void stylePopup(View v) {
+        if (v.getWidth() == 0) return;
+        Context c = v.getContext();
+        boolean dark = dark(c);
+        float dp = c.getResources().getDisplayMetrics().density;
+        String sig = generation + ":" + dark + ":" + v.getWidth() + "x" + v.getHeight();
+        if (sig.equals(styled.get(v))) return;
+        styled.put(v, sig);
+        if (dumpedRoots.add("popup:" + v.getClass().getName())) {
+            L.d("---- popup " + v.getClass().getName() + " ----");
+            dump(v, 0);
+        }
+        // The visible bubble is the largest child carrying Gboard's frame drawable; the outer
+        // view is padded for the shadow. Glass the bubble only.
+        View bubble = bubbleOf(v);
+        int screenArea = c.getResources().getDisplayMetrics().widthPixels * c.getResources().getDisplayMetrics().heightPixels;
+        if (bubble == null && v.getWidth() * v.getHeight() > screenArea * 0.4f) {
+            // full-screen overlay (toolbar tile drag): glass only the item being dragged
+            bubble = smallestKey(v);
+            if (bubble == null) bubble = smallestWithBackground(v, screenArea);
+            if (bubble == null) { L.d("drag overlay: nothing to glass"); return; }
+        }
+        View root = v.getRootView();
+        if (root != null && root != v) {
+            root.setBackground(null);
+            makeWindowTranslucent(root);
+        }
+        if (bubble != null) bubble.setBackground(null);
+        View target = bubble != null ? bubble : v;
+        if (bubble == null) stripPopup(v);
+        if (HonorGlass.available()) {
+            boolean picker = v.getClass().getName().contains("Rectangular"); // long-press accent / alternates picker
+            HonorGlass.window(v, c, dark, lastPanel, picker);
+            float radius = Math.min(18 * dp, Math.min(target.getWidth(), target.getHeight()) / 2.4f);
+            HonorGlass.apply(target, picker ? HonorGlass.Kind.PICKER : HonorGlass.Kind.POPUP, null, radius, dark, 0, 0, -1);
+            L.d("popup glass on " + target.getClass().getSimpleName() + " " + target.getWidth() + "x" + target.getHeight());
+            if (target instanceof ViewGroup) glassHighlights((ViewGroup) target, dark, dp);
+        } else {
+            target.setBackground(new KeyDrawable(target, dark, dp));
+        }
+    }
+
+    /**
+     * The accent picker's selection marker (a solid accent-colour circle Gboard slides under your
+     * finger) becomes a bright liquid lens that magnifies the letter it sits on.
+     */
+    private static void glassHighlights(ViewGroup bubble, boolean dark, float dp) {
+        for (int i = 0; i < bubble.getChildCount(); i++) {
+            View ch = bubble.getChildAt(i);
+            if (ch instanceof TextView || ch instanceof ImageView || ch instanceof ViewGroup && ((ViewGroup) ch).getChildCount() > 0) continue;
+            if (ch.getBackground() == null && ch.getTag(TAG_DONE + 3) == null) continue;
+            ch.setBackground(null);
+            ch.setTag(TAG_DONE + 3, Boolean.TRUE);
+            float r = Math.min(ch.getWidth(), ch.getHeight()) / 2f;
+            HonorGlass.apply(ch, HonorGlass.Kind.HIGHLIGHT, null, r, dark, 0, 0, -1);
+            L.d("highlight lens " + ch.getWidth() + "x" + ch.getHeight());
+        }
+    }
+
+    /** The dragged toolbar tile when it isn't a key view: the smallest visible framed child. */
+    private static View smallestWithBackground(View v, int screenArea) {
+        View best = null;
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                View ch = g.getChildAt(i);
+                if (ch.getVisibility() != View.VISIBLE || ch.getWidth() == 0) continue;
+                View r = ch.getBackground() != null && ch.getWidth() * ch.getHeight() < screenArea * 0.3f
+                        && !(ch instanceof TextView) ? ch : smallestWithBackground(ch, screenArea);
+                if (r != null && (best == null || r.getWidth() * r.getHeight() > best.getWidth() * best.getHeight())) best = r;
+            }
+        }
+        return best;
+    }
+
+    private static View smallestKey(View v) {
+        View best = null;
+        if (v.getClass().getName().contains("SoftKeyView") && v.getVisibility() == View.VISIBLE && v.getWidth() > 0) return v;
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                View r = smallestKey(g.getChildAt(i));
+                if (r != null && (best == null || r.getWidth() * r.getHeight() < best.getWidth() * best.getHeight())) best = r;
+            }
+        }
+        return best;
+    }
+
+    private static View bubbleOf(View v) {
+        if (!(v instanceof ViewGroup)) return null;
+        ViewGroup g = (ViewGroup) v;
+        View best = null;
+        for (int i = 0; i < g.getChildCount(); i++) {
+            View ch = g.getChildAt(i);
+            if (ch.getVisibility() != View.VISIBLE || ch.getBackground() == null) continue;
+            if (ch instanceof TextView || ch instanceof ImageView) continue;
+            if (best == null || ch.getWidth() * ch.getHeight() > best.getWidth() * best.getHeight()) best = ch;
+        }
+        return best;
+    }
+
+    private static void stripPopup(View v) {
+        Drawable bg = v.getBackground();
+        if (bg != null && !(bg instanceof KeyDrawable)) v.setBackground(null);
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                View ch = g.getChildAt(i);
+                if (ch.getClass().getName().endsWith("SoftKeyView")) {
+                    // accent keys inside the picker: their own small glass caps
+                    stripBackgrounds(ch);
+                    continue;
+                }
+                if (!(ch instanceof TextView) && !(ch instanceof ImageView)) {
+                    ch.setBackground(null);
+                    stripPopup(ch);
+                } else if (ch.getWidth() >= v.getWidth() * 0.8f) {
+                    ch.setBackground(null);
+                }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- window
+
+    private static void makeWindowTranslucent(View root) {
+        InputMethodService ims = findIms(root.getContext());
+        Window w = null;
+        if (ims != null && ims.getWindow() != null) w = ims.getWindow().getWindow();
+        if (w != null && w.getDecorView() == root.getRootView()) {
+            if (w.getDecorView().getTag(TAG_DONE + 7) != null) return;
+            w.getDecorView().setTag(TAG_DONE + 7, Boolean.TRUE);
+            w.setFormat(PixelFormat.TRANSLUCENT);
+            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            try {
+                // let the keyboard window reach under the gesture bar (the glass continues there);
+                // (Gboard pads its own keys above the gesture bar from the insets it receives)
+                WindowManager.LayoutParams a = w.getAttributes();
+                int fit = a.getFitInsetsTypes();
+                int nav = android.view.WindowInsets.Type.navigationBars();
+                if ((fit & nav) != 0) {
+                    a.setFitInsetsTypes(fit & ~nav);
+                    w.setAttributes(a);
+                }
+                // the decor fits system windows separately; without this the content still stops
+                // above the gesture bar. Gboard pads its own keys from the insets it receives.
+                w.setDecorFitsSystemWindows(false);
+                L.d("ime window asked to extend under the navigation bar");
+            } catch (Throwable t) { L.e("fit insets", t); }
+            try {
+                w.setNavigationBarColor(Color.TRANSPARENT);
+                w.setNavigationBarContrastEnforced(false);
+                w.getDecorView().setBackground(null);
+            } catch (Throwable t) { L.e("nav bar", t); }
+            L.d("ime window translucent, crossWindowBlur="
+                    + ((WindowManager) ims.getSystemService(Context.WINDOW_SERVICE)).isCrossWindowBlurEnabled());
+        } else {
+            View r = root.getRootView();
+            if (r != null && r.getBackground() != null) r.setBackground(null);
+        }
+    }
+
+    static InputMethodService ims(Context c) { return findIms(c); }
+
+    private static InputMethodService findIms(Context c) {
+        while (c != null) {
+            if (c instanceof InputMethodService) return (InputMethodService) c;
+            if (!(c instanceof ContextWrapper)) return null;
+            c = ((ContextWrapper) c).getBaseContext();
+        }
+        return null;
+    }
+
+    /** Layout dumps for debugging only: off in normal use (they cost a main-thread walk per mode switch). */
+    static boolean DEBUG_TREES = false;
+
+    private static void dump(View v, int depth) {
+        if (!DEBUG_TREES) return;
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < depth; i++) sb.append("  ");
+        Drawable bg = v.getBackground();
+        sb.append(v.getClass().getName()).append(" id=").append(idName(v))
+                .append(' ').append(v.getWidth()).append('x').append(v.getHeight())
+                .append(" bg=").append(bg == null ? "-" : bg.getClass().getSimpleName()
+                        + (bg instanceof ColorDrawable ? String.format("#%08x", ((ColorDrawable) bg).getColor()) : ""))
+                .append(v.getVisibility() == View.VISIBLE ? "" : " hidden");
+        if (v.getClass().getName().endsWith("SoftKeyView") && v.getContentDescription() != null)
+            sb.append(" desc=").append(v.getContentDescription().toString().length() > 24 ? "?" : v.getContentDescription());
+        // (no text / content descriptions: they can contain what the user typed)
+        L.d("tree " + sb);
+        if (v instanceof ViewGroup && depth < 16) {
+            ViewGroup g = (ViewGroup) v;
+            int n = Math.min(g.getChildCount(), depth > 6 ? 4 : 60);
+            for (int i = 0; i < n; i++) dump(g.getChildAt(i), depth + 1);
+        }
+    }
+
+    private static String idName(View v) {
+        try {
+            return v.getId() == View.NO_ID ? "-" : v.getResources().getResourceEntryName(v.getId());
+        } catch (Throwable t) {
+            return Integer.toHexString(v.getId());
+        }
+    }
+
+    // ---------------------------------------------------------------- press probe
+
+    /**
+     * Invisible, stateful key background. Gboard drives key pressed state through the background
+     * drawable, so this is where we hear presses: it squishes the key like a droplet and moves
+     * Honor's environment light to the touch.
+     */
+    static final class Probe extends Drawable {
+        private final View key;
+        private final RectF cap;
+        private final float radius;
+        private boolean pressed;
+        private float press;
+        private ValueAnimator anim;
+
+        Probe(View key, RectF cap, float radius) {
+            this.key = key;
+            this.cap = cap;
+            this.radius = radius;
+        }
+
+        @Override public void draw(Canvas c) {}
+        @Override public boolean isStateful() { return true; }
+
+        @Override protected boolean onStateChange(int[] state) {
+            try { return stateChanged(state); } catch (Throwable t) { L.e("probe", t); return false; }
+        }
+
+        private boolean stateChanged(int[] state) {
+            boolean p = false;
+            for (int s : state) if (s == android.R.attr.state_pressed) p = true;
+            if (p == pressed) return false;
+            pressed = p;
+            if (Goo.owns(key)) return false; // finger-tracked spring handles it (time gate broke on >2 s holds)
+            if (cap != null) {
+                HonorGlass.apply(key, isAccentKey(key) || accentKeys.containsKey(key) ? HonorGlass.Kind.ACCENT : HonorGlass.Kind.KEY,
+                        cap, radius, dark(key.getContext()), cap.centerX(), cap.top + cap.height() * 0.4f, p ? 0 : 1);
+            }
+            jelly(p);
+            return false;
+        }
+
+        private void jelly(final boolean down) {
+            final float amount = Prefs.i(key.getContext(), Prefs.JELLY) / 100f;
+            if (amount <= 0.01f) return;
+            if (anim != null) anim.cancel();
+            anim = ValueAnimator.ofFloat(press, down ? 1f : 0f);
+            anim.setDuration(down ? 90 : 460);
+            anim.setInterpolator(down ? new PathInterpolator(0.2f, 0f, 0f, 1f)
+                    : new PathInterpolator(0.3f, 1.35f, 0.6f, 1f));   // one soft overshoot, no snap-back
+            anim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+                @Override public void onAnimationUpdate(ValueAnimator a) {
+                    press = (Float) a.getAnimatedValue();
+                    key.setScaleX(1f + 0.08f * amount * press);
+                    key.setScaleY(1f - 0.1f * amount * press);
+                    key.setTranslationY(-1.5f * key.getResources().getDisplayMetrics().density * amount * press);
+                }
+            });
+            anim.start();
+        }
+
+        @Override public void setAlpha(int a) {}
+        @Override public void setColorFilter(ColorFilter f) {}
+        @Override public int getOpacity() { return PixelFormat.TRANSPARENT; }
+    }
+
+    /** Real cross-window blur, or null when blur is off (battery saver) or not allowed. */
+    static Drawable createBlur(View host, int radius, float corner) {
+        try {
+            WindowManager wm = (WindowManager) host.getContext().getSystemService(Context.WINDOW_SERVICE);
+            if (!wm.isCrossWindowBlurEnabled()) return null;
+            Object vri = View.class.getMethod("getViewRootImpl").invoke(host);
+            if (vri == null) return null;
+            Drawable d = (Drawable) vri.getClass().getMethod("createBackgroundBlurDrawable").invoke(vri);
+            Class<?> c = d.getClass();
+            c.getMethod("setBlurRadius", int.class).invoke(d, radius);
+            Method cr = c.getMethod("setCornerRadius", float.class, float.class, float.class, float.class);
+            cr.invoke(d, corner, corner, 0f, 0f);
+            return d;
+        } catch (Throwable t) {
+            Log.w(TAG, "blur unavailable: " + t);
+            return null;
+        }
+    }
+
+    /** The glass slab behind the whole keyboard. */
+    static final class BodyDrawable extends Drawable {
+        final boolean dark;
+        private final View host;
+        private final float dp;
+        private final RectF slab = new RectF();
+        private Drawable blur;
+        private boolean blurTried;
+        private final Paint tint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint rim = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint sheen = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path clip = new Path();
+
+        BodyDrawable(View host, boolean dark, float dp) {
+            this.host = host;
+            this.dark = dark;
+            this.dp = dp;
+            rim.setStyle(Paint.Style.STROKE);
+            rim.setStrokeWidth(1.2f * dp);
+        }
+
+        void setSlab(Rect r) {
+            if (slab.left == r.left && slab.top == r.top && slab.right == r.right && slab.bottom == r.bottom) return;
+            slab.set(r);
+            float top = slab.top, bottom = slab.bottom;
+            tint.setShader(new LinearGradient(0, top, 0, bottom,
+                    dark ? 0x5a1a1d24 : 0x66f6f7fb, dark ? 0x7a101217 : 0x80e9ecf2, Shader.TileMode.CLAMP));
+            rim.setShader(new LinearGradient(0, top, 0, top + 24 * dp,
+                    dark ? 0x66ffffff : 0xe6ffffff, 0x00ffffff, Shader.TileMode.CLAMP));
+            sheen.setShader(new LinearGradient(0, top, 0, top + 90 * dp,
+                    dark ? 0x14ffffff : 0x40ffffff, 0x00ffffff, Shader.TileMode.CLAMP));
+            invalidateSelf();
+        }
+
+        @Override public void draw(Canvas c) {
+            try { drawSlab(c); } catch (Throwable t) { L.e("body draw", t); }
+        }
+
+        private void drawSlab(Canvas c) {
+            if (slab.isEmpty()) return;
+            float r = 26 * dp;
+            if (!blurTried) {
+                blurTried = true;
+                blur = createBlur(host, 70, r);
+                Log.i(TAG, "body blur=" + (blur != null) + " slab=" + slab);
+            }
+            if (blur != null) {
+                blur.setBounds((int) slab.left, (int) slab.top, (int) slab.right, (int) slab.bottom);
+                blur.draw(c);
+            }
+            clip.reset();
+            clip.addRoundRect(slab, new float[]{r, r, r, r, 0, 0, 0, 0}, Path.Direction.CW);
+            if (blur == null) tint.setAlpha(255);
+            c.drawPath(clip, tint);
+            c.drawPath(clip, sheen);
+            RectF edge = new RectF(slab.left + 0.6f * dp, slab.top + 0.6f * dp, slab.right - 0.6f * dp, slab.bottom + r);
+            c.drawRoundRect(edge, r, r, rim);
+        }
+
+        @Override public void setAlpha(int a) {}
+        @Override public void setColorFilter(ColorFilter f) {}
+        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+    }
+
+    /** A glass key cap. Reacts to the pressed state with a jelly squish. */
+    static final class KeyDrawable extends Drawable {
+        final boolean dark;
+        private final View key;
+        private final float dp;
+        private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint rim = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint spec = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint lip = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint glow = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF cap = new RectF();
+        private boolean pressed;
+        private float press; // 0..1 animated
+        private ValueAnimator anim;
+
+        KeyDrawable(View key, boolean dark, float dp) {
+            this.key = key;
+            this.dark = dark;
+            this.dp = dp;
+            rim.setStyle(Paint.Style.STROKE);
+            rim.setStrokeWidth(1f * dp);
+            lip.setStyle(Paint.Style.STROKE);
+            lip.setStrokeWidth(1.4f * dp);
+        }
+
+        @Override protected void onBoundsChange(Rect b) {
+            float ix = 3 * dp, iy = 5 * dp;
+            cap.set(b.left + ix, b.top + iy, b.right - ix, b.bottom - iy);
+            fill.setShader(new LinearGradient(0, cap.top, 0, cap.bottom,
+                    dark ? 0x2effffff : 0x8cffffff, dark ? 0x12ffffff : 0x59ffffff, Shader.TileMode.CLAMP));
+            // Rim lit from the top-left, fading to a faint edge bottom-right: reads as a curved edge
+            rim.setShader(new LinearGradient(cap.left, cap.top, cap.right, cap.bottom,
+                    new int[]{dark ? 0x8cffffff : 0xffffffff, dark ? 0x1affffff : 0x66ffffff, dark ? 0x40ffffff : 0xb3ffffff},
+                    new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
+            // Light caught inside the bottom edge, like a lens focusing it
+            lip.setShader(new LinearGradient(0, cap.bottom - 8 * dp, 0, cap.bottom,
+                    0x00ffffff, dark ? 0x33ffffff : 0x80ffffff, Shader.TileMode.CLAMP));
+            float sr = Math.max(cap.width(), cap.height()) * 0.7f;
+            spec.setShader(new RadialGradient(cap.left + cap.width() * 0.3f, cap.top, sr,
+                    dark ? 0x30ffffff : 0x73ffffff, 0x00ffffff, Shader.TileMode.CLAMP));
+            glow.setShader(new RadialGradient(cap.centerX(), cap.centerY(), Math.max(cap.width(), cap.height()) * 0.8f,
+                    dark ? 0x40ffffff : 0x66ffffff, 0x00ffffff, Shader.TileMode.CLAMP));
+        }
+
+        @Override public void draw(Canvas c) {
+            if (cap.isEmpty()) return;
+            float r = Math.min(11 * dp, cap.height() / 2f);
+            c.drawRoundRect(cap, r, r, fill);
+            c.drawRoundRect(cap, r, r, spec);
+            if (press > 0.01f) {
+                glow.setAlpha((int) (255 * press));
+                c.drawRoundRect(cap, r, r, glow);
+            }
+            RectF in = new RectF(cap);
+            in.inset(1.5f * dp, 1.5f * dp);
+            c.drawRoundRect(in, r - 1.5f * dp, r - 1.5f * dp, lip);
+            RectF e = new RectF(cap);
+            e.inset(0.5f * dp, 0.5f * dp);
+            c.drawRoundRect(e, r, r, rim);
+        }
+
+        @Override public boolean isStateful() { return true; }
+
+        @Override protected boolean onStateChange(int[] state) {
+            boolean p = false;
+            for (int s : state) if (s == android.R.attr.state_pressed) p = true;
+            if (p == pressed) return false;
+            pressed = p;
+            animate(p);
+            return true;
+        }
+
+        private void animate(final boolean down) {
+            if (Goo.owns(key)) return; // the finger-tracked spring owns scale: never fight it
+            if (anim != null) anim.cancel();
+            anim = ValueAnimator.ofFloat(press, down ? 1f : 0f);
+            anim.setDuration(down ? 90 : 420);
+            // Release overshoots below zero and settles: the cap wobbles back like a droplet
+            anim.setInterpolator(down ? new PathInterpolator(0.2f, 0f, 0f, 1f)
+                    : new PathInterpolator(0.34f, 1.56f, 0.64f, 1f));
+            anim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+                @Override public void onAnimationUpdate(ValueAnimator a) {
+                    press = (Float) a.getAnimatedValue();
+                    float sq = press;
+                    key.setScaleX(1f + 0.06f * sq);
+                    key.setScaleY(1f - 0.08f * sq);
+                    invalidateSelf();
+                }
+            });
+            anim.start();
+        }
+
+        @Override public void setAlpha(int a) {}
+        @Override public void setColorFilter(ColorFilter f) {}
+        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+    }
+}

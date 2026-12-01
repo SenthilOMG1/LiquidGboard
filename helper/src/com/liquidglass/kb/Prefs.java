@@ -1,0 +1,107 @@
+package com.liquidglass.kb;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+/** All Liquid Glass settings. Stored in the keyboard's own process; the IME listens for changes. */
+public final class Prefs {
+    public static final String FILE = "liquid_glass";
+
+    // Glass
+    public static final String GLASS_ON = "glass_on";
+    public static final String REFRACTION = "refraction";   // 0..100 -> 0..1
+    public static final String THICKNESS = "thickness";     // 0..100 -> 0..1
+    public static final String DEPTH = "depth";             // 0..100 -> 0..1
+    public static final String DISPERSION = "dispersion";   // 0..100 -> 0..1
+    public static final String FROST = "frost";             // blur, 0..100
+    public static final String TINT = "tint";               // body tint strength 0..100
+    public static final String EDGE = "edge";               // edge light 0..100
+    public static final String KEY_GLASS = "key_glass";     // glass on each key
+    public static final String JELLY = "jelly";             // press squish 0..100
+    public static final String POPUP_GLASS = "popup_glass";
+    public static final String FOLLOW_SYSTEM = "follow_system"; // MagicOS transparency slider
+    public static final String ADAPT_COLOR = "adapt_color";     // tint glass to the app behind
+    public static final String SMART_CLIP = "smart_clip";       // clipboard chips
+    public static final String RAMBLER = "rambler";             // next-gen voice typing flags
+    public static final String AI_TOOLS = "ai_tools";           // AI Writing Tools flags (AICore)
+    public static final String AI_ALL_LANGS = "ai_all_langs";   // Writing Tools in every language
+    public static final String AI_BACKEND = "ai_backend";       // 0 on-device (AICore), 1 Google cloud
+    public static final String RAMBLER_PRO = "rambler_pro";     // Gboard's hidden Rambler settings/extras
+    public static final String GRAMMAR = "hid_grammar";
+    public static final String SMART_COMPOSE = "hid_smart_compose";
+    public static final String AUTOFILL = "hid_autofill";
+    public static final String BT_MIC = "hid_bt_mic";
+    public static final String CLOSE_PROACTIVE = "hid_close_proactive";
+    public static final String SPLIT = "hid_split";
+
+    // Haptics
+    public static final String HAPTICS_ON = "haptics_on";
+    public static final String STRENGTH = "strength";       // 0..100
+    public static final String STYLE = "style";             // 0 crisp, 1 soft, 2 deep, 3 stock-honor
+    public static final String HAPTIC_RELEASE = "haptic_release";
+    public static final String HAPTIC_SPACE = "haptic_space";
+    public static final String HAPTIC_DELETE = "haptic_delete";
+    public static final String HAPTIC_ENTER = "haptic_enter";
+
+    private Prefs() {}
+
+    public static SharedPreferences get(Context c) {
+        return c.getApplicationContext().getSharedPreferences(FILE, Context.MODE_PRIVATE);
+    }
+
+    private static final java.util.concurrent.ConcurrentHashMap<String, Object> cache = new java.util.concurrent.ConcurrentHashMap<>();
+    private static boolean listening;
+
+    private static void listen(Context c) {
+        if (listening) return;
+        listening = true;
+        get(c).registerOnSharedPreferenceChangeListener(LISTENER);
+    }
+
+    private static final SharedPreferences.OnSharedPreferenceChangeListener LISTENER =
+            new SharedPreferences.OnSharedPreferenceChangeListener() {
+                @Override public void onSharedPreferenceChanged(SharedPreferences sp, String key) {
+                    cache.clear();
+                }
+            };
+
+    public static int i(Context c, String k) {
+        Object v = cache.get(k);
+        if (v instanceof Integer) return (Integer) v;
+        listen(c);
+        int r = get(c).getInt(k, defInt(k));
+        cache.put(k, r);
+        return r;
+    }
+
+    public static boolean b(Context c, String k) {
+        Object v = cache.get(k);
+        if (v instanceof Boolean) return (Boolean) v;
+        listen(c);
+        boolean r = get(c).getBoolean(k, defBool(k));
+        cache.put(k, r);
+        return r;
+    }
+
+    static int defInt(String k) {
+        switch (k) {
+            case REFRACTION: return 30;   // Honor preset 0.3
+            case THICKNESS: return 58;    // between small (0.54) and large (0.62) widget presets
+            case DEPTH: return 53;
+            case DISPERSION: return 15;
+            case FROST: return 40;
+            case TINT: return 45;
+            case EDGE: return 70;
+            case JELLY: return 60;
+            case STRENGTH: return 70;
+            case STYLE: return 0;
+            case AI_BACKEND: return 0;
+            default: return 50;
+        }
+    }
+
+    static boolean defBool(String k) {
+        if (AI_ALL_LANGS.equals(k) || SPLIT.equals(k)) return false;
+        return true;
+    }
+}

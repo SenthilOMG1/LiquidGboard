@@ -1,0 +1,512 @@
+package com.liquidglass.kb;
+
+import android.content.Context;
+import android.os.SystemClock;
+import android.view.HapticFeedbackConstants;
+import android.view.View;
+
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Method;
+
+/**
+ * Keyboard haptics on Honor's Magic Haptics engine (com.hihonor.android.haptic, framework-magic.jar).
+ *
+ * Feel: a real key travel. Finger down = one firm, short click ("in"); finger up = a lighter,
+ * sharper tick ("out"). Every effect is a single transient: no multi-pulse waves and no
+ * low-sharpness slices, since those ring and feel like a spring.
+ *
+ * Gboard still decides WHEN to vibrate (its own vibration toggle is respected). If the engine is
+ * missing, every call returns false and Gboard's original path runs.
+ *
+ * Hooks (smali, PressEffectPlayerImpl = pny):
+ *  - every View.performHapticFeedback(I) in pny -> perform(View, int)
+ *  - pny.d(View,int) start                      -> note(View)
+ *  - pny.f(int) start                           -> vibrate(int)   (custom-strength path)
+ * plus Glass.Probe -> release(View) when a key is let go.
+ */
+public final class Haptics {
+    private static final int TRANSIENT = 0;
+    private static final int CHANNEL = 0;
+    private static final int USAGE_GAME = 5; // proven in Orb; plays as UI feedback
+
+    private static boolean triedInit;
+    private static Object player;
+    private static Object attributes;
+    private static Constructor<?> channelBuilderCtor, waveCtor;
+    private static Method setChannelId, addSlice, buildChannel, addChannel, setWave, play;
+    private static View lastView;
+    private static long lastDownAt;
+    private static boolean probeReleases;
+
+    private Haptics() {}
+
+    // ---- touch tracking (InputView.dispatchTouchEvent hook): which key each finger went down on
+    private static final android.util.SparseArray<View> downKey = new android.util.SparseArray<>();
+
+    /** A pointer is still down on this key (Goo's watchdog must not release a held key). */
+    static boolean isHeld(View k) {
+        for (int i = 0; i < downKey.size(); i++) if (downKey.valueAt(i) == k) return true;
+        return false;
+    }
+    private static final android.util.SparseArray<float[]> downAt = new android.util.SparseArray<>();
+    private static View touchedKey;
+    private static long touchedAt;
+
+    /** Called first thing in InputView.dispatchTouchEvent, before Gboard plays its haptic. */
+    public static void touch(View root, android.view.MotionEvent ev) {
+        try {
+            int a = ev.getActionMasked();
+            int idx = ev.getActionIndex();
+            int id = ev.getPointerId(idx);
+            if (a == android.view.MotionEvent.ACTION_DOWN || a == android.view.MotionEvent.ACTION_POINTER_DOWN) {
+                View k = keyAt(root, ev.getX(idx), ev.getY(idx));
+                touchedKey = k;
+                touchedAt = SystemClock.uptimeMillis();
+                if (a == android.view.MotionEvent.ACTION_DOWN) { glideKey = k; glideOn = false; deleteRun = 0; limitPlayed = false; }
+                downKey.put(id, k);
+                if (k != null) Goo.down(root, k, ev.getX(idx), ev.getY(idx));
+                deleteDownAt = isDelete(k) ? touchedAt : 0;
+                downAt.put(id, new float[]{ev.getX(idx), ev.getY(idx), touchedAt});
+            } else if (a == android.view.MotionEvent.ACTION_UP || a == android.view.MotionEvent.ACTION_POINTER_UP) {
+                View k = downKey.get(id);
+                if (k != null) Goo.up(k);
+                if (isDelete(k)) deleteDownAt = 0;
+                float[] d = downAt.get(id);
+                downKey.remove(id);
+                downAt.remove(id);
+                if (k == null || d == null) return;
+                float dx = ev.getX(idx) - d[0], dy = ev.getY(idx) - d[1];
+                float slop = 24 * root.getResources().getDisplayMetrics().density;
+                long held = SystemClock.uptimeMillis() - (long) d[2];
+                // no "out" click after a glide-typing swipe, a long-press or a cursor drag
+                if (dx * dx + dy * dy > slop * slop || held > 450) return;
+                release(k);
+            } else if (a == android.view.MotionEvent.ACTION_MOVE) {
+                for (int i = 0; i < ev.getPointerCount(); i++) {
+                    View k = downKey.get(ev.getPointerId(i));
+                    if (k != null) Goo.move(root, k, ev.getX(i), ev.getY(i));
+                }
+                if (ev.getPointerCount() == 1) glide(root, ev);
+            } else if (a == android.view.MotionEvent.ACTION_CANCEL) {
+                for (int i = 0; i < downKey.size(); i++) if (downKey.valueAt(i) != null) Goo.up(downKey.valueAt(i));
+                deleteDownAt = 0;
+                downKey.clear();
+                downAt.clear();
+            }
+        } catch (Throwable t) {
+            L.e("touch", t);
+        }
+    }
+
+    private static long deleteDownAt, lastTickAt, lastKeyFxAt;
+    private static int deleteRun;
+    private static long lastShiftAt;
+
+    private static boolean isDelete(View k) {
+        return k != null && "delete".equals(kind(k));
+    }
+
+    private static final int TAG_KIND = 0x6c6b0030;
+
+    /** What a key is, from its resource id / description; cached on the view (no lookup per touch). */
+    static String kind(View k) {
+        Object o = k.getTag(TAG_KIND);
+        CharSequence cd = k.getContentDescription();
+        String d = cd == null ? "" : cd.toString().toLowerCase();
+        if (o instanceof String[] && d.equals(((String[]) o)[1])) return ((String[]) o)[0];
+        String id = "";
+        try { if (k.getId() != View.NO_ID) id = k.getResources().getResourceEntryName(k.getId()).toLowerCase(); } catch (Throwable ignored) {}
+        String r;
+        if (id.contains("space") || d.equals("space")) r = "space";
+        else if (id.contains("del") || d.contains("delete") || d.contains("backspace")) r = "delete";
+        else if (id.contains("shift") || d.startsWith("shift") || d.contains("caps lock")) r = "shift";
+        else if (id.contains("enter") || id.endsWith("ime_action") || d.equals("enter") || d.equals("search") || d.equals("send")
+                || d.equals("done") || d.equals("next") || d.equals("go") || d.equals("previous")) r = "enter";
+        else if (id.contains("switch") || id.contains("symbol") || id.contains("emoji") || id.contains("language")
+                || d.contains("symbols") || d.equals("letters") || d.contains("emoji") || d.contains("switch to")
+                || d.contains("next language") || d.contains("numbers")) r = "layout";
+        else r = "key";
+        k.setTag(TAG_KIND, new String[]{r, d});
+        return r;
+    }
+
+    /**
+     * IME onUpdateSelection hook (GoogleInputMethodService). While delete is held, each removed
+     * character arrives here: tick like the camera zoom slider's detents. Bigger jumps (Gboard
+     * speeds up to whole words) get a firmer detent.
+     */
+    public static void selection(int oldStart, int newStart) {
+        try {
+            if (deleteDownAt == 0 || newStart >= oldStart) return;
+            long now = SystemClock.uptimeMillis();
+            if (now - deleteDownAt < 300) return;   // the first delete already clicked
+            if (now - lastTickAt < 14) return;      // driver min interval is 12 ms
+            lastTickAt = now;
+            View k = touchedKey;
+            if (k == null || !Prefs.b(k.getContext(), Prefs.HAPTICS_ON)) return;
+            boolean word = oldStart - newStart > 1;
+            deleteRun++;
+            boolean ok;
+            if (word) {
+                ok = named(k.getContext(), "haptic.camera.common");
+            } else {
+                // the longer you hold, the firmer each detent: crisp (sharpness 100) all the way,
+                // 3 ms transients ramping 38 -> 78 so the run builds up instead of buzzing flat
+                int amp = 38 + Math.min(40, deleteRun * 3);
+                ok = play(k.getContext(), 3, amp, 100) || named(k.getContext(), "haptic.camera.zooming");
+            }
+            if (deleteRun <= 2) L.d("hap slider " + (oldStart - newStart) + " ok=" + ok);
+        } catch (Throwable t) {
+            L.e("selection tick", t);
+        }
+    }
+
+    /** Generic light detent (kept for callers without a dedicated effect). */
+    static void tick(Context c) {
+        fx(c, "camera.zooming");
+    }
+
+    // ---- the keyboard's haptic language: every event its own Honor effect (odm slices table)
+    static void connect(Context c)  { fx(c, "common.drag_into"); }    // liquid drops join: 4 ms, 80/80 thud
+    static void detent(Context c)   { fx(c, "camera.gear_slip"); }    // neck stretching: gear detent 60/90
+    static void pinchOff(Context c) { fx(c, "common.pinch"); }        // neck snaps: reversed 4 ms drive
+    static void land(Context c)     { fx(c, "volume.change"); }       // tab lens lands on a new item
+    static void notice(Context c)   { fx(c, "common.notice"); }       // smart chip appears
+    static void pick(Context c)     { fx(c, "camera.click_up"); }     // chip / suggestion committed
+    static void voice(Context c, boolean on) { fx(c, on ? "input.voice_enter" : "input.voice_end"); }
+
+    private static long lastFxAt;
+
+    /** Non-key effect, gated so stacked events never cancel each other or smear (driver min ~12 ms). */
+    static boolean fx(Context c, String name) {
+        try {
+            if (c == null || !Prefs.b(c, Prefs.HAPTICS_ON)) return false;
+            long now = SystemClock.uptimeMillis();
+            if (now - lastFxAt < 16 || now - lastKeyFxAt < 12) return false;
+            lastFxAt = now;
+            return named(c, "haptic." + name);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    // ---- glide typing texture: a fine tick each time the finger crosses into another letter
+    private static View glideKey;
+    private static boolean glideOn;
+    private static long lastGlideAt, lastGlideScanAt;
+
+    private static void glide(View root, android.view.MotionEvent ev) {
+        View first = touchedKey;
+        if (first == null || isDelete(first) || "space".equals(kind(first))) return; // cursor / swipe-delete
+        float[] d = downAt.get(ev.getPointerId(0));
+        if (d == null) return;
+        long now = SystemClock.uptimeMillis();
+        if (!glideOn) {
+            float dx = ev.getX() - d[0], dy = ev.getY() - d[1];
+            float slop = 18 * root.getResources().getDisplayMetrics().density;
+            if (dx * dx + dy * dy < slop * slop) return;
+            glideOn = true;
+        }
+        if (now - lastGlideScanAt < 12) return;          // hit-test at most ~80 Hz
+        lastGlideScanAt = now;
+        View k = keyAt(root, ev.getX(), ev.getY());
+        if (k == null || k == glideKey) return;
+        glideKey = k;
+        if (now - lastGlideAt < 35 || Glass.isCandidate(k)) return;
+        lastGlideAt = now;
+        if (Prefs.b(k.getContext(), Prefs.HAPTICS_ON)) named(k.getContext(), "haptic.volume.change");
+    }
+
+    // ---- delete on an empty field: a boundary bump after the click
+    private static boolean limitPlayed;
+
+    private static void checkEmpty(final View k) {
+        if (limitPlayed) return;
+        k.post(new Runnable() {
+            @Override public void run() {
+                try {
+                    android.inputmethodservice.InputMethodService ims = Glass.ims(k.getContext());
+                    android.view.inputmethod.InputConnection ic = ims != null ? ims.getCurrentInputConnection() : null;
+                    if (ic == null) return;
+                    CharSequence before = ic.getTextBeforeCursor(1, 0), sel = ic.getSelectedText(0);
+                    if ((before == null || before.length() == 0) && (sel == null || sel.length() == 0)) {
+                        limitPlayed = true;                       // once per hold
+                        named(k.getContext(), "haptic.common.limit_light"); // 50 ms offset: lands after the click
+                    }
+                } catch (Throwable ignored) {}
+            }
+        });
+    }
+
+    /** Deepest visible SoftKeyView under (x, y), in root coordinates. */
+    private static View keyAt(View root, float x, float y) {
+        return root instanceof android.view.ViewGroup ? find((android.view.ViewGroup) root, x, y) : null;
+    }
+
+    private static View find(android.view.ViewGroup g, float x, float y) {
+        for (int i = g.getChildCount() - 1; i >= 0; i--) {
+            View c = g.getChildAt(i);
+            if (c.getVisibility() != View.VISIBLE) continue;
+            float cx = x + g.getScrollX() - c.getLeft() - c.getTranslationX();
+            float cy = y + g.getScrollY() - c.getTop() - c.getTranslationY();
+            if (cx < 0 || cy < 0 || cx >= c.getWidth() || cy >= c.getHeight()) continue;
+            if (c.getClass().getName().endsWith("SoftKeyView")) return c;
+            if (c instanceof android.view.ViewGroup) {
+                View r = find((android.view.ViewGroup) c, cx, cy);
+                if (r != null) return r;
+            }
+        }
+        return null;
+    }
+
+    // ---- Honor's own tuned keyboard effects (odm/etc/vibrator/*slices_config*.xml, KEYBOARD category)
+    private static Object vibEx;
+    private static Method setHw;
+    private static boolean triedEx;
+
+    private static boolean named(Context c, String type) {
+        if (!triedEx) {
+            triedEx = true;
+            try {
+                Class<?> cls = Class.forName("com.hihonor.android.os.VibratorEx");
+                vibEx = cls.getConstructor(Context.class).newInstance(c.getApplicationContext());
+                setHw = cls.getMethod("setHwVibrator", String.class);
+                boolean ok = (Boolean) cls.getMethod("isSupportHwVibrator", String.class).invoke(vibEx, "haptic.common.click_keyboard");
+                L.d("honor VibratorEx ready, click_keyboard supported=" + ok);
+                if (!ok) vibEx = null;
+            } catch (Throwable t) {
+                L.d("honor VibratorEx unavailable: " + t);
+                vibEx = null;
+            }
+        }
+        if (vibEx == null) return false;
+        try {
+            setHw.invoke(vibEx, type);
+            return true;
+        } catch (Throwable t) {
+            L.e("named haptic " + type, t);
+            return false;
+        }
+    }
+
+    enum Kind { KEY, SPACE, DELETE, REPEAT, ENTER, RELEASE, HANDLE, LONG, SHIFT, CAPS, LAYOUT }
+
+    /** Drop-in for View.performHapticFeedback(int) inside PressEffectPlayerImpl. */
+    public static boolean perform(View v, int constant) {
+        try {
+            Context c = v.getContext();
+            if (!Prefs.b(c, Prefs.HAPTICS_ON)) return v.performHapticFeedback(constant);
+            Kind k;
+            switch (constant) {
+                case HapticFeedbackConstants.KEYBOARD_TAP:
+                case HapticFeedbackConstants.VIRTUAL_KEY:
+                    k = classify(v); break;
+                case HapticFeedbackConstants.KEYBOARD_RELEASE:
+                case HapticFeedbackConstants.VIRTUAL_KEY_RELEASE:
+                    // our own key-up "out" click replaces Gboard's, but only when it is enabled and playing
+                    if (probeReleases && Prefs.b(c, Prefs.HAPTIC_RELEASE)) return true;
+                    k = Kind.RELEASE; break;
+                case HapticFeedbackConstants.TEXT_HANDLE_MOVE:
+                case HapticFeedbackConstants.CLOCK_TICK:
+                    k = Kind.HANDLE; break;
+                case HapticFeedbackConstants.LONG_PRESS:
+                    k = Kind.LONG; break;
+                default:
+                    k = null;
+            }
+            boolean ok = k != null && playKind(c, k, 100);
+            if (ok) {
+                if (k != Kind.RELEASE && k != Kind.HANDLE) lastDownAt = SystemClock.uptimeMillis();
+                return true;
+            }
+        } catch (Throwable t) {
+            L.e("haptic perform failed", t);
+        }
+        return v.performHapticFeedback(constant);
+    }
+
+    public static void note(View v) {
+        lastView = v;
+    }
+
+    /** Gboard's custom-vibration path; {@code strength} is its 0..100 slider. */
+    public static boolean vibrate(int strength) {
+        View v = lastView;
+        if (v == null) return false;
+        try {
+            if (!Prefs.b(v.getContext(), Prefs.HAPTICS_ON)) return false;
+            int scale = Math.max(30, Math.min(100, strength <= 0 ? 70 : strength));
+            Kind kk = classify(v);
+            boolean ok = playKind(v.getContext(), kk, scale);
+            if (ok) lastDownAt = SystemClock.uptimeMillis();
+            return ok;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** Key let go: the "out" half of the key travel. Only after a real haptic press. */
+    public static void release(View key) {
+        try {
+            Context c = key.getContext();
+            if (!Prefs.b(c, Prefs.HAPTICS_ON) || !Prefs.b(c, Prefs.HAPTIC_RELEASE)) return;
+            long since = SystemClock.uptimeMillis() - lastDownAt;
+            if (lastDownAt == 0 || since > 1500) return; // no press haptic was played (vibration off)
+            lastDownAt = 0;
+            // A very fast tap gets a slightly softer out-click so the pair doesn't blur together
+            int scale = since < 45 ? 80 : 100;
+            boolean ok = playKind(c, Kind.RELEASE, scale);
+            if (ok) probeReleases = true;
+        } catch (Throwable t) {
+            L.e("release haptic failed", t);
+        }
+    }
+
+    static Kind classify(View v) {
+        long now = SystemClock.uptimeMillis();
+        View t = touchedKey;
+        // the key this press went down on: fresh touch, or still held (delete auto-repeat). A glide
+        // that started on space no longer turns every later letter into a space thock.
+        View k = t != null && (now - touchedAt < 250 || isHeld(t)) ? t : null;
+        if (k == null && v != null && v.getClass().getName().endsWith("SoftKeyView")) k = v;
+        if (k == null) return Kind.KEY;
+        switch (kind(k)) {
+            case "space": return Kind.SPACE;
+            case "delete":
+                if (now - touchedAt > 380) return Kind.REPEAT;
+                checkEmpty(k);
+                return Kind.DELETE;
+            case "enter": return Kind.ENTER;
+            case "shift": {
+                // double tap = caps lock: a two-beat confirmation instead of a second click
+                boolean dbl = now - lastShiftAt < 350;
+                lastShiftAt = dbl ? 0 : now;
+                return dbl ? Kind.CAPS : Kind.SHIFT;
+            }
+            case "layout": return Kind.LAYOUT;
+            default: return Kind.KEY;
+        }
+    }
+
+    // Custom styles, modelled on Honor's keyboard effects: one transient, 3-6 ms drive,
+    // high sharpness. {duration ms, intensity, sharpness}. Index 0 is unused (system effects).
+    //                                   system      crisp          soft          deep          light
+    private static final int[][] IN  = {{4, 100, 95}, {3, 90, 100}, {5, 70, 80}, {6, 100, 75}, {3, 60, 100}};
+    // Lift-off: a short REVERSED pulse (negative drive, like Honor's click_keyboard_future):
+    // the mass swings back the other way, which reads as the key springing out.
+    private static final int[][] OUT = {{3, -45, 100}, {3, -45, 100}, {3, -32, 90}, {4, -50, 85}, {3, -28, 100}};
+
+    /** Plays one effect so the settings screen can preview it. */
+    public static boolean preview(Context c, String which) {
+        Kind k;
+        switch (which) {
+            case "space": k = Kind.SPACE; break;
+            case "delete": k = Kind.DELETE; break;
+            case "enter": k = Kind.ENTER; break;
+            case "out": k = Kind.RELEASE; break;
+            default: k = Kind.KEY;
+        }
+        return playKind(c, k, 100);
+    }
+
+    private static boolean playKind(Context c, Kind k, int scale) {
+        int style = Math.max(0, Math.min(IN.length - 1, Prefs.i(c, Prefs.STYLE)));
+        switch (k) {
+            case SPACE: if (!Prefs.b(c, Prefs.HAPTIC_SPACE)) return true; break;
+            case DELETE: if (!Prefs.b(c, Prefs.HAPTIC_DELETE)) return true; break;
+            case ENTER: if (!Prefs.b(c, Prefs.HAPTIC_ENTER)) return true; break;
+            default:
+        }
+        if (style == 0) {
+            // Exactly what Honor's own keyboards play; intensity follows the system keyboard
+            // vibration setting (driver KEYBOARD category).
+            String type;
+            switch (k) {
+                case SPACE: type = "haptic.common.click_keyboard_space"; break;
+                case DELETE: type = "haptic.common.click_keyboard_delet"; break;
+                case REPEAT: return true; // held delete = slider ticks from selection()
+                // lift-off: Honor's lightest, sharpest tick (50 amp, 100 sharpness, feedback
+                // category = about half the keyboard amplitude) -> a crisp "out"
+                case RELEASE: type = "haptic.camera.zooming"; break;
+                case ENTER: type = "haptic.common.click_keyboard_strong"; break;
+                case LONG: type = "haptic.common.long_press_context_menu"; break;
+                case HANDLE: type = "haptic.common.drag_cursor"; break;
+                case SHIFT: type = "haptic.common.click_keyboard_2"; break;   // 3 ms 100/100: crisp, lighter than a letter
+                case CAPS: type = "haptic.common.double_click"; break;        // two beats: locked
+                case LAYOUT: type = "haptic.common.click_keyboard_5"; break;  // softer thock: a different "room"
+                default: type = "haptic.common.click_keyboard";
+            }
+            if (k != Kind.RELEASE && k != Kind.HANDLE) lastKeyFxAt = SystemClock.uptimeMillis();
+            if (named(c, type)) return true;
+        }
+        int[] e;
+        int strength = Prefs.i(c, Prefs.STRENGTH);
+        int[] in = IN[style];
+        switch (k) {
+            case RELEASE: e = OUT[style].clone(); break;
+            case SPACE: e = new int[]{in[0] + 1, in[1], Math.max(40, in[2] - 35)}; break;   // deeper thock
+            case DELETE: e = new int[]{in[0], in[1], Math.max(45, in[2] - 30)}; break;
+            case REPEAT: e = new int[]{in[0], in[1] * 8 / 10, Math.max(60, in[2] - 15)}; break;
+            case ENTER: e = new int[]{in[0] + 2, in[1], Math.max(50, in[2] - 15)}; break;
+            case HANDLE: e = new int[]{3, 45, 85}; break;
+            case LONG: e = new int[]{6, 95, 85}; break;
+            case SHIFT: e = new int[]{in[0], in[1] * 85 / 100, 100}; break;
+            case CAPS: e = new int[]{in[0] + 2, in[1], 90}; break;
+            case LAYOUT: e = new int[]{in[0] + 1, in[1] * 85 / 100, Math.max(50, in[2] - 20)}; break;
+            default: e = in.clone();
+        }
+        // strength 0..100 -> 0.35x..1.15x of the tuned value
+        float gain = (0.35f + 0.8f * strength / 100f) * scale / 100f;
+        int amp = Math.round(e[1] * gain);
+        amp = amp < 0 ? Math.max(-100, Math.min(-1, amp)) : Math.max(1, Math.min(100, amp));
+        if (play(c, e[0], amp, e[2])) return true;
+        // Engine may refuse negative drive: fall back to a soft positive tick
+        return amp < 0 && play(c, e[0], Math.max(1, -amp * 2 / 3), e[2]);
+    }
+
+    private static synchronized boolean play(Context ctx, int duration, int intensity, int sharpness) {
+        if (!init(ctx)) return false;
+        try {
+            Object b = channelBuilderCtor.newInstance();
+            setChannelId.invoke(b, CHANNEL);
+            addSlice.invoke(b, 0, TRANSIENT, duration, intensity, sharpness);
+            Object wave = waveCtor.newInstance();
+            addChannel.invoke(wave, buildChannel.invoke(b));
+            return (Boolean) setWave.invoke(player, attributes, wave) && (Integer) play.invoke(player, 0) >= 0;
+        } catch (Throwable t) {
+            L.e("magic haptic play failed", t);
+            return false;
+        }
+    }
+
+    private static boolean init(Context ctx) {
+        if (triedInit) return player != null;
+        triedInit = true;
+        try {
+            L.init(ctx);
+            Class<?> playerCls = Class.forName("com.hihonor.android.haptic.HnHapticPlayer");
+            Class<?> attrsCls = Class.forName("com.hihonor.android.haptic.HnHapticAttributes");
+            Class<?> waveCls = Class.forName("com.hihonor.android.haptic.HnHapticWave");
+            Class<?> channelCls = Class.forName("com.hihonor.android.haptic.HnHapticChannel");
+            Class<?> cbCls = Class.forName("com.hihonor.android.haptic.HnHapticChannel$Builder");
+            Class<?> i = int.class;
+            setChannelId = cbCls.getMethod("setChannelId", i);
+            addSlice = cbCls.getMethod("addSlice", i, i, i, i, i);
+            buildChannel = cbCls.getMethod("build");
+            addChannel = waveCls.getMethod("addHnHapticChannel", channelCls);
+            setWave = playerCls.getMethod("setHapticWave", attrsCls, waveCls);
+            play = playerCls.getMethod("play", i);
+            channelBuilderCtor = cbCls.getConstructor();
+            waveCtor = waveCls.getConstructor();
+            Object a = attrsCls.getConstructor().newInstance();
+            attrsCls.getMethod("setUsage", i).invoke(a, USAGE_GAME);
+            attributes = a;
+            player = playerCls.getConstructor(Context.class).newInstance(ctx.getApplicationContext());
+            L.d("magic haptics ready");
+        } catch (Throwable t) {
+            L.d("magic haptics unavailable: " + t);
+            player = null;
+        }
+        return player != null;
+    }
+}

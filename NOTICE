@@ -1,0 +1,14 @@
+LiquidGboard
+Copyright (C) 2026 Senthil & Miya
+
+LiquidGboard is an unofficial, independent project. It is not affiliated with, endorsed by or
+sponsored by Google LLC or Honor Device Co., Ltd.
+
+- Gboard is a trademark of Google LLC. This repository contains NO Gboard code or APKs: the patcher
+  modifies a copy of Gboard that you obtain yourself, on your own device or computer.
+- MagicOS, Liquid Glass (MagicOS 11) and the Honor haptics and material APIs belong to Honor.
+  helper/stubs contains compile-time API signatures only (no implementation); at runtime LiquidGboard
+  calls the real APIs that ship on Honor devices.
+- Rambler / AI Writing Tools are Google features already present in Gboard; LiquidGboard only enables
+  them. Their use is subject to Google's terms.
+- Thanks to the PixelBoard project (Akshay Kadam) whose work showed which Gboard flags enable Rambler.
