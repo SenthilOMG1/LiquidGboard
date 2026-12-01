@@ -9,7 +9,7 @@ melt into each other when you drag, and every touch is tuned on Honor's Magic Ha
 
 <p align="center"><img src="media/demo.gif" width="320" alt="LiquidGboard: liquid glass keys, emoji panel and accent picker"></p>
 
-<p align="center"><a href="https://github.com/SenthilOMG1/LiquidGboard/releases/latest/download/LiquidGboard-Installer.apk"><b>⬇ Download the LiquidGboard Installer</b></a> · patches the Gboard already on your phone, no computer needed</p>
+<p align="center"><a href="https://github.com/SenthilOMG1/LiquidGboard/releases/latest/download/LiquidGboard-Installer.apk"><b>⬇ Download the LiquidGboard Installer</b></a> · patches the Gboard already on your phone, no computer needed<br>⭐ If you like it, star the repo: it helps other people find LiquidGboard</p>
 
 > Unofficial and independent. Not affiliated with Google or Honor. This repository contains **no
 > Gboard code or APKs**: the patcher modifies a copy of Gboard you obtain yourself. See [NOTICE](NOTICE).
