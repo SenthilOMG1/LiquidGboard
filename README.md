@@ -71,6 +71,9 @@ phone's own key click), so the same build works everywhere.
 - **Smart clipboard chips**: copy an OTP, phone number, link or email and a glass chip offers to
   paste / call / open it (right after copying, or for 2 minutes when you open the keyboard later).
 - **Rambler and AI Writing Tools** unlocked (Gboard's own features; Rambler needs the dictation split).
+- **Google analytics blocked** (installer default): Gboard's usage logging goes to Google through Play
+  Services' Clearcut service; the patch points that client at an action nothing answers, so events are dropped
+  inside the keyboard. GIF search, voice typing, Rambler and AI Writing Tools keep working (other channels).
 - **Privacy defaults**: federated training and usage metrics off; 19 telemetry / debug / training
   components disabled. Logs never contain typed text or clipboard content.
 - Installs **next to** Gboard as its own package, so your normal Gboard (and its learned words) stays

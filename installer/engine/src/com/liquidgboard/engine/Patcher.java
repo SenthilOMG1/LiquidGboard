@@ -56,6 +56,11 @@ public final class Patcher {
     private final Log log;
     private DexFile dex;     // the code file being worked on
 
+    private boolean analyticsOff = true;
+
+    /** Block Gboard's Google analytics (on by default). Online features don't use this channel. */
+    public Patcher setAnalyticsOff(boolean off) { analyticsOff = off; return this; }
+
     public Patcher(String newPkg, Log log) {
         this.newPkg = newPkg;
         this.log = log;
@@ -250,12 +255,15 @@ public final class Patcher {
     private static final String FP_LANG_QUEUE = "com/google/android/libraries/inputmethod/voice/smartdictation/service/languagedownload/LanguageDownloadQueue";
     private static final String FP_SIGNATURE = "com/google/android/libraries/inputmethod/utils/SignatureUtils";
     private static final String FP_FLAG = "Invalid flag: ";
+    /** Play Services' analytics (Clearcut) service: the only channel Gboard's usage logging leaves through. */
+    private static final String FP_CLEARCUT = "com.google.android.gms.clearcut.service.START";
+    private static final String CLEARCUT_DEAD = "com.liquidgboard.analytics.disabled";
     private static final String T_SOFT_KEYBOARD = "Lcom/google/android/libraries/inputmethod/widgets/SoftKeyboardView;";
     private static final String T_ACTION_DEF = "Lcom/google/android/libraries/inputmethod/metadata/ActionDef;";
 
     private final java.util.Map<String, String> owner = new java.util.HashMap<>();   // fingerprint string -> class
 
-    private static final java.util.Set<String> WANT = new java.util.HashSet<>(java.util.Arrays.asList(FP_PRESS, FP_LANG_QUEUE, FP_SIGNATURE, FP_FLAG));
+    private static final java.util.Set<String> WANT = new java.util.HashSet<>(java.util.Arrays.asList(FP_PRESS, FP_LANG_QUEUE, FP_SIGNATURE, FP_FLAG, FP_CLEARCUT));
 
     /** One pass over every instruction of a code file: which class uses each fingerprint string. */
     private void scan(DexFile f) {
@@ -270,7 +278,7 @@ public final class Patcher {
                     com.reandroid.dex.model.DexMethod dm = ins.getDexMethod();
                     // logger names are set in the class's own static initializer; other classes
                     // may mention them too. The flag message lives in a regular method.
-                    if (!FP_FLAG.equals(str) && !"<clinit>".equals(dm.getName())) continue;
+                    if (!FP_FLAG.equals(str) && !FP_CLEARCUT.equals(str) && !"<clinit>".equals(dm.getName())) continue;
                     owner.put(str, dm.getDexClass().getKey().getTypeName());
                 }
             }
@@ -440,6 +448,17 @@ public final class Patcher {
             }
 
         }
+        if (analyticsOff && once("analytics", owner.get(FP_CLEARCUT))) {
+            log.line("[8b] analytics off: Gboard's Clearcut logging can't reach Play Services");
+            // the Clearcut client's service action: point it at an action nothing answers, so the
+            // client fails to connect (the normal "Play Services unavailable" path) and log events
+            // are dropped inside the keyboard. Search, voice, AI tools and flags use other channels.
+            String cc = owner.get(FP_CLEARCUT);
+            s = get(cc);
+            String q = "\"" + FP_CLEARCUT + "\"";
+            if (!s.contains(q)) die("analytics client");
+            put(cc, s.replace(q, "\"" + CLEARCUT_DEAD + "\""));
+        }
         if (once("rambler", T_RAMBLER)) {
             log.line("[8] Rambler widget hooks");
             String rw = T_RAMBLER;
@@ -463,6 +482,7 @@ public final class Patcher {
         String[][] req = {{"press", "key press effects (haptics)"}, {"inputview", "keyboard view"}, {"key", "key view"},
                 {"ime", "keyboard service"}, {"flag", "feature flags"}, {"signature", "signature check"}};
         for (String[] r : req) if (!done.contains(r[0])) die(r[1] + " not found (fingerprint changed in this Gboard build)");
+        if (analyticsOff && !done.contains("analytics")) log.line("  analytics client not found in this build: analytics NOT blocked");
         log.line("  " + popupCount + " popup types" + (done.contains("queue") ? "" : ", no download queue (skipped)")
                 + (done.contains("rambler") ? "" : ", no Rambler widget (skipped)"));
     }
