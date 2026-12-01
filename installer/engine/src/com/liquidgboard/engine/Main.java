@@ -10,13 +10,16 @@ import java.nio.file.Files;
 public final class Main {
     public static void main(String[] a) throws Exception {
         long t0 = System.currentTimeMillis();
+        String pkg = a.length > 3 ? a[3] : "com.liquidgboard.keyboard";
+        Patcher p = new Patcher(pkg, System.out::println);
+        java.util.Map<String, File> code = p.patchCode(new File(a[0], "base.apk"), Files.readAllBytes(new File(a[1]).toPath()),
+                new File(a[2] + ".code"));
         ApkBundle bundle = new ApkBundle();
         bundle.loadApkDirectory(new File(a[0]));
         ApkModule m = bundle.mergeModules();
+        bundle = null;
         System.out.println("merged " + m.getPackageName() + " in " + (System.currentTimeMillis() - t0) + " ms");
-        String pkg = a.length > 3 ? a[3] : "com.liquidgboard.keyboard";
-        Patcher p = new Patcher(pkg, System.out::println);
-        p.patch(m, Files.readAllBytes(new File(a[1]).toPath()));
+        p.patchApp(m, code);
         String abi = "arm64-v8a";
         if (Patcher.hasDictation(m, abi)) {
             System.out.println("Rambler: dictation library already in this Gboard");
