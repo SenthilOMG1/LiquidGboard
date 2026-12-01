@@ -11,6 +11,7 @@ public final class Prefs {
     public static final String GLASS_ON = "glass_on";
     public static final String WINDOW_BLUR = "window_blur"; // real window-level blur behind the keyboard
     public static final String UNIVERSAL = "universal_preview"; // preview the non-Honor glass on MagicOS 11
+    public static final String SWIPE_DISMISS = "swipe_dismiss"; // swipe down on the suggestion bar hides the keyboard
     public static final String REFRACTION = "refraction";   // 0..100 -> 0..1
     public static final String THICKNESS = "thickness";     // 0..100 -> 0..1
     public static final String DEPTH = "depth";             // 0..100 -> 0..1
@@ -47,8 +48,26 @@ public final class Prefs {
 
     private Prefs() {}
 
+    private static volatile boolean migrated;
+
+    /**
+     * Device-protected storage: Gboard runs before the first unlock after a reboot (direct boot),
+     * when normal (credential-encrypted) storage throws. Settings written by older versions are
+     * moved over once, as soon as the user has unlocked.
+     */
     public static SharedPreferences get(Context c) {
-        return c.getApplicationContext().getSharedPreferences(FILE, Context.MODE_PRIVATE);
+        Context app = c.getApplicationContext();
+        Context de = app.createDeviceProtectedStorageContext();
+        if (!migrated) {
+            try {
+                android.os.UserManager um = (android.os.UserManager) app.getSystemService(Context.USER_SERVICE);
+                if (um == null || um.isUserUnlocked()) {
+                    de.moveSharedPreferencesFrom(app, FILE);   // no-op when already moved
+                    migrated = true;
+                }
+            } catch (Throwable ignored) {}
+        }
+        return de.getSharedPreferences(FILE, Context.MODE_PRIVATE);
     }
 
     private static final java.util.concurrent.ConcurrentHashMap<String, Object> cache = new java.util.concurrent.ConcurrentHashMap<>();
@@ -56,8 +75,10 @@ public final class Prefs {
 
     private static void listen(Context c) {
         if (listening) return;
-        listening = true;
-        get(c).registerOnSharedPreferenceChangeListener(LISTENER);
+        try {
+            get(c).registerOnSharedPreferenceChangeListener(LISTENER);
+            listening = true;      // only once it really worked: retried otherwise
+        } catch (Throwable ignored) {}
     }
 
     private static final SharedPreferences.OnSharedPreferenceChangeListener LISTENER =

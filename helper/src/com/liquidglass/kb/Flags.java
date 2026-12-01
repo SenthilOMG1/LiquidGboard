@@ -111,7 +111,7 @@ public final class Flags {
         }
     }
 
-    private static final ConcurrentHashMap<String, Boolean> REQUESTED = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<String, Long> REQUESTED = new ConcurrentHashMap<>();
 
     /**
      * Language-pack download hook (sqk.c): with Rambler forced on, Gboard can re-request the same
@@ -119,7 +119,14 @@ public final class Flags {
      */
     public static boolean skipDownload(String lang, Object req) {
         try {
-            return lang != null && REQUESTED.putIfAbsent(lang + '|' + req, Boolean.TRUE) != null;
+            if (lang == null) return false;
+            // dedupe only a request still in flight (30 s): a failed download can be retried
+            long now = android.os.SystemClock.uptimeMillis();
+            String key = lang + '|' + req;
+            Object prev = REQUESTED.get(key);
+            if (prev instanceof Long && now - (Long) prev < 30_000) return true;
+            REQUESTED.put(key, now);
+            return false;
         } catch (Throwable t) {
             return false;
         }

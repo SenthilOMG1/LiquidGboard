@@ -28,8 +28,11 @@ import java.util.ArrayList;
 final class Universal {
     private Universal() {}
 
+    /** Set when the glass shader failed on this GPU: drawn glass from then on, logged once. */
+    static volatile boolean broken;
+
     static boolean shaders() {
-        return Build.VERSION.SDK_INT >= 33;
+        return Build.VERSION.SDK_INT >= 33 && !broken;
     }
 
     // ------------------------------------------------------------------ key cap (drawn glass)
@@ -48,7 +51,7 @@ final class Universal {
             + "uniform float k;          // smooth-min blend radius\n"
             + "float sdRound(float2 p, float2 b, float r) {\n"
             + "  float2 q = abs(p) - b + r;\n"
-            + "  return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;\n"
+            + "  return length(max(q, float2(0.0))) + min(max(q.x, q.y), 0.0) - r;\n"
             + "}\n"
             + "float sminf(float a, float b, float kk) {\n"
             + "  if (kk <= 0.0001) return min(a, b);\n"
@@ -105,19 +108,22 @@ final class Universal {
             + "  // a touch of chromatic dispersion where the lens bends hardest\n"
             + "  float2 disp = d * k * 0.012 * smoothstep(0.2, 0.9, r);\n"
             + "  half4 m = content.eval(base);\n"
-            + "  half4 r = content.eval(base + disp);\n"
-            + "  half4 b = content.eval(base - disp);\n"
+            + "  half4 sr = content.eval(base + disp);\n"
+            + "  half4 sb = content.eval(base - disp);\n"
             + "  // premultiplied-safe: colour never exceeds its own alpha (no dark / garbage pixels at edges)\n"
-            + "  half a = max(m.a, max(r.a, b.a));\n"
-            + "  return half4(min(half3(r.r, m.g, b.b), half3(a)), a);\n"
+            + "  half a = max(m.a, max(sr.a, sb.a));\n"
+            + "  return half4(min(half3(sr.r, m.g, sb.b), half3(a)), a);\n"
             + "}\n";
 
     private static final int TAG_LENS = 0x6c6b0040;
     private static final int TAG_LENS_SHADER = 0x6c6b0041;
 
     /** Pressed key: its own letter seen through a bulging drop (real refraction of our pixels). */
+    /** The lens shader failed on this GPU: never retried (it ran per frame of every press). */
+    private static volatile boolean lensBroken;
+
     static void lens(View key, float strength, float fx, float fy) {
-        if (!shaders() || HonorGlass.available()) return;
+        if (!shaders() || lensBroken || HonorGlass.available()) return;
         try {
             if (strength < 0.02f) {
                 if (key.getTag(TAG_LENS) != null) { key.setRenderEffect(null); key.setTag(TAG_LENS, null); }
@@ -128,11 +134,19 @@ final class Universal {
             key.setTag(TAG_LENS_SHADER, s);   // one shader per key, uniforms updated per frame
             s.setFloatUniform("size", Math.max(1, key.getWidth()), Math.max(1, key.getHeight()));
             s.setFloatUniform("at", fx, fy);
-            s.setFloatUniform("k", Math.min(1f, strength));
+            float k = Math.min(1f, strength);
+            Object last = key.getTag(TAG_LENS);
+            if (last instanceof float[]) {
+                float[] l = (float[]) last;   // unchanged enough: keep the current effect
+                if (Math.abs(l[0] - k) < 0.03f && Math.abs(l[1] - fx) < 2f && Math.abs(l[2] - fy) < 2f) return;
+            }
+            s.setFloatUniform("k", k);
             key.setRenderEffect(RenderEffect.createRuntimeShaderEffect(s, "content"));
-            key.setTag(TAG_LENS, Boolean.TRUE);
+            key.setTag(TAG_LENS, new float[]{k, fx, fy});
         } catch (Throwable t) {
-            L.e("lens", t);
+            lensBroken = true;
+            try { key.setRenderEffect(null); } catch (Throwable ignored) {}
+            L.e("lens disabled", t);
         }
     }
 
@@ -159,7 +173,7 @@ final class Universal {
             lightX = nx;
             lightY = ny;
             long now = android.os.SystemClock.uptimeMillis();
-            if (moved > 0.01f && now - lastInvalidate > 33) {      // <= 30 Hz, only when it moved
+            if (moved > 0.03f && now - lastInvalidate > 50) {      // <= 20 Hz, only on a real tilt
                 lastInvalidate = now;
                 for (WeakReference<View> w : keys) {
                     View k = w.get();

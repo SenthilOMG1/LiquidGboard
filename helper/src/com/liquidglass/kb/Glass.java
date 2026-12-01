@@ -78,7 +78,9 @@ public final class Glass {
                 root.setTag(TAG_SIG, restyle);
                 root.getViewTreeObserver().addOnWindowVisibilityChangeListener(new ViewTreeObserver.OnWindowVisibilityChangeListener() {
                     @Override public void onWindowVisibilityChanged(int vis) {
+                        try {
                         if (root.getTag(TAG_POPUP_ROOT) == null) Universal.light(root.getContext(), vis == View.VISIBLE);
+                        if (!HonorGlass.available()) universalWindow(root, vis == View.VISIBLE);
                         if (vis != View.VISIBLE) return;
                         if (root.getTag(TAG_POPUP_ROOT) == null) Chips.attach(root);
                         // the window surface (and with it the window blur layer) is recreated on
@@ -88,6 +90,13 @@ public final class Glass {
                         root.post(restyle);
                         root.postDelayed(new Runnable() { @Override public void run() { styled.remove(root); root.post(restyle); } }, 160);
                         root.postDelayed(new Runnable() { @Override public void run() { styled.remove(root); root.post(restyle); } }, 450);
+                        } catch (Throwable t) { L.e("window visibility", t); }
+                    }
+                });
+                root.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+                    @Override public void onViewAttachedToWindow(View v) {}
+                    @Override public void onViewDetachedFromWindow(View v) {
+                        try { if (v.getTag(TAG_POPUP_ROOT) == null) Universal.light(v.getContext(), false); } catch (Throwable ignored) {}
                     }
                 });
                 root.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
@@ -145,8 +154,8 @@ public final class Glass {
         try {
             rambler = new WeakReference<>(w);
             android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper()); // runs even after detach
-            h.post(new Runnable() { @Override public void run() { ramblerPass(w); } });
-            h.postDelayed(new Runnable() { @Override public void run() { ramblerPass(w); } }, 250);
+            h.post(new Runnable() { @Override public void run() { try { ramblerPass(w); } catch (Throwable t) { L.e("rambler pass", t); } } });
+            h.postDelayed(new Runnable() { @Override public void run() { try { ramblerPass(w); } catch (Throwable t) { L.e("rambler pass", t); } } }, 250);
         } catch (Throwable t) {
             L.e("rambler hook", t);
         }
@@ -198,8 +207,16 @@ public final class Glass {
      * Rambler mode swaps the header keys' icons; the confirm key paints its own filled circle that
      * covers the glass. Drop painted shape fills inside header keys and give that key accent glass.
      */
+    private static WeakReference<View> headerRef;
+
+    /** Gboard's suggestion / toolbar row of the main keyboard (last glass pass), or null. */
+    static View headerView() {
+        return headerRef != null ? headerRef.get() : null;
+    }
+
     private static void headerFills(View root, boolean dark, float dp) {
         View hdr = findById(root, "keyboard_header_view_holder");
+        if (hdr != null && root.getTag(TAG_POPUP_ROOT) == null) headerRef = new WeakReference<>(hdr);
         if (!(hdr instanceof ViewGroup)) return;
         headerPills(hdr, root.getWidth(), dark, dp, false);
         ArrayList<View> ks = new ArrayList<>();
@@ -422,6 +439,56 @@ public final class Glass {
     /** Glass recipe of a key: the action key and the sticky mic accent keep their accent tint. */
     static HonorGlass.Kind kindOf(View k) {
         return isAccentKey(k) || accentKeys.containsKey(k) ? HonorGlass.Kind.ACCENT : HonorGlass.Kind.KEY;
+    }
+
+    /**
+     * Universal path: the IME window's navigation-bar strip (below Gboard's view, Gboard paints it
+     * in the theme colour: a white bar under the glass in light mode) gets the same glass, flat.
+     */
+    private static void universalNavStrip(View root, boolean dark, float dp) {
+        View decor = root.getRootView();
+        if (decor == null || decor == root) return;
+        InputMethodService ims = findIms(root.getContext());
+        try {
+            if (ims != null && ims.getWindow() != null && ims.getWindow().getWindow() != null) {
+                Window w = ims.getWindow().getWindow();
+                if (w.getNavigationBarColor() != Color.TRANSPARENT) w.setNavigationBarColor(Color.TRANSPARENT);
+            }
+        } catch (Throwable ignored) {}
+        int[] rl = new int[2];
+        root.getLocationInWindow(rl);
+        ArrayList<View> strips = new ArrayList<>();
+        collectOutside(decor, root, rl[1] + root.getHeight(), strips);
+        for (View v : strips) {
+            Drawable bg = v.getBackground();
+            if (bg instanceof BodyDrawable && ((BodyDrawable) bg).dark == dark) continue;
+            BodyDrawable nav = new BodyDrawable(v, dark, dp);
+            nav.flat = true;
+            v.setBackground(nav);
+            nav.setSlab(new Rect(0, 0, v.getWidth(), v.getHeight()));
+        }
+    }
+
+    /** Universal path: shown -> retry the system blur; hidden -> no key may stay merged or hidden. */
+    private static void universalWindow(View root, boolean shown) {
+        try {
+            if (shown) {
+                if (root.getBackground() instanceof BodyDrawable) ((BodyDrawable) root.getBackground()).retryBlur();
+                return;
+            }
+            Object o = root.getTag(TAG_KEYS);
+            if (!(o instanceof ArrayList)) return;
+            for (Object k : (ArrayList<?>) o) {
+                if (((View) k).getBackground() instanceof KeyDrawable) {
+                    KeyDrawable kd = (KeyDrawable) ((View) k).getBackground();
+                    kd.merge(null, 0, 0);
+                    kd.hide(false);
+                }
+                Universal.lens((View) k, 0f, 0, 0);
+            }
+        } catch (Throwable t) {
+            L.e("universal window", t);
+        }
     }
 
     /** Put a key's own cap glass back (after a liquid merge was torn down). */
@@ -659,9 +726,9 @@ public final class Glass {
     /** "Improve for everyone" (federated training) and usage statistics off. */
     private static void privacyDefaults(Context c) {
         if (privacyDone) return;
-        privacyDone = true;
         try {
             SharedPreferences gp = c.getApplicationContext().getSharedPreferences(c.getPackageName() + "_preferences", Context.MODE_PRIVATE);
+            privacyDone = true;   // set only once Gboard's prefs were readable (not before first unlock)
             // once per install: a user who turns them back on keeps their choice
             if (!gp.getBoolean("lkb_privacy_defaults_done", false)) {
                 gp.edit().putBoolean("user_enable_federated_training", false).putBoolean("enable_user_metrics", false)
@@ -690,6 +757,7 @@ public final class Glass {
     /** Wanted label colour, or 0 to leave Gboard's own (adaptive colour off / backdrop unknown). */
     private static int labelColor(Context c) {
         if (!Prefs.b(c, Prefs.ADAPT_COLOR) || !Prefs.b(c, Prefs.GLASS_ON)) return 0;   // 0 = Gboard's own colours (restores)
+        if (!HonorGlass.available()) return 0;   // no colour pick off MagicOS 11: keep the theme's own (readable) labels
         Boolean b = Tint.blackLabels();
         return b != null && b ? 0xff000000 : 0xffffffff;   // white until the first sample: clear glass is dark
     }
@@ -903,6 +971,7 @@ public final class Glass {
                 root.setBackground(null);
             }
         } else {
+            try { universalNavStrip(root, dark, dp); } catch (Throwable t) { L.e("nav strip", t); }
             Drawable bg = root.getBackground();
             BodyDrawable body = bg instanceof BodyDrawable ? (BodyDrawable) bg : null;
             if (body == null || body.dark != dark) {
@@ -919,6 +988,7 @@ public final class Glass {
         try { clipUnderBar((ViewGroup) root, keys, panel); } catch (Throwable t) { L.e("clip under bar", t); }
 
         boolean keyGlass = Prefs.b(c, Prefs.KEY_GLASS);
+        if (root.getTag(TAG_POPUP_ROOT) == null) measureKeys(keys);
         if (root.getTag(TAG_POPUP_ROOT) == null) { Goo.setKeys(keys); Universal.setKeys(keys); }   // a popup's keys must not replace the board's (liquid merge)
         for (View k : keys) {
             try { styleKey(k, honor && keyGlass, keyGlass, dark, dp, sig); } catch (Throwable t) { L.e("style key", t); }
@@ -1298,8 +1368,8 @@ public final class Glass {
         } else {
             KeyDrawable kd = new KeyDrawable(k, dark, dp);
             kd.round = inHeader(k);   // toolbar buttons: round glass, like the Honor path
+            k.setTag(TAG_CAP, capRect(k, dp));   // before attaching: the drawable sizes its cap from it; the merge reads it too
             k.setBackground(kd);
-            k.setTag(TAG_CAP, capRect(k, dp));   // the liquid merge reads the cap shape
         }
     }
 
@@ -1317,9 +1387,88 @@ public final class Glass {
         return false;
     }
 
+    /** Typical letter-key width of the current layout (median), 0 unknown: edge keys use it. */
+    private static float stdKeyW;
+
+    static void measureKeys(ArrayList<View> keys) {
+        ArrayList<Integer> ws = new ArrayList<>();
+        for (View k : keys) {
+            TextView t = firstText(k);
+            if (t != null && t.getText() != null && t.getText().length() == 1 && !isCandidate(k)) ws.add(k.getWidth());
+        }
+        if (ws.size() < 5) return;
+        java.util.Collections.sort(ws);
+        stdKeyW = ws.get(ws.size() / 2);
+    }
+
+    /**
+     * The glass cap of a key, centred on its LABEL, not on the key view (issue #1): Gboard places
+     * labels by baseline, so the free space below lowercase letters pushed them visually above the
+     * centre of an evenly inset cap. Edge keys stretched over the row's side gap ("a", "l") get the
+     * normal key width, centred on their letter.
+     */
     static RectF capRect(View k, float dp) {
-        float ix = Math.min(3.5f * dp, k.getWidth() * 0.08f), iy = Math.min(5 * dp, k.getHeight() * 0.1f);
-        return new RectF(ix, iy, k.getWidth() - ix, k.getHeight() - iy);
+        float w = k.getWidth(), h = k.getHeight();
+        float ix = Math.min(3.5f * dp, w * 0.08f), iy = Math.min(5 * dp, h * 0.1f);
+        RectF r = new RectF(ix, iy, w - ix, h - iy);
+        try {
+            float[] c = labelCentre(k);
+            if (c == null) return r;
+            // vertical: same cap height, centred on the label, kept inside the key
+            float half = r.height() / 2f, cy = c[1];
+            float top = Math.max(0, cy - half), bottom = Math.min(h, cy + half);
+            float half2 = Math.min(cy - top, bottom - cy);
+            if (half2 > half * 0.7f) { r.top = cy - half2; r.bottom = cy + half2; }
+            // horizontal: a key much wider than its neighbours with an off-centre letter = edge key
+            if (stdKeyW > 0 && w > stdKeyW * 1.3f && Math.abs(c[0] - w / 2f) > w * 0.12f) {
+                float cw = stdKeyW - 2 * ix;
+                float left = Math.max(0, Math.min(w - cw, c[0] - cw / 2f));
+                r.left = left;
+                r.right = left + cw;
+            }
+        } catch (Throwable ignored) {}
+        return r;
+    }
+
+    /** Visual centre of a key's label in key coordinates: text by baseline + size, icons by bounds. */
+    private static float[] labelCentre(View k) {
+        if (!(k instanceof ViewGroup)) return null;
+        TextView best = null;
+        ImageView icon = null;
+        ArrayList<View> all = new ArrayList<>();
+        collectAll((ViewGroup) k, all);
+        for (View v : all) {
+            if (v.getVisibility() != View.VISIBLE || v.getWidth() == 0) continue;
+            if (v instanceof TextView) {
+                TextView t = (TextView) v;
+                if (t.getText() == null || t.getText().length() == 0) continue;
+                if (best == null || t.getTextSize() > best.getTextSize()) best = t;   // main label, not the hint
+            } else if (v instanceof ImageView && ((ImageView) v).getDrawable() != null && icon == null) {
+                icon = (ImageView) v;
+            }
+        }
+        Rect lr = new Rect();
+        if (best != null) {
+            best.getDrawingRect(lr);
+            ((ViewGroup) k).offsetDescendantRectToMyCoords(best, lr);
+            float baseline = lr.top + best.getBaseline();
+            // the visual middle of letters sits ~1/3 of the text size above the baseline
+            return new float[]{lr.exactCenterX(), baseline - best.getTextSize() * 0.33f};
+        }
+        if (icon != null) {
+            icon.getDrawingRect(lr);
+            ((ViewGroup) k).offsetDescendantRectToMyCoords(icon, lr);
+            return new float[]{lr.exactCenterX(), lr.exactCenterY()};
+        }
+        return null;
+    }
+
+    private static void collectAll(ViewGroup g, ArrayList<View> out) {
+        for (int i = 0; i < g.getChildCount(); i++) {
+            View v = g.getChildAt(i);
+            out.add(v);
+            if (v instanceof ViewGroup) collectAll((ViewGroup) v, out);
+        }
     }
 
     /** Remove Gboard's painted fills inside a key, keep its label/icon. */
@@ -1355,7 +1504,7 @@ public final class Glass {
             if (vt instanceof String && ((String) vt).contains("scrollable-expression-tab")) tabs.add(new WeakReference<>(v));
             String vid = idName(v);
             if ("id_0x7f0b02c9".equals(vid)) pills.add(v);          // emoji search field
-            if ("id_0x7f0b0274".equals(vid)) {                       // Gboard's solid selected-category circle
+            if ("id_0x7f0b0274".equals(vid) && HonorGlass.available()) { // Gboard's solid selected-category circle (the slider replaces it)
                 if (v.getBackground() != null) v.setBackground(null);
                 v.setAlpha(0f);                                      // the liquid slider replaces it
             }
@@ -1729,7 +1878,13 @@ public final class Glass {
         private final Paint tint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint rim = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint sheen = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private Paint frost;
         private final Path clip = new Path();
+
+        /** Window shown again: blur may be available now (battery saver off, surface recreated). */
+        void retryBlur() {
+            if (blur == null) { blurTried = false; invalidateSelf(); }
+        }
 
         BodyDrawable(View host, boolean dark, float dp) {
             this.host = host;
@@ -1756,9 +1911,12 @@ public final class Glass {
             try { drawSlab(c); } catch (Throwable t) { L.e("body draw", t); }
         }
 
+        /** Navigation-bar strip: flat glass continuing the slab (no corners, no top rim). */
+        boolean flat;
+
         private void drawSlab(Canvas c) {
             if (slab.isEmpty()) return;
-            float r = 26 * dp;
+            float r = flat ? 0f : 26 * dp;
             if (!blurTried) {
                 blurTried = true;
                 blur = createBlur(host, 70, r);
@@ -1770,8 +1928,18 @@ public final class Glass {
             }
             clip.reset();
             clip.addRoundRect(slab, new float[]{r, r, r, r, 0, 0, 0, 0}, Path.Direction.CW);
-            if (blur == null) tint.setAlpha(255);
+            if (blur == null) {
+                // no cross-window blur on this phone (or battery saver): a dense frost instead of a
+                // faint see-through tint, so the keys stay readable over bright apps
+                if (frost == null) {
+                    frost = new Paint(Paint.ANTI_ALIAS_FLAG);
+                    frost.setShader(new LinearGradient(0, slab.top, 0, slab.bottom,
+                            dark ? 0xe61c1f27 : 0xeef2f4f8, dark ? 0xf2121419 : 0xf5e6e9ef, Shader.TileMode.CLAMP));
+                }
+                c.drawPath(clip, frost);
+            }
             c.drawPath(clip, tint);
+            if (flat) return;
             c.drawPath(clip, sheen);
             RectF edge = new RectF(slab.left + 0.6f * dp, slab.top + 0.6f * dp, slab.right - 0.6f * dp, slab.bottom + r);
             c.drawRoundRect(edge, r, r, rim);
@@ -1851,6 +2019,8 @@ public final class Glass {
         @Override protected void onBoundsChange(Rect b) {
             float ix = panel ? 0 : 3 * dp, iy = panel ? 0 : 5 * dp;
             cap.set(b.left + ix, b.top + iy, b.right - ix, b.bottom - iy);
+            Object kc = key.getTag(TAG_CAP);
+            if (!panel && !round && kc instanceof RectF) cap.set((RectF) kc);   // centred on the label (issue #1)
             if (round) {
                 float d = Math.min(b.width(), b.height()) - 10 * dp;
                 cap.set(b.exactCenterX() - d / 2f, b.exactCenterY() - d / 2f, b.exactCenterX() + d / 2f, b.exactCenterY() + d / 2f);
@@ -1914,7 +2084,8 @@ public final class Glass {
                     c.restore();
                     return;
                 } catch (Throwable t) {
-                    L.e("glass shader", t);   // fall through to the drawn gradients
+                    Universal.broken = true;  // this GPU can't run it: drawn glass from now on (logged once)
+                    L.e("glass shader disabled", t);
                 }
             }
             c.drawRoundRect(cap, r, r, fill);
