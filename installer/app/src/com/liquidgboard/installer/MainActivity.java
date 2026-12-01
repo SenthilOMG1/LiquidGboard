@@ -54,7 +54,7 @@ public final class MainActivity extends Activity {
     private final Handler main = new Handler(Looper.getMainLooper());
     private float dp;
     private TextView gboardStatus, ramblerStatus, log;
-    private Button installButton, unknownSources, enableKb, switchKb;
+    private Button installButton, unknownSources, enableKb, switchKb, star;
     private android.widget.Switch analytics;
     private LinearLayout ramblerSteps;
     private PackageInfo gboard;
@@ -119,10 +119,15 @@ public final class MainActivity extends Activity {
         c3.addView(log);
         enableKb = button("Turn on LiquidGboard in keyboard settings", v -> startActivity(new Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)));
         switchKb = button("Switch to LiquidGboard", v -> ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).showInputMethodPicker());
+        star = button("⭐  Like it? Star LiquidGboard on GitHub", v -> startActivity(new Intent(Intent.ACTION_VIEW,
+                Uri.parse("https://github.com/SenthilOMG1/LiquidGboard"))));
+        star.setBackground(round(0xff3a3420, 14));
         enableKb.setVisibility(View.GONE);
         switchKb.setVisibility(View.GONE);
+        star.setVisibility(View.GONE);
         c3.addView(enableKb);
         c3.addView(switchKb);
+        c3.addView(star);
 
         TextView foot = text("Open source: github.com/SenthilOMG1/LiquidGboard  ·  Support it: ko-fi.com/senthil27\n"
                 + "Unofficial project, not affiliated with Google or Honor.", 12, 0xff7d8596, false);
@@ -270,6 +275,7 @@ public final class MainActivity extends Activity {
         if (installed && !busy) installButton.setText("Reinstall / update LiquidGboard");
         enableKb.setVisibility(installed ? View.VISIBLE : View.GONE);
         switchKb.setVisibility(installed ? View.VISIBLE : View.GONE);
+        star.setVisibility(installed ? View.VISIBLE : View.GONE);   // only once they've got it working
     }
 
     private static boolean gboardHasDictation(ApplicationInfo ai) {
@@ -439,6 +445,7 @@ public final class MainActivity extends Activity {
             if (status == PackageInstaller.STATUS_SUCCESS) {
                 line("\n✓ LiquidGboard installed.");
                 line("Next: turn it on in keyboard settings, then switch to it (buttons below).");
+                line("If you like it, a ⭐ on GitHub helps other people find it.");
             } else {
                 String msg = i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
                 line("\n✗ Install failed: " + msg);
