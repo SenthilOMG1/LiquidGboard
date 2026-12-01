@@ -55,6 +55,7 @@ public final class MainActivity extends Activity {
     private float dp;
     private TextView gboardStatus, ramblerStatus, log;
     private Button installButton, unknownSources, enableKb, switchKb;
+    private android.widget.Switch analytics;
     private LinearLayout ramblerSteps;
     private PackageInfo gboard;
     private boolean ramblerInGboard, busy;
@@ -98,6 +99,17 @@ public final class MainActivity extends Activity {
         unknownSources = button("Allow this app to install apps", v -> startActivity(
                 new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName()))));
         c3.addView(unknownSources);
+        analytics = new android.widget.Switch(this);
+        analytics.setText("Block Google analytics (recommended)");
+        analytics.setTextColor(0xffe8ebf2);
+        analytics.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        analytics.setChecked(true);
+        analytics.setPadding(0, (int) (4 * dp), 0, 0);
+        c3.addView(analytics);
+        TextView an = text("Stops Gboard's usage logging (Clearcut) from reaching Google. GIF search, voice typing, "
+                + "Rambler and AI Writing Tools keep working: they use other channels.", 12, 0xff9aa3b5, false);
+        an.setPadding(0, (int) (2 * dp), 0, (int) (4 * dp));
+        c3.addView(an);
         installButton = button("Install LiquidGboard", v -> startInstall());
         installButton.setBackground(round(0xff3d7bff, 14));
         c3.addView(installButton);
@@ -343,6 +355,7 @@ public final class MainActivity extends Activity {
         installButton.setText("Working…");
         log.setText("");
         final ApplicationInfo ai = gboard.applicationInfo;
+        final boolean analyticsOff = analytics.isChecked();
         new Thread(() -> {
             File work = new File(getCacheDir(), "build");
             try {
@@ -356,7 +369,7 @@ public final class MainActivity extends Activity {
                     copy(in, bo);
                     helper = bo.toByteArray();
                 }
-                Patcher p = new Patcher(TARGET_PACKAGE, this::line);
+                Patcher p = new Patcher(TARGET_PACKAGE, this::line).setAnalyticsOff(analyticsOff);
                 // 1. code, straight from Gboard's base APK, one code file at a time (memory)
                 java.util.Map<String, File> code = p.patchCode(new File(ai.sourceDir), helper, new File(work, "code"));
                 helper = null;
