@@ -97,11 +97,11 @@ final class HonorGlass {
     }
 
     /** One glass body with an arbitrary outline (a merged liquid drop), in the view's coordinates. */
-    static boolean applyShape(View v, android.graphics.Path outline, boolean dark, float tx, float ty, int touch) {
+    static boolean applyShape(View v, Kind kind, android.graphics.Path outline, boolean dark, float tx, float ty, int touch) {
         try {
             ShapeParamEx ps = new ShapeParamEx(ShapeParamEx.Shape.Path, outline);
             try { ps.setEnableAA(true); } catch (Throwable ignored) {}
-            HnMaterialManager.setHnMaterial(v, build(v, Kind.KEY, ps, dark, tx, ty, touch), opt());
+            HnMaterialManager.setHnMaterial(v, build(v, kind, ps, dark, tx, ty, touch), opt());
             return true;
         } catch (Throwable t) {
             L.e("shape material failed", t);
@@ -214,7 +214,7 @@ final class HonorGlass {
             float maskScale = kind == Kind.BODY ? 1f : kind == Kind.PANEL || kind == Kind.POPUP || kind == Kind.PICKER ? 1.5f : 0.6f;
             int mask = Math.min(0xd0, (int) ((dark ? 0x80 : 0x40) * tint * maskScale));
             int maskColor = mask << 24;
-            if (kind == Kind.HIGHLIGHT) maskColor = dark ? 0x40ffffff : 0x59ffffff;
+            if (kind == Kind.HIGHLIGHT) maskColor = dark ? 0x40ffffff : 0x24000000; // light popup: a soft grey lens, not white-on-white
             else if (kind == Kind.PICKER) maskColor = dark ? 0x30ffffff : 0x8cffffff; // light tint over the frost
             else if (kind == Kind.ACCENT) maskColor = (0x50 << 24) | (accent(c) & 0xffffff); // lightly tinted glass, not a solid pill
             else if (kind == Kind.KEY && dark) maskColor = (Tint.keyLift() << 24) | 0xffffff; // lifted dark key: a step above the slab
@@ -224,7 +224,7 @@ final class HonorGlass {
             g.setRefraction(Math.min(1f, refraction * boost));
             g.setThickness(thickness);
             g.setDepth(depth);
-            g.setDispersion(dispersion * boost);
+            g.setDispersion(Math.min(1f, dispersion * boost));
             m.setGlassParamEx(g);
 
             if ((kind == Kind.BODY || kind == Kind.PANEL) && aiEdgeColor != 0) {

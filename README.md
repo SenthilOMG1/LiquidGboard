@@ -22,9 +22,9 @@ melt into each other when you drag, and every touch is tuned on Honor's Magic Ha
   never paint its stock look back over the glass (keyboard switches, refreshes, theme changes).
 - **Follows the system.** Settings > Display > Transparency (liquid / frosted, transparency slider)
   drives the glass, exactly like the rest of MagicOS.
-- **Adaptive to the app behind it.** HWUI colour picking on the window below gives the glass a subtle
-  hint of the app's colour, makes it denser over bright content, and flips key **labels black over
-  bright apps and white over dark ones** (labels only, the glass stays the same).
+- **Labels that adapt to the app behind it.** HWUI colour picking on the window below flips key
+  **labels black over bright apps and white over dark ones**. Only the labels change: the glass stays
+  the same clear glass whatever is behind it (and whatever Gboard theme is set).
 - **Accent picker** (long press) gets a heavier frost with a light milky tint so it stays readable on
   top of other keys; the selected accent is a magnifying lens.
 - **Enter key** is accent-tinted glass in your Material You colour. Toolbar buttons are round glass.
@@ -56,10 +56,12 @@ Every event has its own effect from Honor's tuned effect table:
 | Tabs, chips, voice | landing tick, notice pulse, voice start / end |
 
 Five feel styles (Honor system, crisp, soft, deep, light), strength, and per-key toggles in settings.
+On other phones every effect falls back to standard Android haptics (Android 12 primitives, or the
+phone's own key click), so the same build works everywhere.
 
 ### Smart and private
 - **Smart clipboard chips**: copy an OTP, phone number, link or email and a glass chip offers to
-  paste / call / open it (only for 2 minutes after copying).
+  paste / call / open it (right after copying, or for 2 minutes when you open the keyboard later).
 - **Rambler and AI Writing Tools** unlocked (Gboard's own features; Rambler needs the dictation split).
 - **Privacy defaults**: federated training and usage metrics off; 19 telemetry / debug / training
   components disabled. Logs never contain typed text or clipboard content.
@@ -90,7 +92,7 @@ APKEDITOR_JAR=/path/to/APKEditor.jar ./build.sh gboard-18.4.1.985164140.apkm
 Options (passed to the patcher):
 
 - `--package com.example.keyboard`: package id of the built keyboard (default `com.liquidgboard.keyboard`)
-- `--extra-libs DIR`: add `lib/arm64-v8a/libdictation_jni.so` if your input lacks the dictation split
+- `--extra-libs DIR`: a folder containing `lib/arm64-v8a/libdictation_jni.so`, if your input lacks the dictation split
 
 The first run creates your own signing key in `keystore/` (keep it: updates must be signed with the
 same key). Then install the APK and enable it in Settings > System > Keyboard.
@@ -116,7 +118,7 @@ helper/src (Java) ──javac + d8──▶ classes N.dex ─────┤
 | `HonorGlass.java` | MagicOS 11 material recipes (body, panel, key, accent, popup, picker, lens) |
 | `Goo.java` | finger-tracked spring press and key-to-key liquid fusion |
 | `Haptics.java` | touch hub, key classification, Honor named effects + HnHapticPlayer waveforms |
-| `Tint.java` | colour picking of the app behind; adaptive tint and label colour |
+| `Tint.java` | colour picking of the app behind: black / white adaptive key labels |
 | `Slider.java`, `AiGlow.java`, `Chips.java`, `Mic.java` | tab lens, AI glow, clipboard chips, dictation state |
 | `Flags.java` | Rambler / Writing Tools flag overrides |
 | `SettingsActivity.java` | LiquidGboard settings (glass, motion, haptics, AI), linked from Gboard's settings |

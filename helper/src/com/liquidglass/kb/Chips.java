@@ -34,13 +34,14 @@ import java.util.regex.Pattern;
 final class Chips {
     private static final Pattern OTP_HINT = Pattern.compile(
             "(?iu)\\b(code|otp|verif\\w*|passcode|pin|one[- ]time|security|login|2fa|token|kod|código)\\b");
-    private static final Pattern DIGITS = Pattern.compile("(?<![\\d.,])(\\d{4,8})(?![\\d.,])");
+    // a 4-8 digit code; a sentence full stop / comma right after it is fine ("Your code is 482913.")
+    private static final Pattern DIGITS = Pattern.compile("(?<![\\d.,])(\\d{4,8})(?!\\d)(?![.,]\\d)");
     private static final long FRESH_MS = 120_000, SHOW_MS = 10_000;
 
     private static ClipboardManager cm;
     private static ViewGroup host;
     private static TextView chip;
-    private static String lastShown;
+    private static int lastShown;   // hash only: the clip text itself is never kept
     private static final Runnable HIDE = new Runnable() {
         @Override public void run() { hide(true); }
     };
@@ -75,7 +76,8 @@ final class Chips {
     }
 
     private static void check(boolean justCopied) {
-        if (host == null || !host.isAttachedToWindow() || cm == null) return;
+        // keyboard hidden or smart chips turned off: the clipboard is not read at all
+        if (host == null || !host.isShown() || cm == null || !Prefs.b(host.getContext(), Prefs.SMART_CLIP)) return;
         try {
             ClipData clip = cm.getPrimaryClip();
             if (clip == null || clip.getItemCount() == 0) return;
@@ -85,10 +87,10 @@ final class Chips {
             CharSequence cs = clip.getItemAt(0).coerceToText(host.getContext());
             if (cs == null) return;
             String text = cs.toString().trim();
-            if (text.isEmpty() || text.length() > 600 || text.equals(lastShown)) return;
+            if (text.isEmpty() || text.length() > 600 || text.hashCode() == lastShown) return;
             Found f = detect(text);
             if (f == null) return;
-            lastShown = text;
+            lastShown = text.hashCode();
             show(f);
         } catch (Throwable t) {
             L.e("chips check", t);
@@ -101,7 +103,11 @@ final class Chips {
         if (flat.matches("\\d{4,8}")) return new Found(Kind.OTP, flat, "🔑  " + spaced(flat));
         if (flat.length() < 220 && OTP_HINT.matcher(flat).find()) {
             Matcher m = DIGITS.matcher(flat);
-            if (m.find()) return new Found(Kind.OTP, m.group(1), "🔑  " + spaced(m.group(1)));
+            while (m.find()) {
+                String code = m.group(1);
+                if (code.length() == 4 && code.matches("(19|20)\\d\\d")) continue;   // a year, not a code
+                return new Found(Kind.OTP, code, "🔑  " + spaced(code));
+            }
         }
         Matcher e = Patterns.EMAIL_ADDRESS.matcher(flat);
         if (e.find() && e.group().length() > flat.length() * 0.6) return new Found(Kind.EMAIL, e.group(), "✉  " + e.group());

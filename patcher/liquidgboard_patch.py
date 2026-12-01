@@ -182,7 +182,7 @@ for perm in ('android.permission.INJECT_KEY_EVENTS', 'android.permission.GET_PAC
     x = re.sub(r'\s*<uses-permission[^>]*android:name="' + re.escape(perm) + r'"[^>]*/>', '', x)
 x = re.sub(r'\s*<uses-permission[^>]*READ_DEVICE_ORIGIN_FIRST_PARTY[^>]*/>', '', x)
 # new versionCode so Gboard rebuilds its cached keyboard layouts
-vc = 176027078 + int(time.time()) // 60 % 1000000
+vc = 176027078 + int(time.time()) // 60   # minutes since 1970: always increases (no wrap -> no downgrade refusals)
 x = re.sub(r'android:versionCode="\d+"', f'android:versionCode="{vc}"', x, count=1) if 'android:versionCode=' in x \
     else x.replace('<manifest ', f'<manifest android:versionCode="{vc}" ', 1)
 m.write_text(x)
@@ -204,7 +204,15 @@ entry = ('''    <androidx.preference.PreferenceCategory>
     </androidx.preference.PreferenceCategory>
 ''')
 t = t.replace('  xmlns:android="http://schemas.android.com/apk/res/android">\n', '  xmlns:android="http://schemas.android.com/apk/res/android">\n' + entry, 1)
+if 'liquid_glass_entry' not in t: die('settings.xml: could not insert the LiquidGboard entry')
 sx.write_text(t)
+# the legacy settings screen gets the same way in
+lx = D / 'res/xml/settings_legacy.xml'
+if lx.exists():
+    lt = lx.read_text()
+    if 'liquid_glass_entry' not in lt:
+        lt = lt.replace('  xmlns:android="http://schemas.android.com/apk/res/android">\n', '  xmlns:android="http://schemas.android.com/apk/res/android">\n' + entry, 1)
+        lx.write_text(lt)
 for f in ('res/xml/settings.xml', 'res/xml/settings_legacy.xml'):
     p = D / f
     p.write_text(re.sub(r'\n\s*<com\.google\.android\.libraries\.inputmethod\.settings\.widget\.HeaderPreference[^>]*ThemeListingFragment[^>]*/>', '', p.read_text()))

@@ -22,7 +22,7 @@ import java.lang.reflect.Method;
  *  - every View.performHapticFeedback(I) in pny -> perform(View, int)
  *  - pny.d(View,int) start                      -> note(View)
  *  - pny.f(int) start                           -> vibrate(int)   (custom-strength path)
- * plus Glass.Probe -> release(View) when a key is let go.
+ * plus touch() -> release(View) when a key is let go (our own "out" click).
  */
 public final class Haptics {
     private static final int TRANSIENT = 0;
@@ -36,7 +36,6 @@ public final class Haptics {
     private static Method setChannelId, addSlice, buildChannel, addChannel, setWave, play;
     private static View lastView;
     private static long lastDownAt;
-    private static boolean probeReleases;
 
     private Haptics() {}
 
@@ -62,10 +61,16 @@ public final class Haptics {
                 View k = keyAt(root, ev.getX(idx), ev.getY(idx));
                 touchedKey = k;
                 touchedAt = SystemClock.uptimeMillis();
-                if (a == android.view.MotionEvent.ACTION_DOWN) { glideKey = k; glideOn = false; deleteRun = 0; limitPlayed = false; }
+                if (a == android.view.MotionEvent.ACTION_DOWN) {
+                    // a new gesture: anything left from a lost UP is stale (watchdog / isHeld rely on this)
+                    downKey.clear(); downAt.clear();
+                    glideKey = k; glideOn = false; deleteRun = 0; limitPlayed = false; deleteDownAt = 0;
+                }
+                View prev = downKey.get(id);
+                if (prev != null && prev != k) Goo.up(prev);   // pointer id reused without an UP
                 downKey.put(id, k);
                 if (k != null) Goo.down(root, k, ev.getX(idx), ev.getY(idx));
-                deleteDownAt = isDelete(k) ? touchedAt : 0;
+                if (isDelete(k)) deleteDownAt = touchedAt;   // a second finger on a letter must not stop held-delete ticks
                 downAt.put(id, new float[]{ev.getX(idx), ev.getY(idx), touchedAt});
             } else if (a == android.view.MotionEvent.ACTION_UP || a == android.view.MotionEvent.ACTION_POINTER_UP) {
                 View k = downKey.get(id);
@@ -100,7 +105,18 @@ public final class Haptics {
 
     private static long deleteDownAt, lastTickAt, lastKeyFxAt;
     private static int deleteRun;
-    private static long lastShiftAt;
+    private static long lastShiftAt, shiftPressAt;
+    private static Kind shiftKind = Kind.SHIFT;
+
+    /** The press played nothing (its category is switched off): no "out" click may follow it. */
+    private static boolean silenced(Context c, Kind k) {
+        switch (k) {
+            case SPACE: return !Prefs.b(c, Prefs.HAPTIC_SPACE);
+            case DELETE: case REPEAT: return !Prefs.b(c, Prefs.HAPTIC_DELETE);
+            case ENTER: return !Prefs.b(c, Prefs.HAPTIC_ENTER);
+            default: return false;
+        }
+    }
 
     private static boolean isDelete(View k) {
         return k != null && "delete".equals(kind(k));
@@ -143,7 +159,7 @@ public final class Haptics {
             if (now - lastTickAt < 14) return;      // driver min interval is 12 ms
             lastTickAt = now;
             View k = touchedKey;
-            if (k == null || !Prefs.b(k.getContext(), Prefs.HAPTICS_ON)) return;
+            if (k == null || !enabled(k.getContext()) || !Prefs.b(k.getContext(), Prefs.HAPTIC_DELETE)) return;
             boolean word = oldStart - newStart > 1;
             deleteRun++;
             boolean ok;
@@ -153,7 +169,7 @@ public final class Haptics {
                 // the longer you hold, the firmer each detent: crisp (sharpness 100) all the way,
                 // 3 ms transients ramping 38 -> 78 so the run builds up instead of buzzing flat
                 int amp = 38 + Math.min(40, deleteRun * 3);
-                ok = play(k.getContext(), 3, amp, 100) || named(k.getContext(), "haptic.camera.zooming");
+                ok = play(k.getContext(), 3, amp, 100) || named(k.getContext(), "haptic.camera.zooming");   // other phones: standard tick
             }
             if (deleteRun <= 2) L.d("hap slider " + (oldStart - newStart) + " ok=" + ok);
         } catch (Throwable t) {
@@ -171,18 +187,31 @@ public final class Haptics {
     static void detent(Context c)   { fx(c, "camera.gear_slip"); }    // neck stretching: gear detent 60/90
     static void pinchOff(Context c) { fx(c, "common.pinch"); }        // neck snaps: reversed 4 ms drive
     static void land(Context c)     { fx(c, "volume.change"); }       // tab lens lands on a new item
-    static void notice(Context c)   { fx(c, "common.notice"); }       // smart chip appears
-    static void pick(Context c)     { fx(c, "camera.click_up"); }     // chip / suggestion committed
-    static void voice(Context c, boolean on) { fx(c, on ? "input.voice_enter" : "input.voice_end"); }
+    static void notice(Context c)   { fx(c, "common.notice", true); } // smart chip appears
+    static void pick(Context c)     { fx(c, "camera.click_up", true); } // chip / suggestion committed
+    static void voice(Context c, boolean on) { fx(c, on ? "input.voice_enter" : "input.voice_end", true); }
 
     private static long lastFxAt;
 
     /** Non-key effect, gated so stacked events never cancel each other or smear (driver min ~12 ms). */
+    /** Master gate for effects Gboard doesn't ask for: our toggle, and Gboard's key vibration seen on. */
+    static boolean enabled(Context c) {
+        return c != null && gboardVibrates && Prefs.b(c, Prefs.HAPTICS_ON);
+    }
+
+    /** Gboard asked for a key haptic at least once: its "vibrate on keypress" is on. */
+    private static boolean gboardVibrates;
+
     static boolean fx(Context c, String name) {
+        return fx(c, name, false);
+    }
+
+    /** @param oneShot an event that happens once (voice on/off, chip): never dropped by the gate */
+    static boolean fx(Context c, String name, boolean oneShot) {
         try {
-            if (c == null || !Prefs.b(c, Prefs.HAPTICS_ON)) return false;
+            if (!enabled(c)) return false;
             long now = SystemClock.uptimeMillis();
-            if (now - lastFxAt < 16 || now - lastKeyFxAt < 12) return false;
+            if (!oneShot && (now - lastFxAt < 16 || now - lastKeyFxAt < 12)) return false;
             lastFxAt = now;
             return named(c, "haptic." + name);
         } catch (Throwable t) {
@@ -197,7 +226,7 @@ public final class Haptics {
 
     private static void glide(View root, android.view.MotionEvent ev) {
         View first = touchedKey;
-        if (first == null || isDelete(first) || "space".equals(kind(first))) return; // cursor / swipe-delete
+        if (first == null || isDelete(first) || "space".equals(kind(first)) || Glass.isCandidate(first)) return; // cursor / swipe-delete / strip
         float[] d = downAt.get(ev.getPointerId(0));
         if (d == null) return;
         long now = SystemClock.uptimeMillis();
@@ -210,18 +239,18 @@ public final class Haptics {
         if (now - lastGlideScanAt < 12) return;          // hit-test at most ~80 Hz
         lastGlideScanAt = now;
         View k = keyAt(root, ev.getX(), ev.getY());
-        if (k == null || k == glideKey) return;
+        if (k == null || k == glideKey || now - lastGlideAt < 35) return;   // throttled crossings tick on the next scan
         glideKey = k;
-        if (now - lastGlideAt < 35 || Glass.isCandidate(k)) return;
+        if (Glass.isCandidate(k)) return;
         lastGlideAt = now;
-        if (Prefs.b(k.getContext(), Prefs.HAPTICS_ON)) named(k.getContext(), "haptic.volume.change");
+        if (enabled(k.getContext())) named(k.getContext(), "haptic.volume.change");
     }
 
     // ---- delete on an empty field: a boundary bump after the click
     private static boolean limitPlayed;
 
     private static void checkEmpty(final View k) {
-        if (limitPlayed) return;
+        if (limitPlayed || !enabled(k.getContext()) || !Prefs.b(k.getContext(), Prefs.HAPTIC_DELETE)) return;
         k.post(new Runnable() {
             @Override public void run() {
                 try {
@@ -279,12 +308,55 @@ public final class Haptics {
                 vibEx = null;
             }
         }
-        if (vibEx == null) return false;
+        if (vibEx == null) return standard(c, type);
         try {
             setHw.invoke(vibEx, type);
             return true;
         } catch (Throwable t) {
             L.e("named haptic " + type, t);
+            return standard(c, type);
+        }
+    }
+
+    // ---- other phones: Honor's named effects mapped onto standard Android haptics
+    private static android.os.Vibrator sysVib;
+    private static Boolean primitives;
+
+    /**
+     * No Honor engine: play the closest standard effect (Android 12+ composition primitives, else
+     * the predefined tick / click). Key presses never come here: they return false and Gboard's own
+     * performHapticFeedback plays the phone's default key feel.
+     */
+    private static boolean standard(Context c, String type) {
+        if (type.startsWith("haptic.common.click_keyboard") || type.contains("long_press") || type.contains("drag_cursor")
+                || type.contains("double_click")) return false;
+        try {
+            if (sysVib == null) {
+                sysVib = (android.os.Vibrator) c.getApplicationContext().getSystemService(Context.VIBRATOR_SERVICE);
+                if (sysVib == null || !sysVib.hasVibrator()) { sysVib = null; return false; }
+            }
+            int prim; float scale; int fallback = android.os.VibrationEffect.EFFECT_TICK;
+            switch (type) {
+                case "haptic.common.drag_into":   prim = android.os.VibrationEffect.Composition.PRIMITIVE_THUD; scale = 0.5f; fallback = android.os.VibrationEffect.EFFECT_CLICK; break;
+                case "haptic.common.pinch":       prim = android.os.VibrationEffect.Composition.PRIMITIVE_LOW_TICK; scale = 0.8f; break;
+                case "haptic.common.notice":      prim = android.os.VibrationEffect.Composition.PRIMITIVE_CLICK; scale = 0.6f; fallback = android.os.VibrationEffect.EFFECT_CLICK; break;
+                case "haptic.camera.click_up":    prim = android.os.VibrationEffect.Composition.PRIMITIVE_CLICK; scale = 0.8f; fallback = android.os.VibrationEffect.EFFECT_CLICK; break;
+                case "haptic.input.voice_enter":  prim = android.os.VibrationEffect.Composition.PRIMITIVE_QUICK_RISE; scale = 0.6f; fallback = android.os.VibrationEffect.EFFECT_CLICK; break;
+                case "haptic.input.voice_end":    prim = android.os.VibrationEffect.Composition.PRIMITIVE_QUICK_FALL; scale = 0.6f; fallback = android.os.VibrationEffect.EFFECT_CLICK; break;
+                case "haptic.common.limit_light": prim = android.os.VibrationEffect.Composition.PRIMITIVE_CLICK; scale = 0.4f; break;
+                case "haptic.camera.common":      prim = android.os.VibrationEffect.Composition.PRIMITIVE_TICK; scale = 0.8f; break;
+                default:                           prim = android.os.VibrationEffect.Composition.PRIMITIVE_TICK; scale = 0.45f; // detents, glide, slider, release
+            }
+            if (primitives == null) primitives = android.os.Build.VERSION.SDK_INT >= 31 && sysVib.areAllPrimitivesSupported(
+                    android.os.VibrationEffect.Composition.PRIMITIVE_TICK, android.os.VibrationEffect.Composition.PRIMITIVE_CLICK,
+                    android.os.VibrationEffect.Composition.PRIMITIVE_LOW_TICK, android.os.VibrationEffect.Composition.PRIMITIVE_THUD,
+                    android.os.VibrationEffect.Composition.PRIMITIVE_QUICK_RISE, android.os.VibrationEffect.Composition.PRIMITIVE_QUICK_FALL);
+            android.os.VibrationEffect e = primitives
+                    ? android.os.VibrationEffect.startComposition().addPrimitive(prim, scale).compose()
+                    : android.os.VibrationEffect.createPredefined(fallback);
+            sysVib.vibrate(e);
+            return true;
+        } catch (Throwable t) {
             return false;
         }
     }
@@ -303,9 +375,8 @@ public final class Haptics {
                     k = classify(v); break;
                 case HapticFeedbackConstants.KEYBOARD_RELEASE:
                 case HapticFeedbackConstants.VIRTUAL_KEY_RELEASE:
-                    // our own key-up "out" click replaces Gboard's, but only when it is enabled and playing
-                    if (probeReleases && Prefs.b(c, Prefs.HAPTIC_RELEASE)) return true;
-                    k = Kind.RELEASE; break;
+                    // touch() plays our own "out" click (or none when it is turned off): Gboard's is never wanted
+                    return true;
                 case HapticFeedbackConstants.TEXT_HANDLE_MOVE:
                 case HapticFeedbackConstants.CLOCK_TICK:
                     k = Kind.HANDLE; break;
@@ -314,9 +385,10 @@ public final class Haptics {
                 default:
                     k = null;
             }
+            if (k != null && k != Kind.HANDLE) gboardVibrates = true;
             boolean ok = k != null && playKind(c, k, 100);
             if (ok) {
-                if (k != Kind.RELEASE && k != Kind.HANDLE) lastDownAt = SystemClock.uptimeMillis();
+                if (k != Kind.RELEASE && k != Kind.HANDLE && !silenced(c, k)) lastDownAt = SystemClock.uptimeMillis();
                 return true;
             }
         } catch (Throwable t) {
@@ -337,8 +409,9 @@ public final class Haptics {
             if (!Prefs.b(v.getContext(), Prefs.HAPTICS_ON)) return false;
             int scale = Math.max(30, Math.min(100, strength <= 0 ? 70 : strength));
             Kind kk = classify(v);
+            gboardVibrates = true;
             boolean ok = playKind(v.getContext(), kk, scale);
-            if (ok) lastDownAt = SystemClock.uptimeMillis();
+            if (ok && !silenced(v.getContext(), kk)) lastDownAt = SystemClock.uptimeMillis();
             return ok;
         } catch (Throwable t) {
             return false;
@@ -355,8 +428,7 @@ public final class Haptics {
             lastDownAt = 0;
             // A very fast tap gets a slightly softer out-click so the pair doesn't blur together
             int scale = since < 45 ? 80 : 100;
-            boolean ok = playKind(c, Kind.RELEASE, scale);
-            if (ok) probeReleases = true;
+            playKind(c, Kind.RELEASE, scale);
         } catch (Throwable t) {
             L.e("release haptic failed", t);
         }
@@ -378,10 +450,14 @@ public final class Haptics {
                 return Kind.DELETE;
             case "enter": return Kind.ENTER;
             case "shift": {
-                // double tap = caps lock: a two-beat confirmation instead of a second click
-                boolean dbl = now - lastShiftAt < 350;
-                lastShiftAt = dbl ? 0 : now;
-                return dbl ? Kind.CAPS : Kind.SHIFT;
+                // double tap = caps lock: a two-beat confirmation instead of a second click.
+                // Counted per touch-down (Gboard may ask twice for one press: perform + vibrate)
+                if (touchedAt == shiftPressAt) return shiftKind;
+                boolean dbl = touchedAt - lastShiftAt < 350;
+                lastShiftAt = dbl ? 0 : touchedAt;
+                shiftPressAt = touchedAt;
+                shiftKind = dbl ? Kind.CAPS : Kind.SHIFT;
+                return shiftKind;
             }
             case "layout": return Kind.LAYOUT;
             default: return Kind.KEY;
@@ -398,6 +474,7 @@ public final class Haptics {
 
     /** Plays one effect so the settings screen can preview it. */
     public static boolean preview(Context c, String which) {
+        if (!Prefs.b(c, Prefs.HAPTICS_ON)) return false;
         Kind k;
         switch (which) {
             case "space": k = Kind.SPACE; break;
@@ -410,6 +487,7 @@ public final class Haptics {
     }
 
     private static boolean playKind(Context c, Kind k, int scale) {
+        if (k != Kind.RELEASE && k != Kind.HANDLE) lastKeyFxAt = SystemClock.uptimeMillis();
         int style = Math.max(0, Math.min(IN.length - 1, Prefs.i(c, Prefs.STYLE)));
         switch (k) {
             case SPACE: if (!Prefs.b(c, Prefs.HAPTIC_SPACE)) return true; break;
@@ -436,7 +514,6 @@ public final class Haptics {
                 case LAYOUT: type = "haptic.common.click_keyboard_5"; break;  // softer thock: a different "room"
                 default: type = "haptic.common.click_keyboard";
             }
-            if (k != Kind.RELEASE && k != Kind.HANDLE) lastKeyFxAt = SystemClock.uptimeMillis();
             if (named(c, type)) return true;
         }
         int[] e;

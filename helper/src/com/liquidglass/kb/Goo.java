@@ -146,7 +146,7 @@ final class Goo {
         if (!(cap instanceof RectF)) return;
         RectF r = (RectF) cap;
         float radius = Glass.capRadius(r, key.getResources().getDisplayMetrics().density);
-        HonorGlass.apply(key, Glass.isAccentKey(key) ? HonorGlass.Kind.ACCENT : HonorGlass.Kind.KEY, r, radius, Glass.dark(key.getContext()),
+        HonorGlass.apply(key, Glass.kindOf(key), r, radius, Glass.dark(key.getContext()),
                 Math.max(r.left, Math.min(r.right, lx)), Math.max(r.top, Math.min(r.bottom, ly)), event);
     }
 
@@ -176,6 +176,13 @@ final class Goo {
                 } catch (Throwable t) {
                     L.e("goo frame", t);
                     try { g.key.setScaleX(1f); g.key.setScaleY(1f); g.key.setTranslationX(0f); g.key.setTranslationY(0f); g.key.setTranslationZ(0f); } catch (Throwable ignored) {}
+                    try {   // a fused merge must not leave the neighbour bare
+                        if (g.bridgeShown) {
+                            g.restoreHidden(Glass.dark(g.key.getContext()), g.key.getResources().getDisplayMetrics().density);
+                            Glass.reglass(g.key);
+                        }
+                        g.bridgeShown = false; g.connected = false; g.partner = null; g.bridge.target = 0f; g.bridge.reset();
+                    } catch (Throwable ignored) {}
                     active.remove(i);
                 }
             }
@@ -240,7 +247,10 @@ final class Goo {
             if (capO instanceof RectF) Glass.reglass(key);
             return;
         }
-        if (root == null || amount <= 0.01f || !HonorGlass.available()) return;
+        if (root == null || amount <= 0.01f || !HonorGlass.available()) {
+            if (connected) { connected = false; partner = null; bridge.target = 0f; }   // never leave the loop waiting on a neck
+            return;
+        }
         if (!(capO instanceof RectF)) return;
         RectF cap = (RectF) capO;
         float dp = key.getResources().getDisplayMetrics().density;
@@ -292,7 +302,7 @@ final class Goo {
         float radius = Glass.capRadius(cap, dp);
         boolean dark = Glass.dark(key.getContext());
         if (body != null) {
-            HonorGlass.applyShape(key, body, dark,
+            HonorGlass.applyShape(key, Glass.kindOf(key), body, dark,
                     Math.max(cap.left, Math.min(cap.right, lx)), Math.max(cap.top, Math.min(cap.bottom, ly)), down ? 2 : 1);
             if (!bridgeShown || hidden != partner) {
                 // the neighbour is now part of our drop: hide its own glass so there's one body
@@ -307,7 +317,7 @@ final class Goo {
             bridgeShown = true;
         } else if (bridgeShown) {
             // the field split in two: the neck pinched off
-            HonorGlass.apply(key, Glass.isAccentKey(key) ? HonorGlass.Kind.ACCENT : HonorGlass.Kind.KEY, cap, radius, dark, 0, 0, -1);
+            HonorGlass.apply(key, Glass.kindOf(key), cap, radius, dark, 0, 0, -1);
             restoreHidden(dark, dp);
             bridgeShown = false;
             if (connected) snap();
@@ -323,7 +333,7 @@ final class Goo {
         Object c = hidden.getTag(Glass.TAG_CAP);
         if (c instanceof RectF) {
             RectF r = (RectF) c;
-            HonorGlass.apply(hidden, Glass.isAccentKey(hidden) ? HonorGlass.Kind.ACCENT : HonorGlass.Kind.KEY, r, Glass.capRadius(r, dp), dark, 0, 0, -1);
+            HonorGlass.apply(hidden, Glass.kindOf(hidden), r, Glass.capRadius(r, dp), dark, 0, 0, -1);
         }
         hidden = null;
     }
