@@ -1,0 +1,146 @@
+# LiquidGboard
+
+**Gboard, rebuilt in liquid glass.** A patcher that turns your own copy of Gboard into a keyboard
+made of Honor MagicOS 11's real system liquid glass: every key is a lens that refracts the app
+behind it, presses swell and wobble under your finger like a drop of water, neighbouring keys
+melt into each other when you drag, and every touch is tuned on Honor's Magic Haptics engine.
+
+> Unofficial and independent. Not affiliated with Google or Honor. This repository contains **no
+> Gboard code or APKs**: the patcher modifies a copy of Gboard you obtain yourself. See [NOTICE](NOTICE).
+
+---
+
+## What it does
+
+### Liquid glass everywhere
+- **System liquid glass, not a fake blur.** The keyboard slab, every key, every popup and every
+  toolbar button uses MagicOS 11's own `HnLiquidGlassMaterial` (refraction, thickness, depth,
+  dispersion, edge light), the same material Honor uses for its lock-screen glass. It refracts the
+  real pixels of the app you are typing in.
+- **Gboard's skin is removed, not covered.** Opaque theme fills, key backgrounds, the nav-bar strip,
+  toolbar pills and chips are stripped and replaced by glass. A per-frame guard makes sure Gboard can
+  never paint its stock look back over the glass (keyboard switches, refreshes, theme changes).
+- **Follows the system.** Settings > Display > Transparency (liquid / frosted, transparency slider)
+  drives the glass, exactly like the rest of MagicOS.
+- **Adaptive to the app behind it.** HWUI colour picking on the window below gives the glass a subtle
+  hint of the app's colour, makes it denser over bright content, and flips key **labels black over
+  bright apps and white over dark ones** (labels only, the glass stays the same).
+- **Accent picker** (long press) gets a heavier frost with a light milky tint so it stays readable on
+  top of other keys; the selected accent is a magnifying lens.
+- **Enter key** is accent-tinted glass in your Material You colour. Toolbar buttons are round glass.
+- Emoji / GIF / sticker panels: glass tabs with a liquid selection lens that slides and stretches.
+
+### Liquid motion
+- **Finger-tracked press.** The key swells under your finger, leans and stretches toward it, then
+  springs back with one soft wobble. Real spring physics on the display's frame clock (60-120 Hz),
+  retargetable mid-flight, with the shadow lift following the swell.
+- **Keys melt together.** Drag deliberately from one key toward its neighbour and the two caps fuse
+  into one body (signed-distance smooth-min, the same maths as Honor's `HnFusionView`), the neck
+  stretches as you pull and pinches off when you let go.
+- **AI glow.** While Rambler (voice) or AI Writing Tools are active, a rainbow edge light travels
+  around the glass.
+
+### Haptics on Honor's Magic Haptics engine
+Every event has its own effect from Honor's tuned effect table:
+
+| Event | Feel |
+|---|---|
+| Letter | `click_keyboard` press, light reversed "out" tick on release (real key travel) |
+| Space / delete / enter | Honor's dedicated keyboard effects |
+| Shift / caps lock | crisp tick / two-beat "locked" pulse |
+| ?123, ABC, emoji, language | softer thock: a different "room" |
+| Held delete | crisp detents that build up the longer you hold; firmer on word jumps |
+| Delete on an empty field | a soft "wall" bump |
+| Glide typing | a fine tick each time the finger crosses into another letter |
+| Liquid merge | thud on join, gear detents while stretching, reversed snap on pinch-off |
+| Tabs, chips, voice | landing tick, notice pulse, voice start / end |
+
+Five feel styles (Honor system, crisp, soft, deep, light), strength, and per-key toggles in settings.
+
+### Smart and private
+- **Smart clipboard chips**: copy an OTP, phone number, link or email and a glass chip offers to
+  paste / call / open it (only for 2 minutes after copying).
+- **Rambler and AI Writing Tools** unlocked (Gboard's own features; Rambler needs the dictation split).
+- **Privacy defaults**: federated training and usage metrics off; 19 telemetry / debug / training
+  components disabled. Logs never contain typed text or clipboard content.
+- Installs **next to** Gboard as its own package, so your normal Gboard (and its learned words) stays
+  untouched as a fallback.
+
+---
+
+## Requirements
+
+- **Gboard 18.4.1.985164140** (arm64). Gboard is obfuscated per build, so the patches target exactly
+  this version. The full APKMirror bundle (`.apkm`) is best: it contains the dictation split Rambler needs.
+- **Full liquid glass needs MagicOS 11** (Honor Magic 8 series and newer). On other Android 12+ phones
+  it falls back to a cross-window blur with drawn glass keys, and haptics fall back to Gboard's own.
+- To build: Java 17+, apktool 2.9+, Python 3, Android SDK (platform 36, build-tools 35+),
+  [APKEditor](https://github.com/REAndroid/APKEditor/releases) for split bundles. Works on Linux,
+  macOS, WSL, and even Termux on the phone itself.
+
+## Build
+
+```bash
+git clone https://github.com/SenthilOMG1/LiquidGboard
+cd LiquidGboard
+APKEDITOR_JAR=/path/to/APKEditor.jar ./build.sh gboard-18.4.1.985164140.apkm
+# -> out/LiquidGboard.apk
+```
+
+Options (passed to the patcher):
+
+- `--package com.example.keyboard`: package id of the built keyboard (default `com.liquidgboard.keyboard`)
+- `--extra-libs DIR`: add `lib/arm64-v8a/libdictation_jni.so` if your input lacks the dictation split
+
+The first run creates your own signing key in `keystore/` (keep it: updates must be signed with the
+same key). Then install the APK and enable it in Settings > System > Keyboard.
+
+## How it works
+
+```
+your Gboard ──APKEditor──▶ merged APK ──apktool d──▶ smali
+                                                     │  patcher/liquidgboard_patch.py
+                                                     ▼
+               hooks into Gboard: InputView attach + touch, SoftKeyView background,
+               popups, PressEffectPlayer haptics, IME selection updates, flag getter
+                                                     │
+helper/src (Java) ──javac + d8──▶ classes N.dex ─────┤
+                                                     ▼
+                     apktool b ─▶ package.py (original compiled layouts kept,
+                                  native libs 16 KB aligned) ─▶ apksigner
+```
+
+| File | Role |
+|---|---|
+| `Glass.java` | the glass pass: strips Gboard's skin, glasses slab / keys / popups / toolbar, frame guard |
+| `HonorGlass.java` | MagicOS 11 material recipes (body, panel, key, accent, popup, picker, lens) |
+| `Goo.java` | finger-tracked spring press and key-to-key liquid fusion |
+| `Haptics.java` | touch hub, key classification, Honor named effects + HnHapticPlayer waveforms |
+| `Tint.java` | colour picking of the app behind; adaptive tint and label colour |
+| `Slider.java`, `AiGlow.java`, `Chips.java`, `Mic.java` | tab lens, AI glow, clipboard chips, dictation state |
+| `Flags.java` | Rambler / Writing Tools flag overrides |
+| `SettingsActivity.java` | LiquidGboard settings (glass, motion, haptics, AI), linked from Gboard's settings |
+| `helper/stubs` | compile-time signatures of Honor's public material API (no implementation) |
+
+## FAQ
+
+**Why not just ship the APK?** Gboard is Google's code; redistributing it is not ours to do. You
+build from your own copy.
+
+**Will it work on Gboard updates?** Not automatically: obfuscated names change each build. Stay on
+18.4.1.985164140 (the keyboard installs as a separate app, so the Play Store won't update it).
+
+**My learned words?** LiquidGboard is a separate app with its own dictionary. Gboard's personal
+dictionary export / import works.
+
+**Is it safe?** No network permissions are added; the patches only change look, feel and flags.
+Read the patcher and helper: it is all here.
+
+## Credits
+
+Made by Senthil & Miya. Thanks to the PixelBoard project (Akshay Kadam), whose work
+showed which Gboard flags enable Rambler, and to REAndroid for APKEditor.
+
+## License
+
+GPL-3.0 for the code in this repository. See [LICENSE](LICENSE) and [NOTICE](NOTICE).

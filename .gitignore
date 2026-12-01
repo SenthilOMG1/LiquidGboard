@@ -1,0 +1,17 @@
+# build output and inputs (never commit Google's APKs or builds)
+work/
+out/
+*.apk
+*.apkm
+*.xapk
+*.apks
+*.dex
+# signing keys
+keystore/
+*.jks
+*.keystore
+# misc
+__pycache__/
+*.pyc
+*.log
+QUEUE.md

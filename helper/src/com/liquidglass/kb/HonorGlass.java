@@ -1,0 +1,264 @@
+package com.liquidglass.kb;
+
+import android.content.Context;
+import android.graphics.BlendMode;
+import android.graphics.RectF;
+import android.view.SurfaceControl;
+import android.view.View;
+
+import com.hihonor.android.graphics.material.HnLiquidGlassMaterial;
+import com.hihonor.android.graphics.material.HnMaterial;
+import com.hihonor.android.graphics.material.HnMaterialManager;
+import com.hihonor.android.graphics.material.HnMaterialOpt;
+import com.hihonor.android.graphics.material.atomiceffect.BlurParamEx;
+import com.hihonor.android.graphics.material.atomiceffect.EdgeLightParamEx;
+import com.hihonor.android.graphics.material.atomiceffect.EnvironmentLightParamEx;
+import com.hihonor.android.graphics.material.atomiceffect.GlassParamEx;
+import com.hihonor.android.graphics.material.atomiceffect.ShapeParamEx;
+
+/**
+ * MagicOS 11 system liquid glass (framework-magic.jar, com.hihonor.android.graphics.material).
+ *
+ * Same recipe as Honor's own lock-screen widget glass (BaseGlassEffect, "window backdrop" strategy):
+ * the window's SurfaceControl gets a downsampled blur material, and each glass view gets an
+ * HnLiquidGlassMaterial with setLayerBackdrop(true), so HWUI refracts the real pixels behind the
+ * window — the app you're typing in. Default numbers are Honor's own presets
+ * (LiquidSmall/LargeOnHighGeneral): refraction 0.3, thickness 0.54-0.62, depth 0.52-0.54,
+ * dispersion 0.1-0.2, edge light 235 deg.
+ */
+final class HonorGlass {
+    private static Boolean available;
+
+    /** AI glow driven through Honor's own edge light on the keyboard slab (0 = off). */
+    static volatile int aiEdgeColor;
+    static volatile float aiEdgeAngle, aiEdgeThickness;
+
+    private HonorGlass() {}
+
+    static boolean available() {
+        if (available == null) {
+            try {
+                Class.forName("com.hihonor.android.graphics.material.HnMaterialManager");
+                Class.forName("android.graphics.material.LiquidGlassMaterial");
+                available = true;
+            } catch (Throwable t) {
+                available = false;
+            }
+            L.d("honor liquid glass available=" + available);
+        }
+        return available;
+    }
+
+    enum Kind { BODY, PANEL, KEY, ACCENT, POPUP, PICKER, HIGHLIGHT }
+
+    /** @param panel emoji grid / toolbar panel showing: heavier backdrop so nothing reads through */
+    static boolean window(View anyView, Context c, boolean dark, boolean panel) {
+        return window(anyView, c, dark, panel, false);
+    }
+
+    /** @param picker accent picker window: it floats over keys, so its backdrop must blur them away */
+    static boolean window(View anyView, Context c, boolean dark, boolean panel, boolean picker) {
+        try {
+            SurfaceControl sc = HnMaterialManager.getSurfaceControl(anyView);
+            if (sc == null) return false;
+            HnLiquidGlassMaterial m = new HnLiquidGlassMaterial();
+            BlurParamEx b = new BlurParamEx();
+            // the views refract this layer, so its blur caps how frosted any slab can look
+            b.setRadius(picker ? Math.max(24f, bodyBlur(c) * 0.25f * 4f) : bodyBlur(c) * 0.25f * (panel ? 1.7f : 1.4f));
+            b.setScale(0.25f);
+            m.setBlurParamEx(b);
+            HnMaterialManager.setHnMaterial(sc, m, null);
+            return true;
+        } catch (Throwable t) {
+            L.e("window material failed", t); // transient (surface not ready): keep glass enabled
+            return false;
+        }
+    }
+
+    static float bodyBlur(Context c) {
+        float f = Prefs.i(c, Prefs.FROST);
+        if (Prefs.b(c, Prefs.FOLLOW_SYSTEM) && SystemGlass.read(c).frosted()) f = Math.max(f, 60);
+        return 4f + f * 0.76f; // 4..80
+    }
+
+    /**
+     * @param rect glass shape in the view's own coordinates, or null for the whole view
+     * @param touch -1 none, else EnvironmentLight touch event (0 down, 1 up)
+     */
+    static boolean apply(View v, Kind kind, RectF rect, float radius, boolean dark, float tx, float ty, int touch) {
+        try {
+            HnLiquidGlassMaterial m = build(v, kind, rectShape(rect, radius), dark, tx, ty, touch);
+            HnMaterialManager.setHnMaterial(v, m, opt());
+            return true;
+        } catch (Throwable t) {
+            L.e("material failed on " + v.getClass().getSimpleName(), t);
+            return false;
+        }
+    }
+
+    /** One glass body with an arbitrary outline (a merged liquid drop), in the view's coordinates. */
+    static boolean applyShape(View v, android.graphics.Path outline, boolean dark, float tx, float ty, int touch) {
+        try {
+            ShapeParamEx ps = new ShapeParamEx(ShapeParamEx.Shape.Path, outline);
+            try { ps.setEnableAA(true); } catch (Throwable ignored) {}
+            HnMaterialManager.setHnMaterial(v, build(v, Kind.KEY, ps, dark, tx, ty, touch), opt());
+            return true;
+        } catch (Throwable t) {
+            L.e("shape material failed", t);
+            return false;
+        }
+    }
+
+    /** The system (Material You) accent, which is what Gboard's own action key uses. */
+    static int accent(Context c) {
+        try {
+            return c.getColor(Glass.dark(c) ? android.R.color.system_accent1_300 : android.R.color.system_accent1_500);
+        } catch (Throwable t) {
+            return 0x3f7cff;
+        }
+    }
+
+    private static ShapeParamEx rectShape(RectF rect, float radius) {
+        ShapeParamEx shape = rect != null
+                ? new ShapeParamEx(ShapeParamEx.Shape.G2Rect, radius, rect)
+                : new ShapeParamEx(ShapeParamEx.Shape.G2Rect, radius);
+        try { shape.setEnableAA(true); } catch (Throwable ignored) {}
+        try { shape.setHighQualitySdfEnabled(true); } catch (Throwable ignored) {}
+        return shape;
+    }
+
+    private static HnMaterialOpt opt() {
+        HnMaterialOpt opt = new HnMaterialOpt();
+        opt.setLayerBackdrop(true);
+        opt.setClearBackground(false);
+        return opt;
+    }
+
+    private static HnLiquidGlassMaterial build(View v, Kind kind, ShapeParamEx shape, boolean dark, float tx, float ty, int touch) {
+        {
+            Context c = v.getContext();
+            float refraction = Prefs.i(c, Prefs.REFRACTION) / 100f;
+            float thickness = Prefs.i(c, Prefs.THICKNESS) / 100f;
+            float depth = Prefs.i(c, Prefs.DEPTH) / 100f;
+            float dispersion = Prefs.i(c, Prefs.DISPERSION) / 100f;
+            float tint = Prefs.i(c, Prefs.TINT) / 100f;
+            float edge = Prefs.i(c, Prefs.EDGE) / 100f;
+            float frost = Prefs.i(c, Prefs.FROST) / 100f;
+            if (Prefs.b(c, Prefs.FOLLOW_SYSTEM)) {
+                // Settings > Display > Transparency: same slider and material as the rest of MagicOS
+                SystemGlass sys = SystemGlass.read(c);
+                tint *= sys.tintFactor();
+                if (sys.frosted()) { refraction = 0f; dispersion = 0f; frost = Math.max(frost, 0.6f); }
+            }
+
+            HnLiquidGlassMaterial m = new HnLiquidGlassMaterial();
+            m.setShapeParamEx(shape);
+
+            BlurParamEx blur = new BlurParamEx();
+            float tintScale;
+            switch (kind) {
+                case BODY:
+                    blur.setRadius(bodyBlur(c) * 0.25f * 1.4f);
+                    blur.setScale(0.25f);
+                    tintScale = 1.15f;
+                    break;
+                case PANEL:
+                    // emoji grid / toolbar panels: no key caps cover the slab, so it must be
+                    // properly frosted or the app behind reads through
+                    blur.setRadius(bodyBlur(c) * 0.25f * 1.9f);
+                    blur.setScale(0.25f);
+                    tintScale = 1.45f;
+                    break;
+                case POPUP:
+                    // Popups float over the keys themselves: much heavier frost + tint so the
+                    // letters under them don't read through (iOS does the same).
+                    blur.setRadius(14f + 30f * frost);
+                    tintScale = 1.9f;
+                    break;
+                case PICKER:
+                    // long-press accent picker: sits right on top of other letters, so it gets
+                    // a heavy frost plus a light milky tint (iOS callout look) to stay readable
+                    blur.setRadius(40f + 30f * frost);
+                    tintScale = 2.4f;
+                    break;
+                case HIGHLIGHT:
+                    blur.setRadius(0f);
+                    tintScale = 0f;
+                    break;
+                default:
+                    blur.setRadius(1f + 6f * frost);
+                    tintScale = 0.45f;
+            }
+            blur.setSaturation(dark ? 1.1f : 1.5f);
+            blur.setSigma(2f);
+            blur.setBlurMode(2);
+            int a0 = Math.min(235, (int) (153 * tint * tintScale)), a1 = Math.min(200, (int) (102 * tint * tintScale));
+            if (dark && kind == Kind.KEY) {
+                // dark keys sit a step ABOVE the base, like iOS: a faint grey lift, not more black
+                blur.setMultiMaskColors(new int[]{(Math.min(90, a0 / 2) << 24) | 0x5a5f6b, (a1 << 24) | 0x4d4d4d},
+                        new BlendMode[]{BlendMode.SRC_OVER, BlendMode.LUMINOSITY});
+            } else if (dark) {
+                // smoky blue-grey instead of pure black, so dark glass still reads as glass;
+                // with adaptive tint the smoke takes on the app's dominant colour
+                int smoke = 0x14161c;
+                int a0d = a0 * 3 / 4;
+                if ((kind == Kind.BODY || kind == Kind.PANEL) && Prefs.b(c, Prefs.ADAPT_COLOR) && Tint.color() != 0) {
+                    if (kind == Kind.BODY) smoke = Tint.mix(0xff14161c, Tint.neutral(), 0.10f) & 0xffffff;
+                    float lum = Tint.luminance();
+                    if (lum > 0.55f) a0d = Math.min(235, (int) (a0d * (1f + (lum - 0.55f) * 1.6f))); // bright app: denser
+                }
+                blur.setMultiMaskColors(new int[]{(a0d << 24) | smoke, (a1 << 24) | 0x4d4d4d},
+                        new BlendMode[]{BlendMode.SRC_OVER, BlendMode.LUMINOSITY});
+            } else {
+                int milk = 0xffffff;
+                if (kind == Kind.BODY && Prefs.b(c, Prefs.ADAPT_COLOR) && Tint.color() != 0) {
+                    milk = Tint.mix(0xffffffff, Tint.neutral(), 0.08f) & 0xffffff;
+                }
+                blur.setMultiMaskColors(new int[]{(a0 << 24) | milk, (a1 << 24) | 0xfcfcfc},
+                        new BlendMode[]{BlendMode.SRC_OVER, BlendMode.LIGHTEN});
+            }
+            m.setBlurParamEx(blur);
+
+            GlassParamEx g = new GlassParamEx();
+            float maskScale = kind == Kind.BODY ? 1f : kind == Kind.PANEL || kind == Kind.POPUP || kind == Kind.PICKER ? 1.5f : 0.6f;
+            int mask = Math.min(0xd0, (int) ((dark ? 0x80 : 0x40) * tint * maskScale));
+            int maskColor = mask << 24;
+            if (kind == Kind.HIGHLIGHT) maskColor = dark ? 0x40ffffff : 0x59ffffff;
+            else if (kind == Kind.PICKER) maskColor = dark ? 0x30ffffff : 0x8cffffff; // light tint over the frost
+            else if (kind == Kind.ACCENT) maskColor = (0x50 << 24) | (accent(c) & 0xffffff); // lightly tinted glass, not a solid pill
+            else if (kind == Kind.KEY && dark) maskColor = (Tint.keyLift() << 24) | 0xffffff; // lifted dark key, adapts to backdrop
+            g.setMaskColor(maskColor);
+            // the slab refracts gently, keys are lenses, the selection lens magnifies hardest
+            float boost = kind == Kind.BODY || kind == Kind.PANEL ? 0.35f : kind == Kind.HIGHLIGHT ? 2.2f : 1f;
+            g.setRefraction(Math.min(1f, refraction * boost));
+            g.setThickness(thickness);
+            g.setDepth(depth);
+            g.setDispersion(dispersion * boost);
+            m.setGlassParamEx(g);
+
+            if ((kind == Kind.BODY || kind == Kind.PANEL) && aiEdgeColor != 0) {
+                // Rambler / AI active: Honor's renderer draws a rainbow rim around the glass
+                EdgeLightParamEx e = new EdgeLightParamEx((int) aiEdgeAngle, aiEdgeThickness);
+                e.setColor(aiEdgeColor);
+                m.setEdgeLightParamEx(e);
+            } else if (edge > 0.01f) {
+                EdgeLightParamEx e = new EdgeLightParamEx(235, 5f * edge / 0.7f);
+                // dark glass needs a brighter rim to read as glass at all
+                int ea = (int) Math.min(255, (dark ? 160 : 230) * edge / 0.7f);
+                e.setColor((ea << 24) | 0xffffff);
+                m.setEdgeLightParamEx(e);
+            }
+            if (touch >= 0) {
+                m.setEnvironmentLightParamEx(new EnvironmentLightParamEx(tx, ty, touch));
+            }
+            return m;
+        }
+    }
+
+    static void clear(View v) {
+        try {
+            HnMaterialManager.setHnMaterial(v, (HnMaterial) null, null);
+        } catch (Throwable ignored) {
+        }
+    }
+}

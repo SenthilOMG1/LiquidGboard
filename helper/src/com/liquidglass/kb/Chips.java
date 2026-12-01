@@ -1,0 +1,238 @@
+package com.liquidglass.kb;
+
+import android.content.ClipData;
+import android.content.ClipDescription;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.ContextWrapper;
+import android.content.Intent;
+import android.graphics.Color;
+import android.graphics.Rect;
+import android.graphics.drawable.GradientDrawable;
+import android.inputmethodservice.InputMethodService;
+import android.net.Uri;
+import android.os.Build;
+import android.os.SystemClock;
+import android.util.Patterns;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.animation.PathInterpolator;
+import android.view.inputmethod.InputConnection;
+import android.widget.FrameLayout;
+import android.widget.TextView;
+
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Smart clipboard chips: copy something and a liquid-glass chip floats over the toolbar row.
+ * OTP codes (paste only the digits), phone numbers (hold to call), links (hold to open), emails.
+ * Detection is local regex, instant, nothing leaves the phone.
+ */
+final class Chips {
+    private static final Pattern OTP_HINT = Pattern.compile(
+            "(?iu)\\b(code|otp|verif\\w*|passcode|pin|one[- ]time|security|login|2fa|token|kod|código)\\b");
+    private static final Pattern DIGITS = Pattern.compile("(?<![\\d.,])(\\d{4,8})(?![\\d.,])");
+    private static final long FRESH_MS = 120_000, SHOW_MS = 10_000;
+
+    private static ClipboardManager cm;
+    private static ViewGroup host;
+    private static TextView chip;
+    private static String lastShown;
+    private static final Runnable HIDE = new Runnable() {
+        @Override public void run() { hide(true); }
+    };
+
+    private Chips() {}
+
+    enum Kind { OTP, PHONE, LINK, EMAIL }
+
+    static final class Found {
+        final Kind kind;
+        final String value, label;
+        Found(Kind k, String v, String l) { kind = k; value = v; label = l; }
+    }
+
+    /** Called from Glass on every keyboard show (InputView). */
+    static void attach(final View root) {
+        try {
+            if (!(root instanceof ViewGroup) || !Prefs.b(root.getContext(), Prefs.SMART_CLIP)) return;
+            host = (ViewGroup) root;
+            if (cm == null) {
+                cm = (ClipboardManager) root.getContext().getApplicationContext().getSystemService(Context.CLIPBOARD_SERVICE);
+                cm.addPrimaryClipChangedListener(new ClipboardManager.OnPrimaryClipChangedListener() {
+                    @Override public void onPrimaryClipChanged() {
+                        if (host != null) host.post(new Runnable() { @Override public void run() { check(true); } });
+                    }
+                });
+            }
+            check(false);
+        } catch (Throwable t) {
+            L.e("chips attach", t);
+        }
+    }
+
+    private static void check(boolean justCopied) {
+        if (host == null || !host.isAttachedToWindow() || cm == null) return;
+        try {
+            ClipData clip = cm.getPrimaryClip();
+            if (clip == null || clip.getItemCount() == 0) return;
+            ClipDescription d = clip.getDescription();
+            if (!justCopied && d != null && Build.VERSION.SDK_INT >= 26
+                    && System.currentTimeMillis() - d.getTimestamp() > FRESH_MS) return;
+            CharSequence cs = clip.getItemAt(0).coerceToText(host.getContext());
+            if (cs == null) return;
+            String text = cs.toString().trim();
+            if (text.isEmpty() || text.length() > 600 || text.equals(lastShown)) return;
+            Found f = detect(text);
+            if (f == null) return;
+            lastShown = text;
+            show(f);
+        } catch (Throwable t) {
+            L.e("chips check", t);
+        }
+    }
+
+    static Found detect(String t) {
+        String flat = t.replace('\n', ' ');
+        // OTP: the whole clip is a code, or a short message that talks about a code
+        if (flat.matches("\\d{4,8}")) return new Found(Kind.OTP, flat, "🔑  " + spaced(flat));
+        if (flat.length() < 220 && OTP_HINT.matcher(flat).find()) {
+            Matcher m = DIGITS.matcher(flat);
+            if (m.find()) return new Found(Kind.OTP, m.group(1), "🔑  " + spaced(m.group(1)));
+        }
+        Matcher e = Patterns.EMAIL_ADDRESS.matcher(flat);
+        if (e.find() && e.group().length() > flat.length() * 0.6) return new Found(Kind.EMAIL, e.group(), "✉  " + e.group());
+        Matcher u = Patterns.WEB_URL.matcher(flat);
+        if (u.find() && (flat.startsWith("http") || u.group().contains("/") || u.group().length() > flat.length() * 0.6)) {
+            String url = u.group();
+            String host = Uri.parse(url.startsWith("http") ? url : "https://" + url).getHost();
+            return new Found(Kind.LINK, url, "🔗  " + (host != null ? host.replaceFirst("^www\\.", "") : url));
+        }
+        Matcher p = Patterns.PHONE.matcher(flat);
+        if (p.find()) {
+            String num = p.group().trim();
+            int digits = num.replaceAll("\\D", "").length();
+            if (digits >= 7 && digits <= 15 && num.length() > flat.length() * 0.5) return new Found(Kind.PHONE, num, "📞  " + num);
+        }
+        return null;
+    }
+
+    private static String spaced(String code) {
+        if (code.length() == 6) return code.substring(0, 3) + " " + code.substring(3);
+        return code;
+    }
+
+    private static void show(final Found f) {
+        hide(false);
+        final Context c = host.getContext();
+        float dp = c.getResources().getDisplayMetrics().density;
+        boolean dark = Glass.dark(c);
+        TextView v = new TextView(c);
+        v.setText(f.label);
+        v.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        v.setTextColor(dark ? 0xfff2f3f7 : 0xff15171c);
+        v.setSingleLine(true);
+        v.setGravity(Gravity.CENTER);
+        int ph = (int) (18 * dp);
+        v.setPadding(ph, 0, ph, 0);
+        v.setMaxWidth((int) (host.getWidth() * 0.62f));
+        v.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+        int h = (int) (40 * dp);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, h,
+                Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        // float in the middle of the toolbar row (top of the glass slab + half the header)
+        Object slab = host.getTag(0x6c6b0002 + 1);
+        int top = slab instanceof Rect && !((Rect) slab).isEmpty() ? ((Rect) slab).top + (int) (10 * dp) : host.getHeight() - (int) (300 * dp);
+        lp.topMargin = top + Math.max(0, ((int) (48 * dp) - h) / 2);
+        v.setLayoutParams(lp);
+        v.setElevation(6 * dp);
+        v.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View x) { Haptics.pick(x.getContext()); paste(f); }
+        });
+        v.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override public boolean onLongClick(View x) { return act(f); }
+        });
+        chip = v;
+        host.addView(v);
+        v.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+            @Override public void onLayoutChange(View x, int l, int t, int r, int b, int ol, int ot, int or, int ob) {
+                if (r - l == or - ol && b - t == ob - ot) return;
+                boolean ok = HonorGlass.available() && HonorGlass.apply(x, HonorGlass.Kind.POPUP, null, (b - t) / 2f,
+                        Glass.dark(x.getContext()), 0, 0, -1);
+                if (!ok) {
+                    GradientDrawable gd = new GradientDrawable();
+                    gd.setCornerRadius((b - t) / 2f);
+                    gd.setColor(Glass.dark(x.getContext()) ? 0xcc23262e : 0xddf4f6fa);
+                    x.setBackground(gd);
+                }
+            }
+        });
+        // liquid pop-in
+        v.setAlpha(0f);
+        v.setScaleX(0.6f);
+        v.setScaleY(0.6f);
+        v.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(420)
+                .setInterpolator(new PathInterpolator(0.34f, 1.56f, 0.64f, 1f)).start();
+        Haptics.notice(c);
+        host.postDelayed(HIDE, SHOW_MS);
+        L.d("chip " + f.kind);
+    }
+
+    private static void paste(Found f) {
+        try {
+            InputMethodService ims = ims(host.getContext());
+            InputConnection ic = ims != null ? ims.getCurrentInputConnection() : null;
+            if (ic != null) {
+                ic.commitText(f.value, 1);
+                L.d("chip pasted " + f.kind);
+            }
+        } catch (Throwable t) {
+            L.e("chip paste", t);
+        }
+        hide(true);
+    }
+
+    private static boolean act(Found f) {
+        try {
+            Intent i = null;
+            if (f.kind == Kind.PHONE) i = new Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + f.value.replaceAll("[^+\\d]", "")));
+            else if (f.kind == Kind.LINK) i = new Intent(Intent.ACTION_VIEW, Uri.parse(f.value.startsWith("http") ? f.value : "https://" + f.value));
+            if (i == null) return false;
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            host.getContext().startActivity(i);
+            hide(true);
+            return true;
+        } catch (Throwable t) {
+            L.d("chip action failed: " + t.getClass().getSimpleName()); // never log the link / number
+            return false;
+        }
+    }
+
+    private static void hide(boolean animate) {
+        if (host != null) host.removeCallbacks(HIDE);
+        final TextView v = chip;
+        chip = null;
+        if (v == null || v.getParent() == null) return;
+        if (!animate) {
+            ((ViewGroup) v.getParent()).removeView(v);
+            return;
+        }
+        v.animate().alpha(0f).scaleX(0.85f).scaleY(0.85f).setDuration(180).withEndAction(new Runnable() {
+            @Override public void run() {
+                if (v.getParent() != null) ((ViewGroup) v.getParent()).removeView(v);
+            }
+        }).start();
+    }
+
+    private static InputMethodService ims(Context c) {
+        while (c != null) {
+            if (c instanceof InputMethodService) return (InputMethodService) c;
+            if (!(c instanceof ContextWrapper)) return null;
+            c = ((ContextWrapper) c).getBaseContext();
+        }
+        return null;
+    }
+}
