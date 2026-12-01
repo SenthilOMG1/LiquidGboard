@@ -38,11 +38,6 @@ final class Tint {
         return Color.HSVToColor(hsv);
     }
 
-
-    static Boolean contrastDark() {
-        return null; // label/glass flipping removed: keys adapt their lift instead (see keyLift)
-    }
-
     private static int lastBucket = -1;
 
     /** 0 = dark backdrop, 1 = mid, 2 = bright, -1 unknown. */
