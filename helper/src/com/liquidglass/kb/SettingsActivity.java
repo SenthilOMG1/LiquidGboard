@@ -124,6 +124,9 @@ public class SettingsActivity extends Activity {
         toggle(g, Prefs.GLASS_ON, "Liquid glass keyboard", null);
         toggle(g, Prefs.ADAPT_COLOR, "Adaptive key labels", "Letters turn black over bright apps and white over dark ones; the glass stays clear");
         toggle(g, Prefs.WINDOW_BLUR, "Window blur", "A real blur behind the whole keyboard, shaped to the glass");
+        if (HonorGlass.available() || Prefs.b(this, Prefs.UNIVERSAL)) {
+            toggle(g, Prefs.UNIVERSAL, "Preview universal glass", "See LiquidGboard the way phones without MagicOS 11 do (vivo, OPPO, Samsung, Pixel). Restart the keyboard after switching");
+        }
         toggle(g, Prefs.SMART_CLIP, "Smart clipboard chips", "Copied codes, numbers and links float up as a glass chip to paste");
         toggle(g, Prefs.KEY_GLASS, "Glass keys", "Every key is its own lens");
         toggle(g, Prefs.POPUP_GLASS, "Glass popups", "Key previews and accent pickers");
@@ -446,7 +449,15 @@ public class SettingsActivity extends Activity {
                 new int[]{0xffffffff, dark ? 0xffcfd3dc : 0xffffffff}));
         sw.setTrackTintList(new ColorStateList(new int[][]{{android.R.attr.state_checked}, {}},
                 new int[]{accent, dark ? 0x59ffffff : 0x59000000}));
-        sw.setOnCheckedChangeListener((b, on) -> sp.edit().putBoolean(key, on).apply());
+        sw.setOnCheckedChangeListener((b, on) -> {
+            if (Prefs.UNIVERSAL.equals(key)) {
+                // every key is rebuilt on the other glass path: restart the keyboard (same process)
+                sp.edit().putBoolean(key, on).commit();
+                b.postDelayed(() -> android.os.Process.killProcess(android.os.Process.myPid()), 400);
+            } else {
+                sp.edit().putBoolean(key, on).apply();
+            }
+        });
         row.setOnClickListener(v -> sw.toggle());
         row.addView(sw);
         parent.addView(row);

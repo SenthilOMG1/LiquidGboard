@@ -36,7 +36,12 @@ final class HonorGlass {
 
     private HonorGlass() {}
 
+    /** Settings > "Preview universal glass": run the non-Honor look on a MagicOS 11 phone (testing). */
+    static volatile boolean forceUniversal;
+
+    /** MagicOS 11+ (Honor's system liquid glass material exists) -> Honor glass; otherwise universal glass. */
     static boolean available() {
+        if (forceUniversal) return false;
         if (available == null) {
             try {
                 Class.forName("com.hihonor.android.graphics.material.HnMaterialManager");
