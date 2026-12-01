@@ -75,7 +75,7 @@ final class HonorGlass {
             HnLiquidGlassMaterial m = new HnLiquidGlassMaterial();
             BlurParamEx b = new BlurParamEx();
             // the views refract this layer, so its blur caps how frosted any slab can look
-            b.setRadius(picker ? Math.max(24f, bodyBlur(c) * 0.25f * 4f) : bodyBlur(c) * 0.25f * (panel ? 1.7f : 1.4f));
+            b.setRadius(bodyBlur(c) * 0.25f * (picker ? 2.2f : panel ? 1.7f : 1.4f));   // picker: a touch more, still liquid
             b.setScale(0.25f);
             m.setBlurParamEx(b);
             if (shape != null) m.setShapeParamEx(rectShape(shape, radius));
@@ -190,10 +190,11 @@ final class HonorGlass {
                     tintScale = 1.9f;
                     break;
                 case PICKER:
-                    // long-press accent picker: sits right on top of other letters, so it gets
-                    // a heavy frost plus a light milky tint (iOS callout look) to stay readable
-                    blur.setRadius(40f + 30f * frost);
-                    tintScale = 2.4f;
+                    // long-press accent picker: the keyboard's liquid glass with a denser smoky
+                    // tint (it floats over other letters), not a milky frost
+                    blur.setRadius(bodyBlur(c) * 0.25f * 2.2f);
+                    blur.setScale(0.25f);
+                    tintScale = 1.8f;
                     break;
                 case HIGHLIGHT:
                     blur.setRadius(0f);
@@ -235,8 +236,10 @@ final class HonorGlass {
             int mask = Math.min(0xd0, (int) ((dark ? 0x80 : 0x40) * tint * maskScale));
             int maskColor = mask << 24;
             if ((kind == Kind.BODY || kind == Kind.PANEL) && dark && Tint.lifted()) maskColor = 0x26ffffff; // light frost, not a black mask
-            if (kind == Kind.HIGHLIGHT) maskColor = dark ? 0x40ffffff : 0x24000000; // light popup: a soft grey lens, not white-on-white
-            else if (kind == Kind.PICKER) maskColor = dark ? 0x30ffffff : 0x8cffffff; // light tint over the frost
+            // selection lens: a dark smoky lens on dark glass, so the white letter on it stays
+            // readable even when it magnifies a white app behind
+            if (kind == Kind.HIGHLIGHT) maskColor = dark ? 0x58101318 : 0x24000000;
+            else if (kind == Kind.PICKER) maskColor = dark ? 0x14ffffff : 0x40ffffff; // a faint lift, glass not milk
             else if (kind == Kind.ACCENT) maskColor = (0x50 << 24) | (accent(c) & 0xffffff); // lightly tinted glass, not a solid pill
             else if (kind == Kind.KEY && dark) maskColor = (Tint.keyLift() << 24) | 0xffffff; // lifted dark key: a step above the slab
             g.setMaskColor(maskColor);

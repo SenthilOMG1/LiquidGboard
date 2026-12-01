@@ -477,7 +477,8 @@ public final class Glass {
                         else stylePopup(v);   // no-op unless the backdrop flipped light/dark (sig check)
                         // the preview letter sits on a lens that shows the app behind: same black /
                         // white rule as the keys (white letter vanished on the lens over white apps)
-                        paintLabels(v, labelColor(v.getContext()));
+                        // popup letters contrast with the popup's own glass, not the app behind it
+                        paintLabels(v, labelColor(v.getContext()) == 0 ? 0 : dark(v.getContext()) ? 0xffffffff : 0xff000000);
                     } catch (Throwable t) { L.e("popup predraw", t); }
                     return true;
                 }
@@ -1389,10 +1390,9 @@ public final class Glass {
         if (v.getWidth() == 0) return;
         Context c = v.getContext();
         if (!Prefs.b(c, Prefs.GLASS_ON) || !Prefs.b(c, Prefs.POPUP_GLASS)) return;
-        // popups float over the keys and the app: their glass follows the backdrop like the
-        // letters do (white app -> light popup + black letter), not Gboard's theme
-        Boolean bl = Prefs.b(c, Prefs.ADAPT_COLOR) ? Tint.blackLabels() : null;
-        boolean dark = bl != null ? !bl : dark(c);
+        // popups wear the keyboard's own clear glass (smoky tint, white letters) whatever is
+        // behind: the light recipe over bright apps came out milky, not liquid
+        boolean dark = dark(c);
         float dp = c.getResources().getDisplayMetrics().density;
         String sig = generation + ":" + dark + ":" + v.getWidth() + "x" + v.getHeight();
         if (sig.equals(styled.get(v))) return;
