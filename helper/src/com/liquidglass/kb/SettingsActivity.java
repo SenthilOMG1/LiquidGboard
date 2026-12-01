@@ -123,6 +123,7 @@ public class SettingsActivity extends Activity {
                         + SystemGlass.describe(this));
         toggle(g, Prefs.GLASS_ON, "Liquid glass keyboard", null);
         toggle(g, Prefs.ADAPT_COLOR, "Adaptive key labels", "Letters turn black over bright apps and white over dark ones; the glass stays clear");
+        toggle(g, Prefs.WINDOW_BLUR, "Window blur", "A real blur behind the whole keyboard, shaped to the glass");
         toggle(g, Prefs.SMART_CLIP, "Smart clipboard chips", "Copied codes, numbers and links float up as a glass chip to paste");
         toggle(g, Prefs.KEY_GLASS, "Glass keys", "Every key is its own lens");
         toggle(g, Prefs.POPUP_GLASS, "Glass popups", "Key previews and accent pickers");
@@ -193,7 +194,7 @@ public class SettingsActivity extends Activity {
         credits();
     }
 
-    static final String VERSION = "0.41";
+    static final String VERSION = "0.42";
     private static final String REPO = "https://github.com/SenthilOMG1/LiquidGboard";
 
     /** Footer on every page. */

@@ -9,6 +9,7 @@ public final class Prefs {
 
     // Glass
     public static final String GLASS_ON = "glass_on";
+    public static final String WINDOW_BLUR = "window_blur"; // real window-level blur behind the keyboard
     public static final String REFRACTION = "refraction";   // 0..100 -> 0..1
     public static final String THICKNESS = "thickness";     // 0..100 -> 0..1
     public static final String DEPTH = "depth";             // 0..100 -> 0..1

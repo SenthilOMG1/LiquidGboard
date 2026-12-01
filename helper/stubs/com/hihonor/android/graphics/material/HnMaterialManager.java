@@ -9,4 +9,5 @@ public class HnMaterialManager {
   public static void setHnMaterial(android.view.SurfaceControl s, HnMaterial m, HnMaterialOpt o) {}
   public static void setHnMaterials(android.view.View v, HnMaterial[] m, HnMaterialOpt o) {}
   public static android.view.SurfaceControl getSurfaceControl(android.view.View v) { return null; }
+  public static void setWindowLiquidGlassEnable(android.view.SurfaceControl s, boolean enable, HnLiquidGlassMaterial m) {}
 }
