@@ -9,6 +9,8 @@ melt into each other when you drag, and every touch is tuned on Honor's Magic Ha
 
 <p align="center"><img src="media/demo.gif" width="320" alt="LiquidGboard: liquid glass keys, emoji panel and accent picker"></p>
 
+<p align="center"><a href="https://github.com/SenthilOMG1/LiquidGboard/releases/latest/download/LiquidGboard-Installer.apk"><b>⬇ Download the LiquidGboard Installer</b></a> · patches the Gboard already on your phone, no computer needed</p>
+
 > Unofficial and independent. Not affiliated with Google or Honor. This repository contains **no
 > Gboard code or APKs**: the patcher modifies a copy of Gboard you obtain yourself. See [NOTICE](NOTICE).
 
@@ -76,17 +78,29 @@ phone's own key click), so the same build works everywhere.
 
 ---
 
-## Requirements
+## Install
 
-- **Gboard 18.4.1.985164140** (arm64). Gboard is obfuscated per build, so the patches target exactly
-  this version. The full APKMirror bundle (`.apkm`) is best: it contains the dictation split Rambler needs.
-- **Full liquid glass needs MagicOS 11** (Honor Magic 8 series and newer). On other Android 12+ phones
-  it falls back to a cross-window blur with drawn glass keys, and haptics fall back to Gboard's own.
-- To build: Java 17+, apktool 2.9+, Python 3, Android SDK (platform 36, build-tools 35+),
-  [APKEditor](https://github.com/REAndroid/APKEditor/releases) for split bundles. Works on Linux,
-  macOS, WSL, and even Termux on the phone itself.
+Two ways, both use **your own Gboard**. Nothing of Google's is ever downloaded from this project.
 
-## Build
+### Option A: the Installer app (easiest, on your phone)
+
+1. Download **LiquidGboard-Installer.apk** from the [latest release](https://github.com/SenthilOMG1/LiquidGboard/releases/latest) and install it.
+2. Make sure Gboard is installed from the Play Store (any recent version).
+3. Open **LiquidGboard Installer** and tap **Install LiquidGboard**. It reads your Gboard, patches it on the
+   phone (about a minute), signs it with a key that is created on your phone and never leaves it, and installs it.
+4. Turn LiquidGboard on in keyboard settings and switch to it (the installer has buttons for both).
+
+**Rambler voice typing (optional).** Rambler needs Gboard's voice module, which the Play Store doesn't install by
+default and which this project can't redistribute. The installer walks you through downloading your exact Gboard
+version's APK bundle from APKMirror yourself (one file, about 130 MB) and picks the module out of it.
+
+Notes: the installer works with any Gboard version (it finds Gboard's internals by fingerprint, see below). Updates:
+open the installer again and tap Reinstall. The signing key lives in the installer, so if you uninstall the
+installer you'll have to uninstall LiquidGboard before installing again.
+
+### Option B: build it yourself on a computer
+
+For people who'd rather build everything from source:
 
 ```bash
 git clone https://github.com/SenthilOMG1/LiquidGboard
@@ -100,8 +114,22 @@ Options (passed to the patcher):
 - `--package com.example.keyboard`: package id of the built keyboard (default `com.liquidgboard.keyboard`)
 - `--extra-libs DIR`: a folder containing `lib/arm64-v8a/libdictation_jni.so`, if your input lacks the dictation split
 
-The first run creates your own signing key in `keystore/` (keep it: updates must be signed with the
-same key). Then install the APK and enable it in Settings > System > Keyboard.
+`build.sh` uses the original Python patcher, which targets Gboard **18.4.1.985164140** exactly. The
+version-independent engine the installer uses can also be run on a computer:
+
+```bash
+javac -cp APKEditor.jar -d engine installer/engine/src/com/liquidgboard/engine/*.java
+java -cp APKEditor.jar:engine com.liquidgboard.engine.Main <folder with base.apk + split_*.apk> <helper classes.dex> out.apk [package] [rambler source]
+```
+
+To build the installer itself: `installer/build-installer.sh <APKEditor.jar> <helper classes.dex>`.
+
+### Requirements
+
+- **Full liquid glass needs MagicOS 11** (Honor Magic 8 series and newer). On other Android 12+ phones it falls back
+  to a cross-window blur with drawn glass keys, and haptics fall back to standard Android effects.
+- Building from source: Java 17+, Python 3, Android SDK (platform 36, build-tools 35+),
+  [APKEditor](https://github.com/REAndroid/APKEditor/releases) (its ARSCLib library), apktool 2.9+ for `build.sh`.
 
 ## How it works
 
@@ -129,14 +157,17 @@ helper/src (Java) ──javac + d8──▶ classes N.dex ─────┤
 | `Flags.java` | Rambler / Writing Tools flag overrides |
 | `SettingsActivity.java` | LiquidGboard settings (glass, motion, haptics, AI), linked from Gboard's settings |
 | `helper/stubs` | compile-time signatures of Honor's public material API (no implementation) |
+| `installer/engine` | the on-device patcher: fingerprints Gboard's obfuscated code, hooks it, edits the manifest and settings with ARSCLib |
+| `installer/app` | the Installer app: finds your Gboard, runs the engine, signs with an Android Keystore key, installs |
 
 ## FAQ
 
-**Why not just ship the APK?** Gboard is Google's code; redistributing it is not ours to do. You
-build from your own copy.
+**Why not just ship the patched APK?** Gboard is Google's code; redistributing it is not ours to do.
+The installer patches your own copy on your phone instead.
 
-**Will it work on Gboard updates?** Not automatically: obfuscated names change each build. Stay on
-18.4.1.985164140 (the keyboard installs as a separate app, so the Play Store won't update it).
+**Will it work on Gboard updates?** Yes with the installer: it finds Gboard's internals by fingerprint
+(stable strings and method shapes), not by their obfuscated names, so a new Gboard is patched the same way.
+Tested on 18.4.1 and 18.6.3. Just open the installer again after Gboard updates.
 
 **My learned words?** LiquidGboard is a separate app with its own dictionary. Gboard's personal
 dictionary export / import works.
