@@ -57,12 +57,7 @@ final class Tint {
      * over white they get denser/darker so white labels keep contrast.
      */
     static int keyLift() {
-        switch (bucket()) {
-            case 0: return 0x4a;
-            case 2: return 0x14;
-            case 1: return 0x30;
-            default: return 0x34;
-        }
+        return 0x34;   // constant: adaptive mode recolours labels only, never the glass
     }
 
 
@@ -146,20 +141,9 @@ final class Tint {
             L.d("labels -> " + (want ? "black" : "white") + " lum=" + String.format("%.2f", lum));
             Glass.recolor(root);
         }
-        long now = SystemClock.uptimeMillis();
-        if (distance(applied, domain) < 18 || now - lastApply < 350) return;
         if (applied == 0) L.d("adaptive tint first colour #" + Integer.toHexString(domain));
         applied = domain;
-        lastApply = now;
-        int b = bucket();
-        if (b != lastBucket) {
-            // keys get a different light lift for dark / mid / bright backdrops: restyle once
-            lastBucket = b;
-            L.d("backdrop luminance bucket " + b + " lum=" + String.format("%.2f", luminance()));
-            Glass.contrastChanged(root);
-        } else {
-            Glass.refreshBody(root);
-        }
+        // labels only: the glass itself (slab + keys) never changes with the app behind it
     }
 
     static int mix(int a, int b, float t) {

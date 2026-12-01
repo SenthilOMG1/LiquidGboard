@@ -198,22 +198,13 @@ final class HonorGlass {
                 blur.setMultiMaskColors(new int[]{(Math.min(90, a0 / 2) << 24) | 0x5a5f6b, (a1 << 24) | 0x4d4d4d},
                         new BlendMode[]{BlendMode.SRC_OVER, BlendMode.LUMINOSITY});
             } else if (dark) {
-                // smoky blue-grey instead of pure black, so dark glass still reads as glass;
-                // with adaptive tint the smoke takes on the app's dominant colour
+                // smoky blue-grey instead of pure black, so dark glass still reads as glass
                 int smoke = 0x14161c;
                 int a0d = a0 * 3 / 4;
-                if ((kind == Kind.BODY || kind == Kind.PANEL) && Prefs.b(c, Prefs.ADAPT_COLOR) && Tint.color() != 0) {
-                    if (kind == Kind.BODY) smoke = Tint.mix(0xff14161c, Tint.neutral(), 0.10f) & 0xffffff;
-                    float lum = Tint.luminance();
-                    if (lum > 0.55f) a0d = Math.min(235, (int) (a0d * (1f + (lum - 0.55f) * 1.6f))); // bright app: denser
-                }
                 blur.setMultiMaskColors(new int[]{(a0d << 24) | smoke, (a1 << 24) | 0x4d4d4d},
                         new BlendMode[]{BlendMode.SRC_OVER, BlendMode.LUMINOSITY});
             } else {
                 int milk = 0xffffff;
-                if (kind == Kind.BODY && Prefs.b(c, Prefs.ADAPT_COLOR) && Tint.color() != 0) {
-                    milk = Tint.mix(0xffffffff, Tint.neutral(), 0.08f) & 0xffffff;
-                }
                 blur.setMultiMaskColors(new int[]{(a0 << 24) | milk, (a1 << 24) | 0xfcfcfc},
                         new BlendMode[]{BlendMode.SRC_OVER, BlendMode.LIGHTEN});
             }
@@ -226,7 +217,7 @@ final class HonorGlass {
             if (kind == Kind.HIGHLIGHT) maskColor = dark ? 0x40ffffff : 0x59ffffff;
             else if (kind == Kind.PICKER) maskColor = dark ? 0x30ffffff : 0x8cffffff; // light tint over the frost
             else if (kind == Kind.ACCENT) maskColor = (0x50 << 24) | (accent(c) & 0xffffff); // lightly tinted glass, not a solid pill
-            else if (kind == Kind.KEY && dark) maskColor = (Tint.keyLift() << 24) | 0xffffff; // lifted dark key, adapts to backdrop
+            else if (kind == Kind.KEY && dark) maskColor = (Tint.keyLift() << 24) | 0xffffff; // lifted dark key: a step above the slab
             g.setMaskColor(maskColor);
             // the slab refracts gently, keys are lenses, the selection lens magnifies hardest
             float boost = kind == Kind.BODY || kind == Kind.PANEL ? 0.35f : kind == Kind.HIGHLIGHT ? 2.2f : 1f;
