@@ -850,7 +850,7 @@ public final class Glass {
         }
         if (honor) {
             if (!sig.equals(styled.get(root)) || slabChanged(root, slab)) {
-                boolean win = HonorGlass.window(root, c, dark, panel);
+                boolean win = HonorGlass.window(root, c, dark, panel, false, slab.isEmpty() ? null : new RectF(slab), 28 * dp);
                 RectF r = slab.isEmpty() ? null : new RectF(slab);
                 boolean body = HonorGlass.apply(root, panel ? HonorGlass.Kind.PANEL : HonorGlass.Kind.BODY, r, 28 * dp, dark, 0, 0, -1);
                 root.setTag(TAG_SIG + 1, new Rect(slab));

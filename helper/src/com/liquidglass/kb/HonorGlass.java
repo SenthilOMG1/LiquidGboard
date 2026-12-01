@@ -28,6 +28,7 @@ import com.hihonor.android.graphics.material.atomiceffect.ShapeParamEx;
  */
 final class HonorGlass {
     private static Boolean available;
+    private static boolean windowLogged;
 
     /** AI glow driven through Honor's own edge light on the keyboard slab (0 = off). */
     static volatile int aiEdgeColor;
@@ -53,11 +54,21 @@ final class HonorGlass {
 
     /** @param panel emoji grid / toolbar panel showing: heavier backdrop so nothing reads through */
     static boolean window(View anyView, Context c, boolean dark, boolean panel) {
-        return window(anyView, c, dark, panel, false);
+        return window(anyView, c, dark, panel, false, null, 0f);
     }
 
-    /** @param picker accent picker window: it floats over keys, so its backdrop must blur them away */
     static boolean window(View anyView, Context c, boolean dark, boolean panel, boolean picker) {
+        return window(anyView, c, dark, panel, picker, null, 0f);
+    }
+
+    /**
+     * Window-level blur (Honor's window liquid glass, same call as HnLiquidGlassWindowManger).
+     * Until v0.41 this used setHnMaterial(SurfaceControl), which applies its transaction BEFORE
+     * setting the material, so it never reached the compositor. The keyboard window is full-screen
+     * tall, so the blur is shaped to the keyboard slab ({@code shape}, window coordinates).
+     * @param picker accent picker window: it floats over keys, so its backdrop must blur them away
+     */
+    static boolean window(View anyView, Context c, boolean dark, boolean panel, boolean picker, RectF shape, float radius) {
         try {
             SurfaceControl sc = HnMaterialManager.getSurfaceControl(anyView);
             if (sc == null) return false;
@@ -67,7 +78,10 @@ final class HonorGlass {
             b.setRadius(picker ? Math.max(24f, bodyBlur(c) * 0.25f * 4f) : bodyBlur(c) * 0.25f * (panel ? 1.7f : 1.4f));
             b.setScale(0.25f);
             m.setBlurParamEx(b);
-            HnMaterialManager.setHnMaterial(sc, m, null);
+            if (shape != null) m.setShapeParamEx(rectShape(shape, radius));
+            boolean on = Prefs.b(c, Prefs.WINDOW_BLUR);
+            HnMaterialManager.setWindowLiquidGlassEnable(sc, on, m);
+            if (on != windowLogged) { windowLogged = on; L.d("window blur " + (on ? "on" : "off") + (shape != null ? " shape=" + shape.toShortString() : " (whole window)")); }
             return true;
         } catch (Throwable t) {
             L.e("window material failed", t); // transient (surface not ready): keep glass enabled

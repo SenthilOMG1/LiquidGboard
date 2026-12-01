@@ -20,6 +20,8 @@ melt into each other when you drag, and every touch is tuned on Honor's Magic Ha
 - **Gboard's skin is removed, not covered.** Opaque theme fills, key backgrounds, the nav-bar strip,
   toolbar pills and chips are stripped and replaced by glass. A per-frame guard makes sure Gboard can
   never paint its stock look back over the glass (keyboard switches, refreshes, theme changes).
+- **Real window blur.** Honor's window liquid glass blurs everything behind the keyboard, shaped to
+  the glass slab, under the per-key lenses.
 - **Follows the system.** Settings > Display > Transparency (liquid / frosted, transparency slider)
   drives the glass, exactly like the rest of MagicOS.
 - **Labels that adapt to the app behind it.** HWUI colour picking on the window below flips key
