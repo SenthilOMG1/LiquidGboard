@@ -446,6 +446,9 @@ public final class Glass {
                     try {
                         View b = bubbleOf(v);
                         if (b != null && b.getBackground() != null) { styled.remove(v); stylePopup(v); }
+                        // the preview letter sits on a lens that shows the app behind: same black /
+                        // white rule as the keys (white letter vanished on the lens over white apps)
+                        paintLabels(v, labelColor(v.getContext()));
                     } catch (Throwable t) { L.e("popup predraw", t); }
                     return true;
                 }
