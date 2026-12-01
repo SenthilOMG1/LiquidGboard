@@ -395,6 +395,11 @@ public final class Glass {
         return false;
     }
 
+    /** Gboard's toolbar row (access points / proactive chips), or null. */
+    static View header(View root) {
+        return findById(root, "keyboard_header_view_holder");
+    }
+
     /** The glassed letter key nearest the middle of the board: its backdrop = what is behind the keys. */
     private static View sampleKey(View root, ArrayList<View> keys, Rect slab) {
         if (slab.isEmpty()) return null;
