@@ -94,6 +94,60 @@ public final class Patcher {
         log.line("patches applied");
     }
 
+    // ------------------------------------------------------------------ Rambler (dictation native lib)
+
+    public static final String DICTATION_LIB = "libdictation_jni.so";
+
+    /** Rambler voice typing needs Gboard's dictation feature split's native library. */
+    public static boolean hasDictation(ApkModule m, String abi) {
+        return m.getZipEntryMap().contains("lib/" + abi + "/" + DICTATION_LIB);
+    }
+
+    /**
+     * Finds lib/<abi>/libdictation_jni.so in what the user supplies: the .so itself, Gboard's
+     * dictation split APK, or a whole APKMirror bundle (.apkm / .apks / .xapk: zips of split APKs).
+     * Its JNI interface is unobfuscated and has stayed identical across Gboard versions.
+     */
+    public static byte[] findDictationLib(java.io.File src, String abi) throws java.io.IOException {
+        byte[] all = java.nio.file.Files.readAllBytes(src.toPath());
+        if (src.getName().endsWith(".so")) return all;
+        return findInZip(all, abi, 0);
+    }
+
+    private static byte[] findInZip(byte[] zip, String abi, int depth) throws java.io.IOException {
+        String want = "lib/" + abi + "/" + DICTATION_LIB;
+        java.util.List<byte[]> nested = new ArrayList<>();
+        try (java.util.zip.ZipInputStream in = new java.util.zip.ZipInputStream(new java.io.ByteArrayInputStream(zip))) {
+            java.util.zip.ZipEntry e;
+            while ((e = in.getNextEntry()) != null) {
+                String n = e.getName();
+                if (n.equals(want)) return readAll(in);
+                if (depth == 0 && n.endsWith(".apk")) nested.add(readAll(in));
+            }
+        }
+        for (byte[] apk : nested) {
+            byte[] r = findInZip(apk, abi, depth + 1);
+            if (r != null) return r;
+        }
+        return null;
+    }
+
+    private static byte[] readAll(java.io.InputStream in) throws java.io.IOException {
+        java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+        byte[] buf = new byte[65536];
+        int r;
+        while ((r = in.read(buf)) > 0) bo.write(buf, 0, r);
+        return bo.toByteArray();
+    }
+
+    /** Adds the dictation library (stored uncompressed, like Gboard's own native libs). */
+    public void addDictation(ApkModule m, String abi, byte[] so) {
+        ByteInputSource src = new ByteInputSource(so, "lib/" + abi + "/" + DICTATION_LIB);
+        src.setMethod(java.util.zip.ZipEntry.STORED);
+        m.getZipEntryMap().add(src);
+        log.line("Rambler: dictation library added (" + so.length / 1024 + " KB)");
+    }
+
     /** Native libs stored and 16 KB aligned (16 KB page devices), everything else 4 bytes. */
     public static void align(java.io.File in, java.io.File out) throws java.io.IOException {
         com.reandroid.archive.writer.ZipAligner za = com.reandroid.archive.writer.ZipAligner.apkAligner();
