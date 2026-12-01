@@ -215,6 +215,12 @@ final class HonorGlass {
                 // smoky blue-grey instead of pure black, so dark glass still reads as glass
                 int smoke = 0x14161c;
                 int a0d = a0 * 3 / 4;
+                if ((kind == Kind.BODY || kind == Kind.PANEL) && Tint.lifted()) {
+                    // over near-black (Chrome's strip under the page) dark smoke reads as a hole:
+                    // a lighter grey-blue frost makes the slab look like glass again
+                    smoke = 0x3a3e4a;
+                    a0d = Math.min(235, a0 * 9 / 10);
+                }
                 blur.setMultiMaskColors(new int[]{(a0d << 24) | smoke, (a1 << 24) | 0x4d4d4d},
                         new BlendMode[]{BlendMode.SRC_OVER, BlendMode.LUMINOSITY});
             } else {
@@ -228,6 +234,7 @@ final class HonorGlass {
             float maskScale = kind == Kind.BODY ? 1f : kind == Kind.PANEL || kind == Kind.POPUP || kind == Kind.PICKER ? 1.5f : 0.6f;
             int mask = Math.min(0xd0, (int) ((dark ? 0x80 : 0x40) * tint * maskScale));
             int maskColor = mask << 24;
+            if ((kind == Kind.BODY || kind == Kind.PANEL) && dark && Tint.lifted()) maskColor = 0x26ffffff; // light frost, not a black mask
             if (kind == Kind.HIGHLIGHT) maskColor = dark ? 0x40ffffff : 0x24000000; // light popup: a soft grey lens, not white-on-white
             else if (kind == Kind.PICKER) maskColor = dark ? 0x30ffffff : 0x8cffffff; // light tint over the frost
             else if (kind == Kind.ACCENT) maskColor = (0x50 << 24) | (accent(c) & 0xffffff); // lightly tinted glass, not a solid pill

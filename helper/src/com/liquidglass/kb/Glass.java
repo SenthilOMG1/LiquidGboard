@@ -395,6 +395,23 @@ public final class Glass {
         return false;
     }
 
+    /** The glassed letter key nearest the middle of the board: its backdrop = what is behind the keys. */
+    private static View sampleKey(View root, ArrayList<View> keys, Rect slab) {
+        if (slab.isEmpty()) return null;
+        float cx = root.getWidth() / 2f, cy = slab.top + slab.height() * 0.55f;
+        View best = null;
+        float bestD = Float.MAX_VALUE;
+        for (View k : keys) {
+            if (k.getWidth() == 0 || k.getWidth() > root.getWidth() * 0.3f || isCandidate(k) || inHeader(k)) continue;
+            Rect r = new Rect();
+            k.getDrawingRect(r);
+            ((ViewGroup) root).offsetDescendantRectToMyCoords(k, r);
+            float d = Math.abs(r.exactCenterX() - cx) + Math.abs(r.exactCenterY() - cy);
+            if (d < bestD) { bestD = d; best = k; }
+        }
+        return best;
+    }
+
     /** Glass recipe of a key: the action key and the sticky mic accent keep their accent tint. */
     static HonorGlass.Kind kindOf(View k) {
         return isAccentKey(k) || accentKeys.containsKey(k) ? HonorGlass.Kind.ACCENT : HonorGlass.Kind.KEY;
@@ -831,7 +848,7 @@ public final class Glass {
         boolean panel = keys.size() < 14 || panelShowing;
         if (root.getTag(TAG_POPUP_ROOT) == null) lastPanel = panel;
         if (root.getTag(TAG_POPUP_ROOT) == null) {     // adaptive tint follows the main keyboard only
-            Tint.start(root);
+            Tint.start(root, panel ? null : sampleKey(root, keys, slab));
 
         }
         boolean ai = aiSeen || ramblerShowing() || Mic.listening();
