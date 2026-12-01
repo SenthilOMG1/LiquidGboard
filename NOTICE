@@ -11,4 +11,11 @@ sponsored by Google LLC or Honor Device Co., Ltd.
   calls the real APIs that ship on Honor devices.
 - Rambler / AI Writing Tools are Google features already present in Gboard; LiquidGboard only enables
   them. Their use is subject to Google's terms.
-- Thanks to the PixelBoard project (Akshay Kadam) whose work showed which Gboard flags enable Rambler.
+- Thanks to the PixelBoard project (Akshay Kadam), whose work showed which Gboard flags enable Rambler and
+  AI Writing Tools and how to get past Gboard's signature check. LiquidGboard is built from stock Gboard and
+  contains no PixelBoard code.
+- The LiquidGboard Installer bundles third-party open-source libraries:
+  - ARSCLib by REAndroid (https://github.com/REAndroid/ARSCLib), Apache License 2.0
+  - apksig from the Android Open Source Project (https://android.googlesource.com/platform/tools/apksig),
+    Apache License 2.0
+  The Apache License 2.0 text: https://www.apache.org/licenses/LICENSE-2.0
