@@ -634,8 +634,10 @@ public final class Glass {
     }
 
     static boolean dark(Context c) {
-        Boolean sc = Prefs.b(c, Prefs.ADAPT_COLOR) ? Tint.contrastDark() : null;
-        if (sc != null) return sc;
+        // adaptive labels on: letters pick their own colour from the app behind, so the glass no
+        // longer has to follow Gboard's light/dark theme. Always the clear (smoky) glass: Gboard's
+        // light theme made it milky whenever system dark mode was off.
+        if (Prefs.b(c, Prefs.ADAPT_COLOR) && HonorGlass.available()) return true;
         if (themeDark != null) return themeDark;
         return (c.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
                 == Configuration.UI_MODE_NIGHT_YES;
@@ -648,7 +650,7 @@ public final class Glass {
     private static int labelColor(Context c) {
         if (!Prefs.b(c, Prefs.ADAPT_COLOR) || !Prefs.b(c, Prefs.GLASS_ON)) return 0;
         Boolean b = Tint.blackLabels();
-        return b == null ? 0 : b ? 0xff000000 : 0xffffffff;
+        return b != null && b ? 0xff000000 : 0xffffffff;   // white until the first sample: clear glass is dark
     }
 
     /** Backdrop flipped bright/dark: recolour every key label and icon now (no glass rebuild). */
