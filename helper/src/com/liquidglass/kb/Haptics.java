@@ -57,6 +57,9 @@ public final class Haptics {
             int a = ev.getActionMasked();
             int idx = ev.getActionIndex();
             int id = ev.getPointerId(idx);
+            if (a == android.view.MotionEvent.ACTION_DOWN) dismissStart(root, ev.getX(), ev.getY());
+            else if (a == android.view.MotionEvent.ACTION_MOVE && swipeArmed) dismissMove(root, ev.getX(), ev.getY());
+            else if (a == android.view.MotionEvent.ACTION_UP || a == android.view.MotionEvent.ACTION_CANCEL) swipeArmed = false;
             if (a == android.view.MotionEvent.ACTION_DOWN || a == android.view.MotionEvent.ACTION_POINTER_DOWN) {
                 View k = keyAt(root, ev.getX(idx), ev.getY(idx));
                 touchedKey = k;
@@ -152,6 +155,7 @@ public final class Haptics {
      * speeds up to whole words) get a firmer detent.
      */
     public static void selection(int oldStart, int newStart) {
+        caret = newStart;
         try {
             if (deleteDownAt == 0 || newStart >= oldStart) return;
             long now = SystemClock.uptimeMillis();
@@ -174,6 +178,37 @@ public final class Haptics {
             if (deleteRun <= 2) L.d("hap slider " + (oldStart - newStart) + " ok=" + ok);
         } catch (Throwable t) {
             L.e("selection tick", t);
+        }
+    }
+
+    // ---- swipe down on the suggestion bar: dismiss the keyboard
+    private static boolean swipeArmed;
+    private static float swipeX, swipeY;
+
+    private static void dismissStart(View root, float x, float y) {
+        swipeArmed = false;
+        if (!Prefs.b(root.getContext(), Prefs.SWIPE_DISMISS)) return;
+        View hdr = Glass.headerView();
+        if (hdr == null || !hdr.isShown() || !(root instanceof android.view.ViewGroup)) return;
+        android.graphics.Rect r = new android.graphics.Rect();
+        hdr.getDrawingRect(r);
+        try { ((android.view.ViewGroup) root).offsetDescendantRectToMyCoords(hdr, r); } catch (Throwable t) { return; }
+        if (y < r.top || y > r.bottom) return;
+        swipeArmed = true;
+        swipeX = x;
+        swipeY = y;
+    }
+
+    private static void dismissMove(View root, float x, float y) {
+        float dp = root.getResources().getDisplayMetrics().density;
+        float dy = y - swipeY, dx = Math.abs(x - swipeX);
+        if (dy > 48 * dp && dx < dy * 0.6f) {
+            swipeArmed = false;
+            android.inputmethodservice.InputMethodService ims = Glass.ims(root.getContext());
+            if (ims != null) {
+                fx(root.getContext(), "camera.click_up", true);
+                ims.requestHideSelf(0);
+            }
         }
     }
 
@@ -249,22 +284,17 @@ public final class Haptics {
     // ---- delete on an empty field: a boundary bump after the click
     private static boolean limitPlayed;
 
+    /** Last caret position Gboard reported (onUpdateSelection), -1 unknown: no call to the app needed. */
+    private static volatile int caret = -1;
+
     private static void checkEmpty(final View k) {
         if (limitPlayed || !enabled(k.getContext()) || !Prefs.b(k.getContext(), Prefs.HAPTIC_DELETE)) return;
-        k.post(new Runnable() {
-            @Override public void run() {
-                try {
-                    android.inputmethodservice.InputMethodService ims = Glass.ims(k.getContext());
-                    android.view.inputmethod.InputConnection ic = ims != null ? ims.getCurrentInputConnection() : null;
-                    if (ic == null) return;
-                    CharSequence before = ic.getTextBeforeCursor(1, 0), sel = ic.getSelectedText(0);
-                    if ((before == null || before.length() == 0) && (sel == null || sel.length() == 0)) {
-                        limitPlayed = true;                       // once per hold
-                        named(k.getContext(), "haptic.common.limit_light"); // 50 ms offset: lands after the click
-                    }
-                } catch (Throwable ignored) {}
-            }
-        });
+        // nothing before the cursor = delete hits the wall. Uses the caret Gboard already told us
+        // about instead of asking the app (a synchronous IPC per delete tap could stall typing)
+        if (caret == 0) {
+            limitPlayed = true;                                   // once per hold
+            named(k.getContext(), "haptic.common.limit_light");   // 50 ms offset: lands after the click
+        }
     }
 
     /** Deepest visible SoftKeyView under (x, y), in root coordinates. */

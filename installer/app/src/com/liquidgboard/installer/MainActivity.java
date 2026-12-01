@@ -58,7 +58,10 @@ public final class MainActivity extends Activity {
     private android.widget.Switch analytics;
     private LinearLayout ramblerSteps;
     private PackageInfo gboard;
-    private boolean ramblerInGboard, busy;
+    private boolean ramblerInGboard;
+    // survive activity recreation (split screen, font change): one build at a time per process
+    private static volatile boolean busy;
+    private static volatile int sessionId = -1;
 
     // ------------------------------------------------------------------ UI
 
@@ -356,6 +359,10 @@ public final class MainActivity extends Activity {
 
     private void startInstall() {
         if (busy || gboard == null) return;
+        android.app.ActivityManager am = (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
+        if (am != null && am.getLargeMemoryClass() < 384) {
+            line("Heads-up: this phone gives apps " + am.getLargeMemoryClass() + " MB; the build needs about 400 MB and may fail.");
+        }
         busy = true;
         installButton.setEnabled(false);
         installButton.setText("Working…");
@@ -407,8 +414,10 @@ public final class MainActivity extends Activity {
                 line("Built in " + (System.currentTimeMillis() - t0) / 1000 + " s, " + signed.length() / 1048576 + " MB. Installing…");
                 install(signed);
             } catch (Throwable t) {
-                line("\n✗ " + t.getMessage());
+                line("\n✗ " + (t instanceof OutOfMemoryError ? "this phone ran out of memory for the build" : t.getMessage()));
                 line("Nothing was installed. If this keeps happening, report it on GitHub with this log.");
+                if (sessionId >= 0) { try { getPackageManager().getPackageInstaller().abandonSession(sessionId); } catch (Throwable ignored) {} }
+                deleteAll(new File(getCacheDir(), "build"));
                 main.post(this::done);
             }
         }).start();
@@ -420,6 +429,7 @@ public final class MainActivity extends Activity {
         sp.setAppPackageName(TARGET_PACKAGE);
         sp.setSize(apk.length());
         int id = pi.createSession(sp);
+        sessionId = id;
         try (PackageInstaller.Session s = pi.openSession(id)) {
             try (InputStream in = new FileInputStream(apk); OutputStream out = s.openWrite("base.apk", 0, apk.length())) {
                 copy(in, out);
@@ -433,6 +443,8 @@ public final class MainActivity extends Activity {
 
     private final BroadcastReceiver installStatus = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
+            // only our own session's results (Android 12 can't make this receiver private)
+            if (i.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -2) != sessionId) return;
             int status = i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
             if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
                 Intent confirm = i.getParcelableExtra(Intent.EXTRA_INTENT);

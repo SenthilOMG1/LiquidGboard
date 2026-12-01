@@ -118,12 +118,13 @@ public class SettingsActivity extends Activity {
 
         section("Glass");
         LinearLayout g = glassCard();
-        toggle(g, Prefs.FOLLOW_SYSTEM, "Follow system transparency",
+        if (HonorGlass.available()) toggle(g, Prefs.FOLLOW_SYSTEM, "Follow system transparency",
                 "Uses Settings > Display > Transparency: the same slider and liquid/frosted choice as the rest of MagicOS. Now: "
                         + SystemGlass.describe(this));
         toggle(g, Prefs.GLASS_ON, "Liquid glass keyboard", null);
-        toggle(g, Prefs.ADAPT_COLOR, "Adaptive key labels", "Letters turn black over bright apps and white over dark ones; the glass stays clear");
-        toggle(g, Prefs.WINDOW_BLUR, "Window blur", "A real blur behind the whole keyboard, shaped to the glass");
+        if (HonorGlass.available()) toggle(g, Prefs.ADAPT_COLOR, "Adaptive key labels", "Letters turn black over bright apps and white over dark ones; the glass stays clear");
+        if (HonorGlass.available()) toggle(g, Prefs.WINDOW_BLUR, "Window blur", "A real blur behind the whole keyboard, shaped to the glass");
+        toggle(g, Prefs.SWIPE_DISMISS, "Swipe down to hide", "Swipe down on the suggestion bar to put the keyboard away");
         if (HonorGlass.available() || Prefs.b(this, Prefs.UNIVERSAL)) {
             toggle(g, Prefs.UNIVERSAL, "Preview universal glass", "See LiquidGboard the way phones without MagicOS 11 do (vivo, OPPO, Samsung, Pixel). Restart the keyboard after switching");
         }

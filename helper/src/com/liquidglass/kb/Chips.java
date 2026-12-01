@@ -83,6 +83,9 @@ final class Chips {
             ClipData clip = cm.getPrimaryClip();
             if (clip == null || clip.getItemCount() == 0) return;
             ClipDescription d = clip.getDescription();
+            // password managers mark clips sensitive (Android 13+): never parse or show those
+            if (d != null && Build.VERSION.SDK_INT >= 33 && d.getExtras() != null
+                    && d.getExtras().getBoolean("android.content.extra.IS_SENSITIVE", false)) return;
             if (!justCopied && d != null && Build.VERSION.SDK_INT >= 26
                     && System.currentTimeMillis() - d.getTimestamp() > FRESH_MS) return;
             CharSequence cs = clip.getItemAt(0).coerceToText(host.getContext());

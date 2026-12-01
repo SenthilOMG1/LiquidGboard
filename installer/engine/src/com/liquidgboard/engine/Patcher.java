@@ -152,28 +152,59 @@ public final class Patcher {
      * dictation split APK, or a whole APKMirror bundle (.apkm / .apks / .xapk: zips of split APKs).
      * Its JNI interface is unobfuscated and has stayed identical across Gboard versions.
      */
-    public static byte[] findDictationLib(java.io.File src, String abi) throws java.io.IOException {
-        byte[] all = java.nio.file.Files.readAllBytes(src.toPath());
-        if (src.getName().endsWith(".so")) return all;
-        return findInZip(all, abi, 0);
-    }
+    private static final int MAX_LIB = 64 << 20;   // the real library is ~4 MB
 
-    private static byte[] findInZip(byte[] zip, String abi, int depth) throws java.io.IOException {
+    public static byte[] findDictationLib(java.io.File src, String abi) throws java.io.IOException {
         String want = "lib/" + abi + "/" + DICTATION_LIB;
-        java.util.List<byte[]> nested = new ArrayList<>();
-        try (java.util.zip.ZipInputStream in = new java.util.zip.ZipInputStream(new java.io.ByteArrayInputStream(zip))) {
-            java.util.zip.ZipEntry e;
-            while ((e = in.getNextEntry()) != null) {
-                String n = e.getName();
-                if (n.equals(want)) return readAll(in);
-                if (depth == 0 && n.endsWith(".apk")) nested.add(readAll(in));
+        // a bare .so: recognised by its ELF header, not the file name (the picked file is a temp copy)
+        try (java.io.InputStream in = new java.io.FileInputStream(src)) {
+            byte[] h = new byte[4];
+            if (in.read(h) == 4 && h[0] == 0x7f && h[1] == 'E' && h[2] == 'L' && h[3] == 'F') {
+                return src.length() <= MAX_LIB ? java.nio.file.Files.readAllBytes(src.toPath()) : null;
             }
         }
-        for (byte[] apk : nested) {
-            byte[] r = findInZip(apk, abi, depth + 1);
-            if (r != null) return r;
+        // a split APK or an APK bundle (.apkm / .apks / .xapk = zip of APKs): random access, streamed,
+        // only the one library is ever held in memory (a whole 130 MB bundle in RAM ran out of heap)
+        try (java.util.zip.ZipFile z = new java.util.zip.ZipFile(src)) {
+            java.util.zip.ZipEntry direct = z.getEntry(want);
+            if (direct != null) return readCapped(z.getInputStream(direct));
+            java.util.List<java.util.zip.ZipEntry> apks = new ArrayList<>();
+            java.util.Enumeration<? extends java.util.zip.ZipEntry> en = z.entries();
+            while (en.hasMoreElements()) {
+                java.util.zip.ZipEntry e = en.nextElement();
+                if (e.getName().endsWith(".apk") && !e.getName().contains("..")) apks.add(e);
+            }
+            // the dictation split first, then the ABI split, then the rest
+            apks.sort((a, b) -> rank(a.getName(), abi) - rank(b.getName(), abi));
+            for (java.util.zip.ZipEntry e : apks) {
+                try (java.util.zip.ZipInputStream in = new java.util.zip.ZipInputStream(z.getInputStream(e))) {
+                    java.util.zip.ZipEntry ne;
+                    while ((ne = in.getNextEntry()) != null) {
+                        if (ne.getName().equals(want)) return readCapped(in);
+                    }
+                }
+            }
+        } catch (java.util.zip.ZipException notAZip) {
+            return null;
         }
         return null;
+    }
+
+    private static int rank(String name, String abi) {
+        if (name.contains("dictation")) return 0;
+        if (name.contains(abi.replace('-', '_')) || name.contains(abi)) return 1;
+        return 2;
+    }
+
+    private static byte[] readCapped(java.io.InputStream in) throws java.io.IOException {
+        java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+        byte[] buf = new byte[65536];
+        int r;
+        while ((r = in.read(buf)) > 0) {
+            bo.write(buf, 0, r);
+            if (bo.size() > MAX_LIB) throw new java.io.IOException("voice module too large");
+        }
+        return bo.toByteArray();
     }
 
     private static byte[] readAll(java.io.InputStream in) throws java.io.IOException {
@@ -246,7 +277,7 @@ public final class Patcher {
 
     private void addAttach(String type, String superclass, String call) throws Exception {
         String s = get(type);
-        if (s.contains("onAttachedToWindow()V")) die(type + " already has onAttachedToWindow");
+        if (declares(s, "onAttachedToWindow()V")) die(type + " already declares onAttachedToWindow");
         put(type, s + attachMethod(superclass, call));
     }
 
@@ -291,14 +322,26 @@ public final class Patcher {
         return t;
     }
 
+    /** Static-method variant (the signature check is a static utility). */
+    private static Matcher staticHeader(String smali, String sigRegex) {
+        Matcher m = Pattern.compile("\\.method [^\\n]*\\bstatic\\b[^\\n]*?" + sigRegex + "\\n    \\.locals (\\d+)\\n").matcher(smali);
+        return m.find() ? m : null;
+    }
+
     /** Header ".method ... name(params)ret\n    .locals N\n" of a method whose body contains {@code mustContain}. */
     private static Matcher methodHeader(String smali, String sigRegex, String mustContain) {
-        Matcher m = Pattern.compile("\\.method [^\\n]*?" + sigRegex + "\\n    \\.locals (\\d+)\\n").matcher(smali);
+        // instance methods only: in a static method p0/p1 are different arguments (VerifyError)
+        Matcher m = Pattern.compile("\\.method (?![^\\n]*\\bstatic\\b)[^\\n]*?" + sigRegex + "\\n    \\.locals (\\d+)\\n").matcher(smali);
         while (m.find()) {
             int end = smali.indexOf(".end method", m.end());
             if (mustContain == null || smali.substring(m.end(), end).contains(mustContain)) return m;
         }
         return null;
+    }
+
+    /** The class itself declares this method (not merely calls it). */
+    private static boolean declares(String smali, String nameSig) {
+        return Pattern.compile("\\n\\.method [^\\n]*" + Pattern.quote(nameSig) + "\\n").matcher(smali).find();
     }
 
     private static String insertAt(String s, int at, String add) {
@@ -324,6 +367,7 @@ public final class Patcher {
     private static final String T_INPUT_VIEW = "Lcom/google/android/libraries/inputmethod/inputview/InputView;";
     private static final String T_SOFT_KEY = "Lcom/google/android/libraries/inputmethod/widgets/SoftKeyView;";
     private static final String T_DRAG = "Lcom/google/android/libraries/inputmethod/accesspoint/impl/AccessPointDragPopupView;";
+    private static final String T_HEADER_PREF = "com.google.android.libraries.inputmethod.settings.widget.HeaderPreference";
     private static final String T_RAMBLER = "Lcom/google/android/libraries/inputmethod/companionwidget/widget/RamblerAlWidgetSoftKeyboardView;";
 
     private void rules() throws Exception {
@@ -348,7 +392,6 @@ public final class Patcher {
             s = insertAt(s, d.end(), "\n    invoke-static {p1}, " + H + "->note(Landroid/view/View;)V\n");
             // the custom-strength path: the (int) method that builds a VibrationEffect
             Matcher f = methodHeader(s, "\\w+\\(I\\)V", "VibrationEffect");
-            if (f == null) f = methodHeader(s, "\\w+\\(I\\)V", null);
             if (f == null || Integer.parseInt(f.group(1)) < 1) die("custom vibration method");
             s = insertAt(s, f.end(), "\n    invoke-static {p1}, " + H + "->vibrate(I)Z\n\n    move-result v0\n\n    if-eqz v0, :lkb_0\n\n    return-void\n\n    :lkb_0\n");
             put(press, s);
@@ -361,18 +404,18 @@ public final class Patcher {
             Matcher dt = Pattern.compile("(\\.method public [^\\n]*dispatchTouchEvent\\(Landroid/view/MotionEvent;\\)Z\\n    \\.locals \\d+\\n)").matcher(s);
             if (!dt.find()) die("InputView.dispatchTouchEvent");
             s = s.substring(0, dt.end()) + "\n    invoke-static {p0, p1}, " + H + "->touch(Landroid/view/View;Landroid/view/MotionEvent;)V\n" + s.substring(dt.end());
-            if (s.contains("onAttachedToWindow()V")) die("InputView already has onAttachedToWindow");
+            if (declares(s, "onAttachedToWindow()V")) die("InputView already declares onAttachedToWindow");
             put(iv, s + attachMethod(superOf(iv), "attach"));
 
         }
         for (String t : popupClasses()) {
-            if (done.contains("popup:" + t) || get(t).contains("onAttachedToWindow()V")) continue;
+            if (done.contains("popup:" + t) || declares(get(t), "onAttachedToWindow()V")) continue;
             done.add("popup:" + t);
             applied++;
             addAttach(t, superOf(t), "popup");
             popupCount++;
         }
-        if (once("drag", T_DRAG) && !get(T_DRAG).contains("onAttachedToWindow()V")) { addAttach(T_DRAG, superOf(T_DRAG), "popup"); popupCount++; }
+        if (once("drag", T_DRAG) && !declares(get(T_DRAG), "onAttachedToWindow()V")) { addAttach(T_DRAG, superOf(T_DRAG), "popup"); popupCount++; }
         if (once("key", T_SOFT_KEY)) {
             log.line("[3] keys: glass + background gate");
             String key = "Lcom/google/android/libraries/inputmethod/widgets/SoftKeyView;";
@@ -380,7 +423,7 @@ public final class Patcher {
             addAttach(key, keySuper, "key");
 
             s = get(key);
-            if (s.contains("setBackgroundDrawable(Landroid/graphics/drawable/Drawable;)V\n")) die("SoftKeyView already overrides setBackgroundDrawable");
+            if (declares(s, "setBackgroundDrawable(Landroid/graphics/drawable/Drawable;)V")) die("SoftKeyView already overrides setBackgroundDrawable");
             put(key, s + "\n.method public setBackgroundDrawable(Landroid/graphics/drawable/Drawable;)V\n    .locals 1\n\n"
                     + "    invoke-static {p0, p1}, " + G + "->keyBackground(Landroid/view/View;Landroid/graphics/drawable/Drawable;)Z\n\n"
                     + "    move-result v0\n\n    if-eqz v0, :lkb_set\n\n    return-void\n\n    :lkb_set\n"
@@ -440,7 +483,7 @@ public final class Patcher {
             log.line("[7] signature check (Gboard refuses to run when not signed by Google)");
             String sig = ownerOf(FP_SIGNATURE, "signature check");
             s = get(sig);
-            Matcher sc = methodHeader(s, "static \\w+\\(Landroid/content/Context;Ljava/lang/String;\\)Z", null);
+            Matcher sc = staticHeader(s, "\\w+\\(Landroid/content/Context;Ljava/lang/String;\\)Z");
             if (sc == null) die("signature verifier");
             if (Integer.parseInt(sc.group(1)) < 1) die("signature verifier registers");
             if (!s.startsWith("\n    const/4 v0, 0x1\n\n    return v0", sc.end())) {
@@ -644,9 +687,14 @@ public final class Patcher {
                 String frag = str(e, A_FRAGMENT);
                 if (frag != null && frag.endsWith("ThemeListingFragment")) { theme = e; themeIcon = attr(e, A_ICON); }
             }
-            boolean present = false;
-            for (ResXmlElement e : els) if ("liquid_glass_entry".equals(str(e, A_KEY))) present = true;
-            if (!present) {
+            boolean present = false, headerType = false;
+            for (ResXmlElement e : els) {
+                if ("liquid_glass_entry".equals(str(e, A_KEY))) present = true;
+                if (T_HEADER_PREF.equals(e.getName())) headerType = true;
+            }
+            // only reuse Gboard's own preference type if this screen still uses it (else settings would crash)
+            if (!present && !headerType) log.line("  (" + name + ": Gboard's header preference changed, entry skipped; open LiquidGboard settings from its icon)");
+            if (!present && headerType) {
                 ResXmlElement cat = root.newElementAt(0, "androidx.preference.PreferenceCategory");
                 header(cat, themeIcon, "LiquidGboard", "Liquid glass, haptics and smart features", "liquid_glass_entry", null);
                 header(cat, themeIcon, "Rambler & AI", "Next-gen voice typing and AI Writing Tools", "liquid_ai_entry", "ai");
@@ -659,7 +707,7 @@ public final class Patcher {
     }
 
     private void header(ResXmlElement parent, ResXmlAttribute icon, String title, String summary, String key, String section) {
-        ResXmlElement h = parent.newElement("com.google.android.libraries.inputmethod.settings.widget.HeaderPreference");
+        ResXmlElement h = parent.newElement(T_HEADER_PREF);
         if (icon != null) {
             ResXmlAttribute a = h.getOrCreateAndroidAttribute("icon", A_ICON);
             a.setValueType(icon.getValueType());
