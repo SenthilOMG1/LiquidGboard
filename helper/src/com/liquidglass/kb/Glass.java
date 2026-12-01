@@ -668,7 +668,8 @@ public final class Glass {
             Object orig = t.getTag(TAG_ORIG_COLOR);
             int cur = t.getCurrentTextColor();
             if (col != 0) {
-                if (orig == null || (cur != col && cur != (Integer) orig)) t.setTag(TAG_ORIG_COLOR, cur == col && orig != null ? orig : (Object) cur);
+                boolean ours = cur == 0xff000000 || cur == 0xffffffff;   // a colour we painted earlier
+                if (orig == null ? !ours || cur != col : (cur != col && !ours && cur != (Integer) orig)) t.setTag(TAG_ORIG_COLOR, cur);
                 if (cur != col) t.setTextColor(col);
             } else if (orig != null) {
                 if (cur != (Integer) orig) t.setTextColor((Integer) orig);
@@ -697,6 +698,9 @@ public final class Glass {
     }
 
     private static void detectTheme(ArrayList<View> keys) {
+        // adaptive labels on: the colours on screen are ours, not the theme's. Keep the theme seen
+        // before recolouring (was: black labels flipped the whole keyboard to milky light glass)
+        if (themeDark != null && keys.size() > 0 && labelColor(keys.get(0).getContext()) != 0) return;
         for (View k : keys) {
             TextView t = firstText(k);
             if (t == null || t.getText() == null || t.getText().length() == 0) continue;
