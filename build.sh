@@ -15,7 +15,7 @@ IN="${1:?usage: ./build.sh <gboard.apkm | split folder | merged.apk> [patcher op
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 WORK="$ROOT/work"; OUT="$ROOT/out"
 SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/android-sdk}}"
-BT="$(ls -d "$SDK"/build-tools/* 2>/dev/null | sort -V | tail -1)"
+BT="$(ls -d "$SDK"/build-tools/* 2>/dev/null | sort -V | tail -1 || true)"
 ANDROID_JAR="$SDK/platforms/android-36/android.jar"
 AAPT2="${AAPT2:-$BT/aapt2}"
 APKTOOL=(apktool); [ -n "${APKTOOL_JAR:-}" ] && APKTOOL=(java -jar "$APKTOOL_JAR")
@@ -40,13 +40,14 @@ if [ -d "$IN" ] || [[ "$IN" == *.apkm || "$IN" == *.xapk || "$IN" == *.apks ]]; 
 else
   APK="$IN"
 fi
-echo "   sha256 $(sha256sum "$APK" | cut -c1-16)…  (tested with Gboard 18.4.1.985164140)"
+SHA="$( (sha256sum "$APK" 2>/dev/null || shasum -a 256 "$APK") | cut -c1-16)"
+echo "   sha256 $SHA…  (tested with Gboard 18.4.1.985164140)"
 python3 - "$APK" <<'EOF'
 import sys, zipfile
 names = zipfile.ZipFile(sys.argv[1]).namelist()
 if not any(n.endswith('libdictation_jni.so') for n in names):
     print('   note: no libdictation_jni.so (dictation split missing): Rambler will not start.')
-    print('         Use the full .apkm bundle, or pass --extra-libs DIR with lib/arm64-v8a/libdictation_jni.so')
+    print('         Use the full .apkm bundle, or pass --extra-libs DIR (a folder containing lib/arm64-v8a/libdictation_jni.so)')
 EOF
 
 echo "== 2/7 decode"
@@ -66,8 +67,8 @@ echo "== 5/7 rebuild"
   || { tail -20 "$WORK/build.log"; exit 1; }
 
 echo "== 6/7 package (original compiled layouts kept, helper dex added, native libs aligned)"
-"$AAPT2" dump resources "$APK" 2>/dev/null | python3 "$ROOT/patcher/resmap.py" "$WORK/resmap_orig.json"
-"$AAPT2" dump resources "$WORK/rebuilt.apk" 2>/dev/null | python3 "$ROOT/patcher/resmap.py" "$WORK/resmap_new.json"
+"$AAPT2" dump resources "$APK" 2>"$WORK/resmap.log" | python3 "$ROOT/patcher/resmap.py" "$WORK/resmap_orig.json"
+"$AAPT2" dump resources "$WORK/rebuilt.apk" 2>>"$WORK/resmap.log" | python3 "$ROOT/patcher/resmap.py" "$WORK/resmap_new.json"
 python3 "$ROOT/patcher/package.py" "$WORK/rebuilt.apk" "$APK" "$WORK/dex/classes.dex" \
   "$WORK/resmap_orig.json" "$WORK/resmap_new.json" "$WORK/aligned.apk"
 

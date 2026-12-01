@@ -67,6 +67,7 @@ public final class Glass {
             Mic.init(root.getContext(), MIC_CHANGED);
             if (root.getTag(TAG_DONE) == null) {
                 root.setTag(TAG_DONE, Boolean.TRUE);
+                for (int i = roots.size() - 1; i >= 0; i--) if (roots.get(i).get() == null) roots.remove(i);
                 roots.add(new WeakReference<>(root));
                 final Runnable restyle = new Runnable() {
                     @Override public void run() {
@@ -239,6 +240,7 @@ public final class Glass {
             // glass inside it (was: circle glass inside the ✨ / mic key's square on the first pass)
             insideGlass = true;
         } else if (hasShape(bg) && v.getHeight() >= 24 * dp && v.getHeight() <= 64 * dp && v.getWidth() <= rootW * 0.8f) {
+            if (!insideGlass && !HonorGlass.available()) return;   // fallback: keep Gboard's chip paint (nothing replaces it)
             String desc = cls.substring(cls.lastIndexOf('.') + 1) + " " + idName(v) + " " + v.getWidth() + "x" + v.getHeight() + " bg=" + dn(bg);
             if (loggedFills.size() < 60 && loggedFills.add(desc)) L.d("header pill " + desc + (insideGlass ? " (paint dropped)" : " -> glass"));
             v.setBackground(null);
@@ -393,14 +395,18 @@ public final class Glass {
         return false;
     }
 
+    /** Glass recipe of a key: the action key and the sticky mic accent keep their accent tint. */
+    static HonorGlass.Kind kindOf(View k) {
+        return isAccentKey(k) || accentKeys.containsKey(k) ? HonorGlass.Kind.ACCENT : HonorGlass.Kind.KEY;
+    }
+
     /** Put a key's own cap glass back (after a liquid merge was torn down). */
     static void reglass(View k) {
         Object c = k.getTag(TAG_CAP);
         if (!(c instanceof RectF) || !HonorGlass.available()) return;
         RectF r = (RectF) c;
         float dp = k.getResources().getDisplayMetrics().density;
-        HonorGlass.apply(k, isAccentKey(k) || accentKeys.containsKey(k) ? HonorGlass.Kind.ACCENT : HonorGlass.Kind.KEY,
-                r, capRadius(r, dp), dark(k.getContext()), 0, 0, -1);
+        HonorGlass.apply(k, kindOf(k), r, capRadius(r, dp), dark(k.getContext()), 0, 0, -1);
     }
 
     /** A visible key the glass pass would style that still wears Gboard's skin (or none of ours). */
@@ -445,7 +451,8 @@ public final class Glass {
                 @Override public boolean onPreDraw() {
                     try {
                         View b = bubbleOf(v);
-                        if (b != null && b.getBackground() != null) { styled.remove(v); stylePopup(v); }
+                        if (b != null && b.getBackground() != null && !(b.getBackground() instanceof KeyDrawable)) { styled.remove(v); stylePopup(v); }
+                        else stylePopup(v);   // no-op unless the backdrop flipped light/dark (sig check)
                         // the preview letter sits on a lens that shows the app behind: same black /
                         // white rule as the keys (white letter vanished on the lens over white apps)
                         paintLabels(v, labelColor(v.getContext()));
@@ -495,6 +502,7 @@ public final class Glass {
     /** Re-apply only the body/panel glass (adaptive tint changed): no key restyle. */
     static void refreshBody(View root) {
         try {
+            if (!Prefs.b(root.getContext(), Prefs.GLASS_ON)) return;
             Object r = root.getTag(TAG_SIG + 1);
             if (!(r instanceof Rect) || ((Rect) r).isEmpty()) return;
             float dp = root.getResources().getDisplayMetrics().density;
@@ -514,7 +522,7 @@ public final class Glass {
                 generation++;
                 for (WeakReference<View> w : roots) {
                     View r = w.get();
-                    if (r != null) {
+                    if (r != null && r.isAttachedToWindow()) {
                         r.removeCallbacks((Runnable) r.getTag(TAG_SIG));
                         r.post((Runnable) r.getTag(TAG_SIG));
                     }
@@ -553,8 +561,9 @@ public final class Glass {
      */
     public static boolean keyBackground(View k, Drawable d) {
         try {
-            if (d == null || d instanceof Probe || d instanceof KeyDrawable) return false;
+            if (d instanceof Probe || d instanceof KeyDrawable) return false;
             if (k.getTag(TAG_CAP) == null && !(k.getBackground() instanceof Probe)) return false; // not styled yet
+            // a glassed key: Gboard clearing it (null) would drop the glass until the guard repaints
             if (!Prefs.b(k.getContext(), Prefs.GLASS_ON)) return false;
             refreshBeforeDraw(k);
             return true;
@@ -624,8 +633,10 @@ public final class Glass {
         privacyDone = true;
         try {
             SharedPreferences gp = c.getApplicationContext().getSharedPreferences(c.getPackageName() + "_preferences", Context.MODE_PRIVATE);
-            if (gp.getBoolean("user_enable_federated_training", true) || gp.getBoolean("enable_user_metrics", true)) {
-                gp.edit().putBoolean("user_enable_federated_training", false).putBoolean("enable_user_metrics", false).apply();
+            // once per install: a user who turns them back on keeps their choice
+            if (!gp.getBoolean("lkb_privacy_defaults_done", false)) {
+                gp.edit().putBoolean("user_enable_federated_training", false).putBoolean("enable_user_metrics", false)
+                        .putBoolean("lkb_privacy_defaults_done", true).apply();
                 L.d("privacy: federated training + usage metrics off");
             }
         } catch (Throwable t) {
@@ -644,11 +655,12 @@ public final class Glass {
     }
 
     private static final int TAG_ORIG_COLOR = 0x6c6b0015;
-    private static final int TAG_LBL = 0x6c6b0016;   // key's labels carry our adaptive colour
+    private static final int TAG_LBL = 0x6c6b0016;
+    private static final int TAG_RETRY = 0x6c6b0017;   // key's labels carry our adaptive colour
 
     /** Wanted label colour, or 0 to leave Gboard's own (adaptive colour off / backdrop unknown). */
     private static int labelColor(Context c) {
-        if (!Prefs.b(c, Prefs.ADAPT_COLOR) || !Prefs.b(c, Prefs.GLASS_ON)) return 0;
+        if (!Prefs.b(c, Prefs.ADAPT_COLOR) || !Prefs.b(c, Prefs.GLASS_ON)) return 0;   // 0 = Gboard's own colours (restores)
         Boolean b = Tint.blackLabels();
         return b != null && b ? 0xff000000 : 0xffffffff;   // white until the first sample: clear glass is dark
     }
@@ -659,7 +671,7 @@ public final class Glass {
             Object o = root.getTag(TAG_KEYS);
             if (!(o instanceof ArrayList)) return;
             int col = labelColor(root.getContext());
-            for (Object k : (ArrayList<?>) o) paintLabels((View) k, col);
+            for (Object k : (ArrayList<?>) o) { paintLabels((View) k, col); ((View) k).setTag(TAG_LBL, col != 0 ? Boolean.TRUE : null); }
             root.invalidate();
         } catch (Throwable t) {
             L.e("recolor", t);
@@ -760,7 +772,13 @@ public final class Glass {
             L.d("---- tree of " + rootName + " ----");
             dump(root, 0);
         }
-        if (!Prefs.b(c, Prefs.GLASS_ON)) return;
+        if (!Prefs.b(c, Prefs.GLASS_ON)) {
+            // glass turned off: Gboard's own label colours back, no backdrop sampling
+            Tint.stop();
+            recolor(root);
+            return;
+        }
+        if (!Prefs.b(c, Prefs.ADAPT_COLOR)) Tint.stop();
         float dp = c.getResources().getDisplayMetrics().density;
         boolean honor = HonorGlass.available();
 
@@ -811,16 +829,16 @@ public final class Glass {
 
         // few key caps (emoji grid, toolbar panel) = the slab itself must carry the frost
         boolean panel = keys.size() < 14 || panelShowing;
-        lastPanel = panel;
+        if (root.getTag(TAG_POPUP_ROOT) == null) lastPanel = panel;
         if (root.getTag(TAG_POPUP_ROOT) == null) {     // adaptive tint follows the main keyboard only
             Tint.start(root);
-            if (!slab.isEmpty()) Tint.place(root, slab.top);
+
         }
         boolean ai = aiSeen || ramblerShowing() || Mic.listening();
-        headerFills(root, dark, dp);
+        try { headerFills(root, dark, dp); } catch (Throwable t) { L.e("header fills", t); }
         if (root.getTag(TAG_POPUP_ROOT) == null) {     // glow + chips live on the main keyboard only
-            AiGlow.update(root, slab, ai);
-            if (root.getTag(TAG_POPUP_ROOT) == null) Chips.attach(root);
+            try { AiGlow.update(root, slab, ai); } catch (Throwable t) { L.e("ai glow", t); }
+            try { Chips.attach(root); } catch (Throwable t) { L.e("chips", t); }
         }
         String sig = generation + ":" + dark + ":" + panel;
         if (DEBUG_TREES && dumpedRoots.size() < 60 && dumpedRoots.add("sig:" + treeSig)) {
@@ -836,8 +854,18 @@ public final class Glass {
                 RectF r = slab.isEmpty() ? null : new RectF(slab);
                 boolean body = HonorGlass.apply(root, panel ? HonorGlass.Kind.PANEL : HonorGlass.Kind.BODY, r, 28 * dp, dark, 0, 0, -1);
                 root.setTag(TAG_SIG + 1, new Rect(slab));
-                if (win && body) styled.put(root, sig);       // surface not ready: retry next pass
-                else root.postDelayed(new Runnable() { @Override public void run() { styled.remove(root); Object rs = root.getTag(TAG_SIG); if (rs instanceof Runnable) ((Runnable) rs).run(); } }, 120);
+                if (win && body) { styled.put(root, sig); root.setTag(TAG_RETRY, null); }
+                else {
+                    // surface not ready: retry, but one pending retry at a time and at most 8 in a row
+                    Object n = root.getTag(TAG_RETRY);
+                    int tries = n instanceof Integer ? (Integer) n : 0;
+                    if (tries < 8) {
+                        root.setTag(TAG_RETRY, tries + 1);
+                        root.postDelayed(new Runnable() { @Override public void run() { styled.remove(root); Object rs = root.getTag(TAG_SIG); if (rs instanceof Runnable) ((Runnable) rs).run(); } }, 120);
+                    } else {
+                        styled.put(root, sig);
+                    }
+                }
                 glassOutsideRoot(root, dark, panel, dp);
                 L.d("body glass slab=" + slab + " keys=" + keys.size());
             }
@@ -855,14 +883,14 @@ public final class Glass {
             if (!slab.isEmpty()) body.setSlab(slab);
         }
 
-        glassPills(dark, dp, sig);
-        glassTabs(root, dark);
-        if (HonorGlass.available()) for (ViewGroup t : tracks) attachSlider(t);
+        try { glassPills(dark, dp, sig); } catch (Throwable t) { L.e("pills", t); }
+        try { glassTabs(root, dark); } catch (Throwable t) { L.e("tabs", t); }
+        try { if (HonorGlass.available()) for (ViewGroup t : tracks) attachSlider(t); } catch (Throwable t) { L.e("slider", t); }
 
         try { clipUnderBar((ViewGroup) root, keys, panel); } catch (Throwable t) { L.e("clip under bar", t); }
 
         boolean keyGlass = Prefs.b(c, Prefs.KEY_GLASS);
-        Goo.setKeys(keys);
+        if (root.getTag(TAG_POPUP_ROOT) == null) Goo.setKeys(keys);   // a popup's keys must not replace the board's (liquid merge)
         for (View k : keys) {
             try { styleKey(k, honor && keyGlass, keyGlass, dark, dp, sig); } catch (Throwable t) { L.e("style key", t); }
             int lc = labelColor(c);
@@ -1202,6 +1230,7 @@ public final class Glass {
         styled.put(k, ksig);
         stripBackgrounds(k);
         if (!keyGlass) {
+            k.setTag(TAG_CAP, null);
             k.setBackground(new Probe(k, null, dp));
             return;
         }
@@ -1337,7 +1366,11 @@ public final class Glass {
     private static void stylePopup(View v) {
         if (v.getWidth() == 0) return;
         Context c = v.getContext();
-        boolean dark = dark(c);
+        if (!Prefs.b(c, Prefs.GLASS_ON) || !Prefs.b(c, Prefs.POPUP_GLASS)) return;
+        // popups float over the keys and the app: their glass follows the backdrop like the
+        // letters do (white app -> light popup + black letter), not Gboard's theme
+        Boolean bl = Prefs.b(c, Prefs.ADAPT_COLOR) ? Tint.blackLabels() : null;
+        boolean dark = bl != null ? !bl : dark(c);
         float dp = c.getResources().getDisplayMetrics().density;
         String sig = generation + ":" + dark + ":" + v.getWidth() + "x" + v.getHeight();
         if (sig.equals(styled.get(v))) return;
@@ -1384,6 +1417,7 @@ public final class Glass {
         for (int i = 0; i < bubble.getChildCount(); i++) {
             View ch = bubble.getChildAt(i);
             if (ch instanceof TextView || ch instanceof ImageView || ch instanceof ViewGroup && ((ViewGroup) ch).getChildCount() > 0) continue;
+            if (ch.getVisibility() != View.VISIBLE || ch.getWidth() == 0) continue;
             if (ch.getBackground() == null && ch.getTag(TAG_DONE + 3) == null) continue;
             ch.setBackground(null);
             ch.setTag(TAG_DONE + 3, Boolean.TRUE);
@@ -1531,12 +1565,20 @@ public final class Glass {
         }
     }
 
+    private static final java.util.HashMap<Integer, String> idNames = new java.util.HashMap<>();
+
     private static String idName(View v) {
+        int id = v.getId();
+        if (id == View.NO_ID) return "-";
+        String n = idNames.get(id);
+        if (n != null) return n;
         try {
-            return v.getId() == View.NO_ID ? "-" : v.getResources().getResourceEntryName(v.getId());
+            n = v.getResources().getResourceEntryName(id);
         } catch (Throwable t) {
-            return Integer.toHexString(v.getId());
+            n = Integer.toHexString(id);
         }
+        idNames.put(id, n);
+        return n;
     }
 
     // ---------------------------------------------------------------- press probe
@@ -1591,6 +1633,7 @@ public final class Glass {
                     : new PathInterpolator(0.3f, 1.35f, 0.6f, 1f));   // one soft overshoot, no snap-back
             anim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
                 @Override public void onAnimationUpdate(ValueAnimator a) {
+                    if (Goo.recentlyTouched(key)) { a.cancel(); return; }   // the finger spring took over
                     press = (Float) a.getAnimatedValue();
                     key.setScaleX(1f + 0.08f * amount * press);
                     key.setScaleY(1f - 0.1f * amount * press);
@@ -1770,6 +1813,7 @@ public final class Glass {
                     : new PathInterpolator(0.34f, 1.56f, 0.64f, 1f));
             anim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
                 @Override public void onAnimationUpdate(ValueAnimator a) {
+                    if (Goo.recentlyTouched(key)) { a.cancel(); return; }   // the finger spring took over
                     press = (Float) a.getAnimatedValue();
                     float sq = press;
                     key.setScaleX(1f + 0.06f * sq);

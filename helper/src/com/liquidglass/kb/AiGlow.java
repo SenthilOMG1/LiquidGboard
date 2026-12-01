@@ -50,6 +50,7 @@ final class AiGlow extends View {
 
     private final RuntimeShader shader;
     private static boolean failed;
+    private static int failures;
 
     private static boolean honorRender() {
         return HonorGlass.available();
@@ -75,7 +76,7 @@ final class AiGlow extends View {
         try {
             if (!(root instanceof FrameLayout)) return;
             if (instance == null) {
-                if (!aiActive || failed) return;
+                if (!aiActive || failed || android.os.Build.VERSION.SDK_INT < 33) return;   // RuntimeShader: API 33+
                 instance = new AiGlow(root.getContext());
                 FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1, Gravity.TOP);
                 ((FrameLayout) root).addView(instance, lp);
@@ -94,7 +95,7 @@ final class AiGlow extends View {
                     g.setLayoutParams(lp);
                 }
             }
-            g.bringToFront();
+            if (root instanceof ViewGroup && ((ViewGroup) root).indexOfChild(g) != ((ViewGroup) root).getChildCount() - 1) g.bringToFront();
             float want = aiActive ? 1f : 0f;
             if (want != g.target) {
                 g.target = want;
@@ -110,7 +111,7 @@ final class AiGlow extends View {
             // shown again while AI is still on: the loop stopped when the keyboard hid, restart it
             if (want > 0f && !g.ticking && g.isShown()) g.start();
         } catch (Throwable t) {
-            failed = true; // don't retry (and log) on every glass pass
+            failed = ++failures >= 3; // a transient failure may retry; a broken one stops after 3
             L.e("ai glow", t);
         }
     }
@@ -164,7 +165,7 @@ final class AiGlow extends View {
     private long lastEdgeNs;
 
     private void driveHonorEdge(long ns) {
-        if (ns - lastEdgeNs < 33_000_000L) return; // ~30 updates/s: each one rebuilds the slab material
+        if (ns - lastEdgeNs < 50_000_000L) return; // ~20 updates/s: each one rebuilds the slab material
         lastEdgeNs = ns;
         float hue = (t * 0.18f) % 1f;
         int rgb = android.graphics.Color.HSVToColor(new float[]{hue * 360f, 0.75f, 1f}) & 0xffffff;
