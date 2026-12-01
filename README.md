@@ -7,6 +7,8 @@ made of Honor MagicOS 11's real system liquid glass: every key is a lens that re
 behind it, presses swell and wobble under your finger like a drop of water, neighbouring keys
 melt into each other when you drag, and every touch is tuned on Honor's Magic Haptics engine.
 
+<p align="center"><img src="media/demo.gif" width="320" alt="LiquidGboard: liquid glass keys, emoji panel and accent picker"></p>
+
 > Unofficial and independent. Not affiliated with Google or Honor. This repository contains **no
 > Gboard code or APKs**: the patcher modifies a copy of Gboard you obtain yourself. See [NOTICE](NOTICE).
 
