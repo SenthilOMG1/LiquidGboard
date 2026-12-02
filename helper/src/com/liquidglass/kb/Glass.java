@@ -2818,7 +2818,8 @@ public final class Glass {
             if (cls.endsWith("AccessPointsPanel") && v.getHeight() > 0) panelShowing = true;
             // Rambler voice / AI Writing Tools (Jarvis) / Gboard's assistant glow on screen = AI active
             if (v.getWidth() > 0 && v.getHeight() > 0 && (cls.contains("Rambler") || cls.contains("Jarvis")
-                    || cls.endsWith("VoiceSolidPulsatingAnimationView") || cls.endsWith("AssistantP6GlowView"))) aiSeen = true;
+                    || cls.endsWith("VoiceSolidPulsatingAnimationView") || cls.endsWith("AssistantP6GlowView")
+                    || cls.endsWith("TranslateLanguageBar"))) aiSeen = true;     // Translate is an AI surface too
             Object vt = v.getTag();
             if (vt instanceof String && ((String) vt).contains("scrollable-expression-tab")) tabs.add(new WeakReference<>(v));
             String vid = idName(v);

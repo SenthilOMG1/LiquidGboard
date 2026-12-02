@@ -43,7 +43,10 @@ final class AiGlow extends View {
             "  float rim = exp(-inside / (3.0 * dp));\n" +
             "  float bloom = exp(-inside / (22.0 * dp)) * 0.55;\n" +
             "  float top = 1.0 + 0.35 * (1.0 - smoothstep(0.0, c.y, p.y));\n" +
-            "  float g = (rim + bloom) * shimmer * breathe * top * alpha;\n" +
+            // nothing outside the rounded shape: outside points counted as "on the rim" and lit the
+            // corners at full strength, which made the glow a square
+            "  float inShape = 1.0 - smoothstep(-0.75 * dp, 0.5 * dp, d);\n" +
+            "  float g = (rim + bloom) * shimmer * breathe * top * alpha * inShape;\n" +
             "  half3 col = hue(fract(ang / 6.28318 + t * 0.09));\n" +
             "  col = mix(col, half3(1.0), half(0.18 * rim));\n" +
             "  return half4(col * g, g);\n" +
@@ -116,11 +119,14 @@ final class AiGlow extends View {
             float want = aiActive ? 1f : 0f;
             if (want != g.target) {
                 g.target = want;
+                boolean voice = Mic.listening() || Glass.ramblerShowing();
+                g.voiceOn = aiActive && voice;
                 if (aiActive) {
-                    Haptics.voice(root.getContext(), true);
+                    if (voice) Haptics.voice(root.getContext(), true);
                     L.d("ai glow on");
                 } else {
-                    Haptics.voice(root.getContext(), false);
+                    if (g.voiceOn) Haptics.voice(root.getContext(), false);
+                    g.voiceOn = false;
                     L.d("ai glow off");
                 }
                 g.start();
@@ -136,22 +142,13 @@ final class AiGlow extends View {
 
     private float prog;   // linear fade progress; alpha is its eased value
     private java.lang.ref.WeakReference<View> kbRoot;
+    private boolean voiceOn;
 
     private View kb() {
         View r = kbRoot != null ? kbRoot.get() : null;
         return r != null ? r : getParent() instanceof View ? (View) getParent() : null;
     }
 
-    /** The screen's bottom corner radius (the glow follows the glass down into it). */
-    private float bottomRadius(float dp) {
-        try {
-            if (android.os.Build.VERSION.SDK_INT >= 31 && getDisplay() != null) {
-                android.view.RoundedCorner rc = getDisplay().getRoundedCorner(android.view.RoundedCorner.POSITION_BOTTOM_LEFT);
-                if (rc != null && rc.getRadius() > 0) return rc.getRadius();
-            }
-        } catch (Throwable ignored) {}
-        return 28 * dp;
-    }
 
     private void start() {
         if (ticking) return;
@@ -221,7 +218,7 @@ final class AiGlow extends View {
         shader.setFloatUniform("t", t);
         shader.setFloatUniform("dp", dp);
         shader.setFloatUniform("radius", 28 * dp);
-        shader.setFloatUniform("rbot", Math.min(bottomRadius(dp), Math.min(getWidth(), getHeight()) / 2f));
+        shader.setFloatUniform("rbot", Math.min(28 * dp, Math.min(getWidth(), getHeight()) / 2f));
         shader.setFloatUniform("alpha", alpha);
         c.drawRect(0, 0, getWidth(), getHeight(), paint);
     }
