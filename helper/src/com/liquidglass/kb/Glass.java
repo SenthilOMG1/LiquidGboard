@@ -482,6 +482,12 @@ public final class Glass {
             Window nw = imeWindow != null ? imeWindow.get() : null;
             long nb = android.os.SystemClock.uptimeMillis();
             if (nw == null || nb - navBarAt > 1000) { navBarAt = nb; navBarViews(root); }
+            else {
+                // Gboard re-paints the bottom on layout changes: catch it before this frame draws
+                View nf = imeNavFrame != null ? imeNavFrame.get() : null;
+                if (nw.getNavigationBarColor() != Color.TRANSPARENT) navBar(root);
+                else if (nf != null && HonorGlass.available() && !(nf.getBackground() instanceof StripDrawable)) navBarViews(root);
+            }
         }
         Drawable rb = root.getBackground();
         if (rb != null && !(rb instanceof BodyDrawable) && HonorGlass.available()) root.setBackground(null);
@@ -702,25 +708,24 @@ public final class Glass {
     }
 
     static void killPaddingFill(View root) {
-        if (root.getTag(TAG_DONE + 8) != null) return;
-        root.setTag(TAG_DONE + 8, Boolean.TRUE);
+        // re-checked on every call (at most ~1/s): Gboard may hand the view a fresh Paint
         int n = 0;
         try {
             for (Class<?> k = root.getClass(); k != null && k != android.widget.FrameLayout.class; k = k.getSuperclass()) {
                 for (java.lang.reflect.Field fl : k.getDeclaredFields()) {
                     if (fl.getType() != android.graphics.Paint.class || java.lang.reflect.Modifier.isStatic(fl.getModifiers())) continue;
                     fl.setAccessible(true);
-                    android.graphics.Paint p = (android.graphics.Paint) fl.get(root);
-                    if (p == null) continue;
-                    p.setXfermode(new android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.DST));
+                    android.graphics.Paint pt = (android.graphics.Paint) fl.get(root);
+                    if (pt == null || pt.getXfermode() != null) continue;
+                    pt.setXfermode(new android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.DST));
                     n++;
                 }
             }
-            root.invalidate();
+            if (n > 0) { root.invalidate(); L.d("gesture-bar fill disabled (" + n + " paint)"); }
+            root.setTag(TAG_DONE + 8, Boolean.TRUE);
         } catch (Throwable t) {
             L.e("padding fill", t);
         }
-        L.d("gesture-bar fill disabled (" + n + " paint)");
     }
 
     private static void clearFills(View v, int depth) {
@@ -2148,13 +2153,14 @@ public final class Glass {
         private final boolean dark;
         private final float dp;
         private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG), rim = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint l1 = new Paint(Paint.ANTI_ALIAS_FLAG), mk = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final android.graphics.Path path = new android.graphics.Path();
 
         StripDrawable(View host, boolean dark) {
             this.host = host;
             this.dark = dark;
             this.dp = host.getResources().getDisplayMetrics().density;
-            fill.setColor(dark ? 0x3a101217 : 0x55e9ecf2);
+            layers();
             rim.setStyle(Paint.Style.STROKE);
             rim.setStrokeCap(Paint.Cap.ROUND);
         }
@@ -2172,7 +2178,10 @@ public final class Glass {
             path.quadTo(b.right, b.bottom, b.right, b.bottom - R);
             path.lineTo(b.right, b.top);
             path.close();
-            c.drawPath(path, fill);
+            if (layersAt != Tint.lifted()) layers();
+            c.drawPath(path, fill);                                  // the glass recipe's layers, in its order
+            c.drawPath(path, l1);
+            c.drawPath(path, mk);
             // rim: down the left, round the bottom, up the right (no top edge: no seam)
             int ai = HonorGlass.aiEdgeColor;
             float in = 1.2f * dp;
@@ -2197,6 +2206,18 @@ public final class Glass {
                 rim.setStrokeWidth(1.2f * dp);
                 c.drawPath(path, rim);
             }
+        }
+
+        private boolean layersAt;
+
+        /** Same colour stack as the keyboard's BODY glass (milk / smoke, lighten / luminosity, mask). */
+        private void layers() {
+            layersAt = Tint.lifted();
+            int[] L = HonorGlass.bodyLayers(host.getContext(), dark);
+            fill.setColor(L[0]);
+            l1.setColor(L[1]);
+            l1.setBlendMode(L[2] == 1 ? android.graphics.BlendMode.LIGHTEN : android.graphics.BlendMode.LUMINOSITY);
+            mk.setColor(L[3]);
         }
 
         @Override public void setAlpha(int a) {}
