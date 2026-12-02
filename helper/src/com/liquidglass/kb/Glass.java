@@ -432,6 +432,12 @@ public final class Glass {
                 continue;
             }
             if (k instanceof ViewGroup && innerFill((ViewGroup) k)) { trace("strip " + idName(k)); stripBackgrounds(k); }
+            Object kw = k.getTag(TAG_WORD);
+            if (kw instanceof String && HonorGlass.available()) {      // suggestion changed: re-hug the new word
+                TextView lt = firstText(k);
+                String cur = lt != null && lt.getText() != null ? lt.getText().toString() : "";
+                if (!cur.equals(kw) && lt != null) candidatePill(k, lt, cur, dark(c), k.getResources().getDisplayMetrics().density);
+            }
             Object kc = k.getTag(TAG_CAP);
             if (kc instanceof RectF && k.getTag(TAG_HINT) != kc) placeHints(k, (RectF) kc, k.getResources().getDisplayMetrics().density);
             if (lc != 0 || k.getTag(TAG_LBL) != null) labelCheck(k, lc);
@@ -1704,14 +1710,7 @@ public final class Glass {
                 k.setBackground(new Probe(k, null, 0));
                 return;
             }
-            float tw = label.getPaint().measureText(word) + 36 * dp;
-            float w = Math.min(k.getWidth() - 8 * dp, Math.max(tw, 64 * dp));
-            float h = Math.max(8 * dp, Math.min(k.getHeight() - 20 * dp, 44 * dp));
-            RectF cap = new RectF((k.getWidth() - w) / 2f, (k.getHeight() - h) / 2f, (k.getWidth() + w) / 2f, (k.getHeight() + h) / 2f);
-            HonorGlass.apply(k, HonorGlass.Kind.KEY, cap, h / 2f, dark, 0, 0, -1);
-            k.setTag(TAG_CAP, cap);
-            k.setTag(TAG_CAP_R, h / 2f);
-            k.setBackground(new Probe(k, cap, h / 2f));
+            candidatePill(k, label, word, dark, dp);
             return;
         }
         if (honor && inHeader(k)) {
@@ -1772,6 +1771,26 @@ public final class Glass {
      * layout every time the key is styled.
      */
     private static final int TAG_HINT = 0x6c6b001b;
+    private static final int TAG_WORD = 0x6c6b001c;
+
+    /** Honor suggestion pill hugging its word (re-run from the frame guard when the word changes). */
+    private static void candidatePill(View k, TextView label, String word, boolean dark, float dp) {
+        k.setTag(TAG_WORD, word);
+        if (word.trim().isEmpty()) {
+            HonorGlass.clear(k);
+            k.setTag(TAG_CAP, null);
+            k.setBackground(new Probe(k, null, 0));
+            return;
+        }
+        float tw = label.getPaint().measureText(word) + 36 * dp;
+        float w = Math.min(k.getWidth() - 8 * dp, Math.max(tw, 64 * dp));
+        float h = Math.max(8 * dp, Math.min(k.getHeight() - 20 * dp, 44 * dp));
+        RectF cap = new RectF((k.getWidth() - w) / 2f, (k.getHeight() - h) / 2f, (k.getWidth() + w) / 2f, (k.getHeight() + h) / 2f);
+        HonorGlass.apply(k, HonorGlass.Kind.KEY, cap, h / 2f, dark, 0, 0, -1);
+        k.setTag(TAG_CAP, cap);
+        k.setTag(TAG_CAP_R, h / 2f);
+        k.setBackground(new Probe(k, cap, h / 2f));
+    }
     private static boolean hintLogged;
 
     private static void placeHints(View k, RectF cap, float dp) {
