@@ -52,6 +52,14 @@ public final class Haptics {
     private static long touchedAt;
 
     /** Called first thing in InputView.dispatchTouchEvent, before Gboard plays its haptic. */
+    /** Patched hook (new installs): Haptics first, then editing shortcuts may take the gesture. */
+    public static boolean touchConsume(View root, android.view.MotionEvent ev) {
+        boolean consumed = false;
+        try { consumed = Shortcuts.onTouch(root, ev); } catch (Throwable t) { L.e("shortcut touch", t); }
+        if (!consumed) touch(root, ev);
+        return consumed;
+    }
+
     public static void touch(View root, android.view.MotionEvent ev) {
         try {
             int a = ev.getActionMasked();
@@ -303,7 +311,7 @@ public final class Haptics {
     }
 
     /** Deepest visible SoftKeyView under (x, y), in root coordinates. */
-    private static View keyAt(View root, float x, float y) {
+    static View keyAt(View root, float x, float y) {
         return root instanceof android.view.ViewGroup ? find((android.view.ViewGroup) root, x, y) : null;
     }
 

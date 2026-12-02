@@ -403,9 +403,14 @@ public final class Patcher {
             log.line("[2] glass + touch hooks on the keyboard view");
             String iv = "Lcom/google/android/libraries/inputmethod/inputview/InputView;";
             s = get(iv);
-            Matcher dt = Pattern.compile("(\\.method public [^\\n]*dispatchTouchEvent\\(Landroid/view/MotionEvent;\\)Z\\n    \\.locals \\d+\\n)").matcher(s);
+            Matcher dt = Pattern.compile("(\\.method public [^\\n]*dispatchTouchEvent\\(Landroid/view/MotionEvent;\\)Z\\n    \\.locals (\\d+)\\n)").matcher(s);
             if (!dt.find()) die("InputView.dispatchTouchEvent");
-            s = s.substring(0, dt.end()) + "\n    invoke-static {p0, p1}, " + H + "->touch(Landroid/view/View;Landroid/view/MotionEvent;)V\n" + s.substring(dt.end());
+            String hook = Integer.parseInt(dt.group(2)) >= 1
+                    // editing shortcuts may take a gesture: then Gboard doesn't see it
+                    ? "\n    invoke-static {p0, p1}, " + H + "->touchConsume(Landroid/view/View;Landroid/view/MotionEvent;)Z\n\n    move-result v0\n\n"
+                      + "    if-eqz v0, :lkb_touch\n\n    const/4 v0, 0x1\n\n    return v0\n\n    :lkb_touch\n"
+                    : "\n    invoke-static {p0, p1}, " + H + "->touch(Landroid/view/View;Landroid/view/MotionEvent;)V\n";
+            s = s.substring(0, dt.end()) + hook + s.substring(dt.end());
             if (declares(s, "onAttachedToWindow()V")) die("InputView already declares onAttachedToWindow");
             put(iv, s + attachMethod(superOf(iv), "attach"));
 

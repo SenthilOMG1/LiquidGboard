@@ -184,6 +184,15 @@ public final class Glass {
     public static void ramblerWidget(final View w) {
         try {
             rambler = new WeakReference<>(w);
+            // before its very first frame: no flash of Gboard's own Rambler UI
+            w.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+                @Override public boolean onPreDraw() {
+                    if (w.getWidth() == 0) return true;
+                    w.getViewTreeObserver().removeOnPreDrawListener(this);
+                    try { ramblerPass(w); } catch (Throwable t) { L.e("rambler pass", t); }
+                    return true;
+                }
+            });
             android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper()); // runs even after detach
             h.post(new Runnable() { @Override public void run() { try { ramblerPass(w); } catch (Throwable t) { L.e("rambler pass", t); } } });
             h.postDelayed(new Runnable() { @Override public void run() { try { ramblerPass(w); } catch (Throwable t) { L.e("rambler pass", t); } } }, 250);
@@ -281,6 +290,36 @@ public final class Glass {
      * "Screenshot" chip...) paint their own solid pills. Turn every such pill into a glass pill; inside
      * an already glassed key just drop the paint.
      */
+    static boolean hideSpaceLabel;
+
+    /** Space bar without "English": the language name's text goes invisible (keeps its layout). */
+    private static void hideLabel(View k) {
+        if (!(k instanceof ViewGroup)) return;
+        ArrayList<View> all = new ArrayList<>();
+        collectAll((ViewGroup) k, all);
+        for (View v : all) if (v instanceof TextView && v.getAlpha() != 0f) v.setAlpha(0f);
+    }
+
+    /** A chip's visible pill: its content (icon, ✕, text) plus padding, not its whole inset view. */
+    private static RectF pillRect(View v, float dp) {
+        RectF full = new RectF(0, 0, v.getWidth(), v.getHeight());
+        if (!(v instanceof ViewGroup) || ((ViewGroup) v).getChildCount() == 0) return full;
+        Rect u = null, cr = new Rect();
+        ViewGroup g = (ViewGroup) v;
+        for (int i = 0; i < g.getChildCount(); i++) {
+            View ch = g.getChildAt(i);
+            if (ch.getVisibility() != View.VISIBLE || ch.getWidth() == 0) continue;
+            ch.getHitRect(cr);
+            if (u == null) u = new Rect(cr); else u.union(cr);
+        }
+        if (u == null) return full;
+        RectF r = new RectF(u.left - 8 * dp, u.top - 4 * dp, u.right + 8 * dp, u.bottom + 4 * dp);
+        float minH = 30 * dp;
+        if (r.height() < minH) { float cy = r.centerY(); r.top = cy - minH / 2f; r.bottom = cy + minH / 2f; }
+        r.intersect(full);
+        return r;
+    }
+
     private static void headerPills(View v, int rootW, boolean dark, float dp, boolean insideGlass) {
         if (v.getVisibility() != View.VISIBLE || v.getWidth() == 0 || v.getHeight() == 0) return;
         String cls = v.getClass().getName();
@@ -297,11 +336,11 @@ public final class Glass {
             if (loggedFills.size() < 60 && loggedFills.add(desc)) L.d("header pill " + desc + (insideGlass ? " (paint dropped)" : " -> glass"));
             v.setBackground(null);
             if (!insideGlass && HonorGlass.available()) {
-                RectF r = new RectF(0, 0, v.getWidth(), v.getHeight());
-                HonorGlass.apply(v, HonorGlass.Kind.KEY, r, v.getHeight() / 2f, dark, 0, 0, -1);
+                RectF r = pillRect(v, dp);
+                HonorGlass.apply(v, HonorGlass.Kind.KEY, r, r.height() / 2f, dark, 0, 0, -1);
                 v.setTag(TAG_CAP, r);
-                v.setTag(TAG_CAP_R, v.getHeight() / 2f);
-                v.setBackground(new Probe(v, r, v.getHeight() / 2f));
+                v.setTag(TAG_CAP_R, r.height() / 2f);
+                v.setBackground(new Probe(v, r, r.height() / 2f));
                 pillDone.put(v, v.getWidth() + "x" + v.getHeight() + dark + generation);
                 insideGlass = true;
             }
@@ -309,11 +348,11 @@ public final class Glass {
         if (bg instanceof Probe && pillDone.containsKey(v)) {
             String sig = v.getWidth() + "x" + v.getHeight() + dark + generation;
             if (!sig.equals(pillDone.get(v))) {                  // chip resized (new text): re-shape its glass
-                RectF r = new RectF(0, 0, v.getWidth(), v.getHeight());
-                HonorGlass.apply(v, HonorGlass.Kind.KEY, r, v.getHeight() / 2f, dark, 0, 0, -1);
+                RectF r = pillRect(v, dp);
+                HonorGlass.apply(v, HonorGlass.Kind.KEY, r, r.height() / 2f, dark, 0, 0, -1);
                 v.setTag(TAG_CAP, r);
-                v.setTag(TAG_CAP_R, v.getHeight() / 2f);
-                v.setBackground(new Probe(v, r, v.getHeight() / 2f));
+                v.setTag(TAG_CAP_R, r.height() / 2f);
+                v.setBackground(new Probe(v, r, r.height() / 2f));
                 pillDone.put(v, sig);
             }
         }
@@ -596,11 +635,8 @@ public final class Glass {
         clearFills(f, 0);
         if (HonorGlass.available() && f.getWidth() > 0 && f.getHeight() > 0) {
             boolean dark = dark(f.getContext());
-            String sig = generation + ":" + dark + ":" + f.getWidth() + "x" + f.getHeight();
-            boolean okNav;
-            HonorGlass.suppressEdge = true;
-            try { okNav = !sig.equals(f.getTag(TAG_HOLD + 1)) && HonorGlass.apply(f, HonorGlass.Kind.BODY, null, 0f, dark, 0, 0, -1); }
-            finally { HonorGlass.suppressEdge = false; }
+            String sig = generation + ":" + dark + ":" + f.getWidth() + "x" + f.getHeight() + ":" + HonorGlass.aiEdgeOn();
+            boolean okNav = !sig.equals(f.getTag(TAG_HOLD + 1)) && navStripGlass(f, dark);
             if (okNav) {
                 f.setTag(TAG_HOLD + 1, sig);
                 L.d("ime nav frame glass " + f.getWidth() + "x" + f.getHeight());
@@ -927,6 +963,17 @@ public final class Glass {
     }
 
     /** Re-apply only the body/panel glass (adaptive tint changed): no key restyle. */
+    /**
+     * The glass under the keyboard (behind the nav buttons): its shape reaches far above the view,
+     * where it is clipped, so no top rim is drawn: its side and bottom rims continue the keyboard's
+     * own, one U-shaped edge (and the Rambler / AI rainbow wraps around the bottom too).
+     */
+    static boolean navStripGlass(View f, boolean dark) {
+        float dp = f.getResources().getDisplayMetrics().density;
+        RectF shape = new RectF(0, -4000, f.getWidth(), f.getHeight());
+        return HonorGlass.apply(f, HonorGlass.Kind.BODY, shape, 28 * dp, dark, 0, 0, -1);
+    }
+
     static void refreshBody(View root) {
         try {
             if (!Prefs.b(root.getContext(), Prefs.GLASS_ON)) return;
@@ -934,7 +981,11 @@ public final class Glass {
             if (!(r instanceof Rect) || ((Rect) r).isEmpty()) return;
             float dp = root.getResources().getDisplayMetrics().density;
             boolean dark = dark(root.getContext());
-            HonorGlass.apply(root, lastPanel ? HonorGlass.Kind.PANEL : HonorGlass.Kind.BODY, new RectF((Rect) r), 28 * dp, dark, 0, 0, -1);
+            RectF body = new RectF((Rect) r);
+            body.bottom += 4000;                                  // bottom rim below the clip: the strip continues it
+            HonorGlass.apply(root, lastPanel ? HonorGlass.Kind.PANEL : HonorGlass.Kind.BODY, body, 28 * dp, dark, 0, 0, -1);
+            View f = imeNavFrame != null ? imeNavFrame.get() : null;
+            if (f != null && f.isAttachedToWindow() && f.getWidth() > 0) navStripGlass(f, dark);   // the rainbow runs round it too
         } catch (Throwable t) {
             L.e("tint refresh", t);
         }
@@ -1325,6 +1376,7 @@ public final class Glass {
             if (!sig.equals(styled.get(root)) || slabChanged(root, slab)) {
                 boolean win = HonorGlass.window(root, c, dark, panel, false, slab.isEmpty() ? null : new RectF(slab), 28 * dp);
                 RectF r = slab.isEmpty() ? null : new RectF(slab);
+                if (r != null) r.bottom += 4000;               // bottom rim below the clip: the strip below continues it
                 boolean body = HonorGlass.apply(root, panel ? HonorGlass.Kind.PANEL : HonorGlass.Kind.BODY, r, 28 * dp, dark, 0, 0, -1);
                 root.setTag(TAG_SIG + 1, new Rect(slab));
                 if (win && body) { styled.put(root, sig); root.setTag(TAG_RETRY, null); reveal(root); }
@@ -1365,6 +1417,7 @@ public final class Glass {
         try { clipUnderBar((ViewGroup) root, keys, panel); } catch (Throwable t) { L.e("clip under bar", t); }
 
         boolean keyGlass = Prefs.b(c, Prefs.KEY_GLASS);
+        hideSpaceLabel = Prefs.b(c, Prefs.HIDE_SPACE_LABEL);
         if (root.getTag(TAG_POPUP_ROOT) == null) {
             measureKeys(keys);
             measureRows(root, keys);
@@ -2400,6 +2453,7 @@ public final class Glass {
                 slab.union(r);
                 if (bg != null) v.setBackground(null);
             }
+            if (isKey && hideSpaceLabel && "space".equals(Haptics.kind(v))) hideLabel(v);
             if (isKey && isThemeButton(v)) {        // Theme menu removed: hide its toolbar / panel button
                 v.setVisibility(View.GONE);
                 continue;
@@ -2484,6 +2538,12 @@ public final class Glass {
      * finger) becomes a bright liquid lens that magnifies the letter it sits on.
      */
     private static void glassHighlights(ViewGroup bubble, boolean dark, float dp) {
+        // a single-key preview has no selection marker: its inner fill just goes (no glass inside glass)
+        int texts = 0;
+        ArrayList<View> all = new ArrayList<>();
+        collectAll(bubble, all);
+        for (View v : all) if (v instanceof TextView && ((TextView) v).getText() != null && ((TextView) v).getText().length() > 0) texts++;
+        boolean picker = texts >= 2;
         for (int i = 0; i < bubble.getChildCount(); i++) {
             View ch = bubble.getChildAt(i);
             if (ch instanceof TextView || ch instanceof ImageView || ch instanceof ViewGroup && ((ViewGroup) ch).getChildCount() > 0) continue;
@@ -2491,6 +2551,7 @@ public final class Glass {
             if (ch.getBackground() == null && ch.getTag(TAG_DONE + 3) == null) continue;
             ch.setBackground(null);
             ch.setTag(TAG_DONE + 3, Boolean.TRUE);
+            if (!picker) { HonorGlass.clear(ch); continue; }
             float r = Math.min(ch.getWidth(), ch.getHeight()) / 2f;
             HonorGlass.apply(ch, HonorGlass.Kind.HIGHLIGHT, null, r, dark, 0, 0, -1);
             L.d("highlight lens " + ch.getWidth() + "x" + ch.getHeight());

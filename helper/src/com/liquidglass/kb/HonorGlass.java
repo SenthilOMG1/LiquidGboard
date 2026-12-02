@@ -246,7 +246,8 @@ final class HonorGlass {
             // selection lens: a dark smoky lens on dark glass, so the white letter on it stays
             // readable even when it magnifies a white app behind
             if (kind == Kind.HIGHLIGHT) maskColor = dark ? 0x58101318 : 0x24000000;
-            else if (kind == Kind.PICKER) maskColor = dark ? 0x30101318 : 0x40ffffff; // smoky, so white accents read over keys
+            else if (kind == Kind.PICKER) maskColor = dark ? 0x9c101318 : 0xb8f4f5f8; // dense smoke: the keys underneath dissolve
+            else if (kind == Kind.POPUP) maskColor = dark ? 0x8c101318 : 0xb0f4f5f8;  // key preview: no letters read through
             else if (kind == Kind.ACCENT) maskColor = (0x50 << 24) | (accent(c) & 0xffffff); // lightly tinted glass, not a solid pill
             else if (kind == Kind.KEY && dark) maskColor = (Tint.keyLift() << 24) | 0xffffff; // lifted dark key: a step above the slab
             g.setMaskColor(maskColor);
@@ -281,6 +282,10 @@ final class HonorGlass {
 
     /** Set around an apply() for glass that continues another piece: no edge light (no seam line). */
     static volatile boolean suppressEdge;
+
+    static boolean aiEdgeOn() {
+        return aiEdgeColor != 0;
+    }
 
     static void clear(View v) {
         try {

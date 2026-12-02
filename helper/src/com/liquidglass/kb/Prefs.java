@@ -36,6 +36,8 @@ public final class Prefs {
     public static final String BT_MIC = "hid_bt_mic";
     public static final String CLOSE_PROACTIVE = "hid_close_proactive";
     public static final String SPLIT = "hid_split";
+    public static final String HIDE_SPACE_LABEL = "hide_space_label";
+    public static final String EDIT_SHORTCUTS = "edit_shortcuts";   // slide from the globe key to A/Z/X/C/V   // no "English" on the space bar
     public static final String CLIP_HISTORY = "hid_clip_history";   // Gboard's hidden "Keep clipboard history for" setting
 
     // Haptics
@@ -141,7 +143,7 @@ public final class Prefs {
     }
 
     static boolean defBool(String k) {
-        if (AI_ALL_LANGS.equals(k) || SPLIT.equals(k) || UNIVERSAL.equals(k)) return false;
+        if (AI_ALL_LANGS.equals(k) || SPLIT.equals(k) || UNIVERSAL.equals(k) || HIDE_SPACE_LABEL.equals(k)) return false;
         return true;
     }
 }

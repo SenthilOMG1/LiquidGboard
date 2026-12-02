@@ -125,6 +125,8 @@ public class SettingsActivity extends Activity {
         if (HonorGlass.available()) toggle(g, Prefs.ADAPT_COLOR, "Adaptive key labels", "Letters turn black over bright apps and white over dark ones; the glass stays clear");
         if (HonorGlass.available()) toggle(g, Prefs.WINDOW_BLUR, "Window blur", "A real blur behind the whole keyboard, shaped to the glass");
         toggle(g, Prefs.SWIPE_DISMISS, "Swipe down to hide", "Swipe down on the suggestion bar to put the keyboard away");
+        toggle(g, Prefs.EDIT_SHORTCUTS, "Editing shortcuts", "Press the globe key and slide to A (select all), Z (undo), X (cut), C (copy) or V (paste)");
+        toggle(g, Prefs.HIDE_SPACE_LABEL, "Clean space bar", "Hide the language name (\"English\") on the space bar");
         if (HonorGlass.available() || Prefs.b(this, Prefs.UNIVERSAL)) {
             toggle(g, Prefs.UNIVERSAL, "Preview universal glass", "See LiquidGboard the way phones without MagicOS 11 do (vivo, OPPO, Samsung, Pixel). Restart the keyboard after switching");
         }
