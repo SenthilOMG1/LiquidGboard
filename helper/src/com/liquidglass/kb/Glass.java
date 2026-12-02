@@ -1365,6 +1365,7 @@ public final class Glass {
         boolean keyGlass = Prefs.b(c, Prefs.KEY_GLASS);
         if (root.getTag(TAG_POPUP_ROOT) == null) {
             measureKeys(keys);
+            measureRows(root, keys);
             if (!hintsOn && detectHints(keys)) { hintsOn = true; L.d("symbol hints on: tighter key corners"); }
         }
         final String ksigBase = sig + (hintsOn ? ":hints" : "");
@@ -2166,6 +2167,35 @@ public final class Glass {
         return new RectF(pos.left + minX, pos.top + minY, pos.left + maxX + 1, pos.top + maxY + 1);
     }
 
+    /** Shared vertical label centre per keyboard row (median), so every cap in a row sits level. */
+    private static final WeakHashMap<View, Float> ROW_CY = new WeakHashMap<>();
+
+    private static void measureRows(View root, ArrayList<View> keys) {
+        ROW_CY.clear();
+        java.util.HashMap<String, ArrayList<View>> rows = new java.util.HashMap<>();
+        int[] p = new int[2];
+        for (View k : keys) {
+            if (k.getHeight() == 0 || isCandidate(k)) continue;
+            k.getLocationInWindow(p);
+            String key = (p[1] / 12) + ":" + (k.getHeight() / 6);          // same top band, same height
+            ArrayList<View> l = rows.get(key);
+            if (l == null) rows.put(key, l = new ArrayList<>());
+            l.add(k);
+        }
+        for (ArrayList<View> row : rows.values()) {
+            if (row.size() < 2) continue;
+            ArrayList<Float> cys = new ArrayList<>();
+            for (View k : row) {
+                float[] c = labelCentre(k);
+                if (c != null && c[1] > 0 && c[1] < k.getHeight()) cys.add(c[1]);
+            }
+            if (cys.size() < 2) continue;
+            java.util.Collections.sort(cys);
+            float med = cys.get(cys.size() / 2);
+            for (View k : row) ROW_CY.put(k, med);
+        }
+    }
+
     /** Typical letter-key width of the current layout (median), 0 unknown: edge keys use it. */
     private static float stdKeyW;
 
@@ -2193,6 +2223,8 @@ public final class Glass {
         RectF r = new RectF(ix, iy, w - ix, h - iy);
         try {
             float[] c = labelCentre(k);
+            Float rowCy = ROW_CY.get(k);
+            if (rowCy != null) c = new float[]{c != null ? c[0] : w / 2f, rowCy};   // level with the rest of its row
             if (c == null) return r;
             // vertical: same cap height, centred on the label, kept inside the key
             float half = r.height() / 2f, cy = c[1];
