@@ -112,9 +112,8 @@ final class Tint {
     private static void stop(boolean reset) {
         if (reset) {
             blackLabels = null;       // the next app decides from its first sample, not a stale state
-            pendingSince = 0;
-            nRing = 0;
             value = -1f;
+            settle();
             lifted = false;
         }
         if (!started) return;
@@ -125,57 +124,101 @@ final class Tint {
         pickView = null;
     }
 
-    private static long pendingSince, liftSince, lastFlipAt;
-    private static final float[] ring = new float[5];
-    private static int nRing, iRing;
+    private static long liftSince;
 
     /**
-     * Median of the last 5 samples (~0.4 s): a spike behind one key (a cursor, a suggestion strip
-     * redrawing, a video flash) never reaches the labels, while a real change shows in ~3 samples.
-     * Then hysteresis (black > 0.54, white < 0.40 once decided) and at most one flip per 0.9 s.
-     * (Was: an eased value that one 2-sample spike could flip: 7 flips in 35 s on a ChatGPT page.)
+     * Honor's own recipe (SystemUI uikit.transparency GrayscaleUpdateListener + ColorModeAnimator):
+     * every sample decides at once against a wide hysteresis band, no median, no hold, no lockout;
+     * the colour then glides there on a critically damped spring (stiffness 157.9, damping 25.1),
+     * re-aimed mid-glide if the backdrop flips back. A one-sample spike only tints the labels a
+     * few percent toward grey and back; a real change starts moving within one sample.
+     * Band: Honor's width (18 points), centred where our key-backdrop sampling was calibrated.
      */
+    private static final float WHITE_BELOW = 0.38f, BLACK_ABOVE = 0.56f;
+    private static final float STIFFNESS = 157.9f, DAMPING = 25.1f;
+    /** 0 = white labels, 1 = black: animated toward the decision. */
+    private static float mix, vel;
+    private static boolean animating;
+    private static java.lang.ref.WeakReference<View> animRoot;
+
+    /** The label colour right now (mid-glide greys included), or 0 before the first decision. */
+    static int labelArgb() {
+        if (blackLabels == null) return 0;
+        int c = Math.round(255f * (1f - Math.max(0f, Math.min(1f, mix))));
+        return 0xff000000 | (c << 16) | (c << 8) | c;
+    }
+
     private static void onValue(View root, float v) {
-        ring[iRing] = v;
-        iRing = (iRing + 1) % ring.length;
-        if (nRing < ring.length) nRing++;
-        float[] s = java.util.Arrays.copyOf(ring, nRing);
-        if (nRing < ring.length) for (int i = 0; i < nRing; i++) s[i] = ring[(iRing - nRing + i + ring.length) % ring.length];
-        java.util.Arrays.sort(s);
-        float med = s[nRing / 2];
-        value = med;
+        value = v;
         long now = android.os.SystemClock.uptimeMillis();
         boolean typing = now - Haptics.lastTouchAt() < 700 || Haptics.fingerDown();
-        Boolean want = blackLabels == null ? Boolean.valueOf(med > 0.47f)
-                : blackLabels ? Boolean.valueOf(med > 0.40f) : Boolean.valueOf(med > 0.54f);
-        if (blackLabels != null && !want.equals(blackLabels)) {
-            if (pendingSince == 0) pendingSince = now;
-            boolean extreme = med > 0.66f || med < 0.30f;          // clearly bright / dark: right away
-            long hold = extreme ? 100 : typing ? 450 : 220;
-            if (now - pendingSince < hold || now - lastFlipAt < 900) want = blackLabels;
-        } else {
-            pendingSince = 0;
+        Boolean want = blackLabels == null ? Boolean.valueOf(v > (WHITE_BELOW + BLACK_ABOVE) / 2f)
+                : v >= BLACK_ABOVE ? Boolean.TRUE : v <= WHITE_BELOW ? Boolean.FALSE : blackLabels;
+        if (blackLabels == null) {
+            blackLabels = want;                       // first sample: no glide from nothing
+            mix = want ? 1f : 0f; vel = 0f;
+            L.d("labels -> " + (want ? "black" : "white") + " value=" + String.format("%.2f", v));
+            Glass.recolor(root);
+        } else if (!want.equals(blackLabels)) {
+            blackLabels = want;
+            L.d("labels -> " + (want ? "black" : "white") + " value=" + String.format("%.2f", v));
+            glide(root);
         }
-        boolean liftWant = lifted ? med < 0.18f : med < 0.10f;
+        // frosted lift over near-black restyles the glass (not just colours): keep its own hysteresis + hold
+        boolean liftWant = lifted ? v < 0.18f : v < 0.10f;
         if (liftWant != lifted) {
             if (liftSince == 0) liftSince = now;
             if (now - liftSince < (typing ? 400 : 180)) liftWant = lifted;
         } else {
             liftSince = 0;
         }
-        if (!want.equals(blackLabels)) {
-            lastFlipAt = now;
-            pendingSince = 0;
-            blackLabels = want;
-            L.d("labels -> " + (want ? "black" : "white") + " median=" + String.format("%.2f", med));
-            Glass.recolor(root);
-        }
-        // frosted lift over near-black, with hysteresis (on < 0.10, off > 0.18) so it never flickers
         if (liftWant != lifted) {
             liftSince = 0;
             lifted = liftWant;
-            L.d("frosted lift " + (liftWant ? "on" : "off") + " median=" + String.format("%.2f", med));
+            L.d("frosted lift " + (liftWant ? "on" : "off") + " value=" + String.format("%.2f", v));
             Glass.contrastChanged(root);     // restyle slab + keys with the new recipe
         }
+    }
+
+    private static long lastFrameNs;
+
+    private static void glide(View root) {
+        animRoot = new java.lang.ref.WeakReference<>(root);
+        if (animating) return;                       // already gliding: the spring just re-aims
+        animating = true;
+        lastFrameNs = 0;
+        android.view.Choreographer.getInstance().postFrameCallback(FRAME);
+    }
+
+    private static final android.view.Choreographer.FrameCallback FRAME = new android.view.Choreographer.FrameCallback() {
+        @Override public void doFrame(long ns) {
+            try {
+                View root = animRoot != null ? animRoot.get() : null;
+                if (root == null || blackLabels == null || !root.isAttachedToWindow()) { settle(); return; }
+                float dt = lastFrameNs == 0 ? 1f / 120f : Math.min(0.05f, (ns - lastFrameNs) / 1e9f);
+                lastFrameNs = ns;
+                float target = blackLabels ? 1f : 0f;
+                for (float rem = dt; rem > 0f; rem -= 0.004f) {     // small steps: stable spring
+                    float h = Math.min(0.004f, rem);
+                    float acc = -STIFFNESS * (mix - target) - DAMPING * vel;
+                    vel += acc * h;
+                    mix += vel * h;
+                }
+                boolean done = Math.abs(mix - target) < 0.004f && Math.abs(vel) < 0.05f;
+                if (done) { mix = target; vel = 0f; }
+                Glass.recolor(root);
+                if (done) { animating = false; return; }
+                android.view.Choreographer.getInstance().postFrameCallback(this);
+            } catch (Throwable t) {
+                L.e("label glide", t);
+                settle();
+            }
+        }
+    };
+
+    private static void settle() {
+        animating = false;
+        if (blackLabels != null) mix = blackLabels ? 1f : 0f;
+        vel = 0f;
     }
 }
