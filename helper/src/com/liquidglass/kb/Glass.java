@@ -90,6 +90,10 @@ public final class Glass {
                         if (root.getTag(TAG_POPUP_ROOT) == null) Universal.light(root.getContext(), vis == View.VISIBLE);
                         if (!HonorGlass.available()) universalWindow(root, vis == View.VISIBLE);
                         if (vis != View.VISIBLE) return;
+                        if (root.getTag(TAG_POPUP_ROOT) == null) {
+                            navBar(root);                                   // window bar colour: once per show
+                            root.postDelayed(new Runnable() { @Override public void run() { navBar(root); } }, 300);
+                        }
                         if (root.getTag(TAG_POPUP_ROOT) == null) Chips.attach(root);
                         // the window surface (and with it the window blur layer) is recreated on
                         // every show: force a full glass pass now and twice more as it settles
@@ -387,9 +391,13 @@ public final class Glass {
             // every frame: Gboard repaints the bar colour on each layout switch (letters <-> numbers),
             // a throttled check let it show for a few frames = flicker. The colour check is a field read.
             clearBottomFills(root, root, 0, root.getHeight() * 0.6f, 64 * root.getResources().getDisplayMetrics().density);
+            // window attributes are NOT re-written per frame: Gboard re-applies its bar colour on every
+            // layout and each window write re-laid out the keyboard: a ping-pong that made Gboard's
+            // resize overlay jump. The strip itself is handled at view level (padding paint, spacer,
+            // nav frame glass); the window colour is set on show only.
             Window nw = imeWindow != null ? imeWindow.get() : null;
             long nb = android.os.SystemClock.uptimeMillis();
-            if (nw == null || nw.getNavigationBarColor() != Color.TRANSPARENT || nb - navBarAt > 250) { navBarAt = nb; navBar(root); }
+            if (nw == null || nb - navBarAt > 1000) { navBarAt = nb; navBarViews(root); }
         }
         Drawable rb = root.getBackground();
         if (rb != null && !(rb instanceof BodyDrawable) && HonorGlass.available()) root.setBackground(null);
@@ -625,6 +633,22 @@ public final class Glass {
         }
     }
 
+    /** View-level part of the seamless bar (no window writes): safe every frame. */
+    static void navBarViews(View root) {
+        try {
+            Window w = imeWindow != null ? imeWindow.get() : null;
+            if (w == null) { navBar(root); return; }
+            if (w.getDecorView() != root.getRootView()) return;
+            clearImeNavFrame(w.getDecorView());
+            if (root.getClass().getName().endsWith(".InputView")) killPaddingFill(root);
+        } catch (Throwable t) {
+            L.e("nav bar views", t);
+        }
+    }
+
+    private static int navWrites;
+    private static long navWritesAt;
+
     static void navBar(View root) {
         try {
             Window w = imeWindow != null ? imeWindow.get() : null;
@@ -646,7 +670,12 @@ public final class Glass {
             if (root.getClass().getName().endsWith(".InputView")) killPaddingFill(root);
             if ((w.getAttributes().flags & WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS) == 0)
                 w.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
-            if (w.getNavigationBarColor() != Color.TRANSPARENT) w.setNavigationBarColor(Color.TRANSPARENT);
+            if (w.getNavigationBarColor() != Color.TRANSPARENT) {
+                w.setNavigationBarColor(Color.TRANSPARENT);
+                long now = android.os.SystemClock.uptimeMillis();
+                navWrites++;
+                if (now - navWritesAt > 2000) { L.d("nav bar colour re-set x" + navWrites); navWrites = 0; navWritesAt = now; }
+            }
             if (w.getNavigationBarDividerColor() != Color.TRANSPARENT) w.setNavigationBarDividerColor(Color.TRANSPARENT);
             if (w.isNavigationBarContrastEnforced()) w.setNavigationBarContrastEnforced(false);
             android.view.WindowInsetsController ic = w.getInsetsController();
