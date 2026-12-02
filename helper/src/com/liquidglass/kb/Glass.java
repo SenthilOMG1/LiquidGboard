@@ -372,12 +372,13 @@ public final class Glass {
                 v.setTag(TAG_CAP, r);
                 v.setTag(TAG_CAP_R, r.height() / 2f);
                 v.setBackground(new Probe(v, r, r.height() / 2f));
-                pillDone.put(v, v.getWidth() + "x" + v.getHeight() + dark + generation);
+                pillDone.put(v, v.getWidth() + "x" + v.getHeight() + dark + generation + r.toShortString());
                 insideGlass = true;
             }
         }
         if (bg instanceof Probe && pillDone.containsKey(v)) {
-            String sig = v.getWidth() + "x" + v.getHeight() + dark + generation;
+            // re-hug when the chip's content moves too (the ✕ or thumbnail laid out later), not only on resize
+            String sig = v.getWidth() + "x" + v.getHeight() + dark + generation + pillRect(v, dp).toShortString();
             if (!sig.equals(pillDone.get(v))) {                  // chip resized (new text): re-shape its glass
                 RectF r = pillRect(v, dp);
                 HonorGlass.apply(v, HonorGlass.Kind.KEY, r, r.height() / 2f, dark, 0, 0, -1);
