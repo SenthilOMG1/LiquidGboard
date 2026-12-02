@@ -433,6 +433,16 @@ public final class Glass {
                 continue;
             }
             if (k instanceof ViewGroup && innerFill((ViewGroup) k)) { trace("strip " + idName(k)); stripBackgrounds(k); }
+            Object ls = k.getTag(TAG_LBLOBJ);
+            if (ls != null && k.getTag(TAG_CAP) != null) {
+                TextView mt = mainText(k);
+                Object now = mt != null ? mt.getText() : null;
+                if (now != ls && (now == null || !now.toString().equals(ls.toString()))) {
+                    styled.remove(k);                       // new label at the same key size: re-centre its cap
+                    k.setTag(TAG_LBLOBJ, null);
+                    relabel = true;
+                }
+            }
             Object kw = k.getTag(TAG_WORD);
             if (kw instanceof String && HonorGlass.available() && Prefs.b(c, Prefs.KEY_GLASS)) {      // suggestion changed: re-hug the new word
                 TextView lt = firstText(k);
@@ -442,6 +452,11 @@ public final class Glass {
             Object kc = k.getTag(TAG_CAP);
             if (kc instanceof RectF && !hintCurrent(k, (RectF) kc)) placeHints(k, (RectF) kc, k.getResources().getDisplayMetrics().density);
             if (lc != 0 || k.getTag(TAG_LBL) != null) labelCheck(k, lc);
+        }
+        if (relabel) {
+            relabel = false;
+            root.removeCallbacks(restyle);
+            root.post(restyle);
         }
         if (lost) {
             long now = android.os.SystemClock.uptimeMillis();
@@ -454,6 +469,8 @@ public final class Glass {
     }
 
     private static String lostWhat;
+    private static boolean relabel;
+    private static final int TAG_LBLOBJ = 0x6c6b001f;
     private static int traceN;
     private static long traceAt;
     private static final java.util.HashMap<String, Integer> traceWhy = new java.util.HashMap<>();
@@ -581,7 +598,11 @@ public final class Glass {
         if (HonorGlass.available() && f.getWidth() > 0 && f.getHeight() > 0) {
             boolean dark = dark(f.getContext());
             String sig = generation + ":" + dark + ":" + f.getWidth() + "x" + f.getHeight();
-            if (!sig.equals(f.getTag(TAG_HOLD + 1)) && HonorGlass.apply(f, HonorGlass.Kind.BODY, null, 0f, dark, 0, 0, -1)) {
+            boolean okNav;
+            HonorGlass.suppressEdge = true;
+            try { okNav = !sig.equals(f.getTag(TAG_HOLD + 1)) && HonorGlass.apply(f, HonorGlass.Kind.BODY, null, 0f, dark, 0, 0, -1); }
+            finally { HonorGlass.suppressEdge = false; }
+            if (okNav) {
                 f.setTag(TAG_HOLD + 1, sig);
                 L.d("ime nav frame glass " + f.getWidth() + "x" + f.getHeight());
             }
@@ -1371,7 +1392,7 @@ public final class Glass {
             content.set(hr);
         }
         if (!content.isEmpty() && root.getHeight() - content.top < screenH * 0.85f) {
-            slab.set(0, Math.max(0, content.top - (int) (10 * dp)), root.getWidth(), root.getHeight());
+            slab.set(0, Math.max(0, content.top), root.getWidth(), root.getHeight());   // no overhang above the keyboard
         } else if (!slab.isEmpty()) {
             slab.bottom = Math.max(slab.bottom, root.getHeight());
             if (slab.height() > screenH * 0.6f) slab.setEmpty();
@@ -1829,6 +1850,7 @@ public final class Glass {
         String ksig = sig + ":" + k.getWidth() + "x" + k.getHeight() + ":" + honor + (cand ? ":" + word : "");
         if (ksig.equals(styled.get(k)) && (k.getBackground() instanceof Probe || k.getBackground() instanceof KeyDrawable)) return;
         styled.put(k, ksig);
+        { TextView mt0 = mainText(k); k.setTag(TAG_LBLOBJ, mt0 != null && mt0.getText() != null ? mt0.getText().toString() : null); }
         stripBackgrounds(k);
         if (!keyGlass) {
             if (HonorGlass.available()) HonorGlass.clear(k);
