@@ -72,8 +72,8 @@ public final class Haptics {
                     || a == android.view.MotionEvent.ACTION_POINTER_DOWN || a == android.view.MotionEvent.ACTION_POINTER_UP) swipeArmed = false;   // one finger only
             if (a == android.view.MotionEvent.ACTION_DOWN || a == android.view.MotionEvent.ACTION_POINTER_DOWN) {
                 View k = keyAt(root, ev.getX(idx), ev.getY(idx));
-                touchedKey = k;
-                touchedAt = SystemClock.uptimeMillis();
+                long now = SystemClock.uptimeMillis();
+                if (k != null || a == android.view.MotionEvent.ACTION_DOWN) { touchedKey = k; touchedAt = now; }
                 if (a == android.view.MotionEvent.ACTION_DOWN) {
                     // a new gesture: anything left from a lost UP is stale (watchdog / isHeld rely on this)
                     for (int i = 0; i < downKey.size(); i++) {         // release keys whose UP never came
@@ -87,8 +87,8 @@ public final class Haptics {
                 if (prev != null && prev != k) Goo.up(prev);   // pointer id reused without an UP
                 downKey.put(id, k);
                 if (k != null) Goo.down(root, k, ev.getX(idx), ev.getY(idx));
-                if (isDelete(k)) deleteDownAt = touchedAt;   // a second finger on a letter must not stop held-delete ticks
-                downAt.put(id, new float[]{ev.getX(idx), ev.getY(idx), touchedAt});
+                if (isDelete(k)) deleteDownAt = now;   // a second finger on a letter must not stop held-delete ticks
+                downAt.put(id, new float[]{ev.getX(idx), ev.getY(idx), now});
             } else if (a == android.view.MotionEvent.ACTION_UP || a == android.view.MotionEvent.ACTION_POINTER_UP) {
                 View k = downKey.get(id);
                 if (k != null) Goo.up(k);
@@ -573,6 +573,7 @@ public final class Haptics {
             case ENTER: if (!Prefs.b(c, Prefs.HAPTIC_ENTER)) return true; break;
             default:
         }
+        if (k == Kind.REPEAT) return true;   // held delete = slider ticks from selection(), every style
         if (style == 0) {
             // Exactly what Honor's own keyboards play; intensity follows the system keyboard
             // vibration setting (driver KEYBOARD category).

@@ -201,7 +201,7 @@ final class Chips {
                 Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         // float in the middle of the toolbar row (top of the glass slab + half the header)
         Object slab = host.getTag(0x6c6b0002 + 1);
-        int top = slab instanceof Rect && !((Rect) slab).isEmpty() ? ((Rect) slab).top + (int) (10 * dp) : host.getHeight() - (int) (300 * dp);
+        int top = slab instanceof Rect && !((Rect) slab).isEmpty() ? ((Rect) slab).top + (int) (10 * dp) : Math.max(0, host.getHeight() - (int) (300 * dp));
         lp.topMargin = top + Math.max(0, ((int) (48 * dp) - h) / 2);
         v.setLayoutParams(lp);
         v.setElevation(6 * dp);
