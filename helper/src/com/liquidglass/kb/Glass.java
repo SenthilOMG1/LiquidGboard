@@ -1799,11 +1799,13 @@ public final class Glass {
         android.text.Layout lay = t.getLayout();
         t.getDrawingRect(tmp);
         k.offsetDescendantRectToMyCoords(t, tmp);
-        float x0 = tmp.left + t.getTotalPaddingLeft() + lay.getLineLeft(0) - t.getScrollX();
-        float x1 = tmp.left + t.getTotalPaddingLeft() + lay.getLineRight(0) - t.getScrollX();
+        float ox = tmp.left + t.getTotalPaddingLeft() + lay.getLineLeft(0) - t.getScrollX();
         float base = tmp.top + t.getTotalPaddingTop() + lay.getLineBaseline(0) - t.getScrollY();
-        float size = t.getTextSize();
-        return new RectF(x0, base - size * 0.74f, x1, base + size * 0.05f);
+        CharSequence s = t.getText();
+        int end = lay.getLineEnd(0);
+        Rect ink = new Rect();
+        t.getPaint().getTextBounds(s.toString(), 0, Math.max(1, Math.min(end, s.length())), ink);   // real glyph ink
+        return new RectF(ox + ink.left, base + ink.top, ox + ink.right, base + ink.bottom);
     }
 
     private static void placeHints(View k, RectF cap, float dp) {
@@ -1826,27 +1828,26 @@ public final class Glass {
                 if (lay == null) { pending = true; continue; }        // not laid out yet: the guard retries
                 t.getDrawingRect(vr);
                 ((ViewGroup) k).offsetDescendantRectToMyCoords(t, vr);   // layout position, translation excluded
-                float x0 = vr.left + t.getTotalPaddingLeft() + lay.getLineLeft(0) - t.getScrollX();
-                float x1 = vr.left + t.getTotalPaddingLeft() + lay.getLineRight(0) - t.getScrollX();
-                float base = vr.top + t.getTotalPaddingTop() + lay.getLineBaseline(0) - t.getScrollY();
-                float size = t.getTextSize();
-                float top = base - size * 0.78f, bottom = base + size * 0.12f;
-                float dx = 0, dy = 0;
-                if (x1 > cap.right - m) dx = (cap.right - m) - x1;
-                if (x0 + dx < cap.left + m) dx = (cap.left + m) - x0;
-                if (top < cap.top + mt) dy = (cap.top + mt) - top;
-                if (bottom + dy > cap.bottom - m) dy = (cap.bottom - m) - bottom;
-                // never on top of the letter: back toward the corner first, then a little smaller
+                RectF ink = glyphBox((ViewGroup) k, t, vr);   // vr = this hint's layout rect afterwards
+                if (ink == null) continue;
+                float x0 = ink.left, x1 = ink.right, top = ink.top, bottom = ink.bottom;
+                // same spot on every key: the top-right corner of its glass cap, clear of the curve
+                float dx = (cap.right - m) - x1;
+                float dy = (cap.top + mt) - top;
                 float scale = 1f;
-                RectF hb = new RectF(x0 + dx, top + dy, x1 + dx, bottom + dy);
-                if (mainBox != null && RectF.intersects(hb, mainBox)) {
-                    float edge = 1.5f * dp;
-                    dx = (cap.right - edge) - x1;
-                    dy = (cap.top + edge) - top;
-                    hb.set(x0 + dx, top + dy, x1 + dx, bottom + dy);
-                    if (RectF.intersects(hb, mainBox)) scale = 0.78f;
+                if (mainBox != null) {
+                    RectF hb = new RectF(x0 + dx, top + dy, x1 + dx, bottom + dy);
+                    RectF mb = new RectF(mainBox);
+                    mb.inset(-1.5f * dp, -1.5f * dp);
+                    if (RectF.intersects(hb, mb)) {
+                        float edge = 1.5f * dp;                     // tighter into the corner first
+                        dx = (cap.right - edge - 0.18f * rad) - x1;
+                        dy = (cap.top + edge + 0.12f * rad) - top;
+                        hb.set(x0 + dx, top + dy, x1 + dx, bottom + dy);
+                        if (RectF.intersects(hb, mb)) scale = 0.75f;
+                    }
                 }
-                t.setPivotX(x1 - vr.left);                 // shrink toward the cap corner
+                t.setPivotX(x1 - vr.left);                     // shrink toward the cap corner
                 t.setPivotY(top - vr.top);
                 if (Math.abs(t.getScaleX() - scale) > 0.01f) { t.setScaleX(scale); t.setScaleY(scale); }
                 if (Math.abs(t.getTranslationX() - dx) > 0.5f) t.setTranslationX(dx);
