@@ -112,6 +112,8 @@ final class Tint {
         value = -1f;
     }
 
+    private static long pendingSince, liftSince;
+
     private static void onValue(View root, float v) {
         // ease toward the new value so scrolling content doesn't strobe the labels
         value = value < 0 ? v : value + (v - value) * 0.5f;
@@ -119,14 +121,33 @@ final class Tint {
         // (~0.46) with hysteresis so a mid-grey app doesn't make the labels flicker
         Boolean want = blackLabels == null ? Boolean.valueOf(value > 0.50f)
                 : blackLabels ? Boolean.valueOf(value > 0.42f) : Boolean.valueOf(value > 0.56f);
+        // debounce: the text field behind the keyboard changes as you type (suggestions, new lines),
+        // so a flip must hold for ~0.5 s and never happens mid-typing (was: labels flickering)
+        long now = android.os.SystemClock.uptimeMillis();
+        boolean typing = now - Haptics.lastTouchAt() < 700;
+        if (blackLabels != null && !want.equals(blackLabels)) {
+            if (pendingSince == 0) pendingSince = now;
+            if (typing || now - pendingSince < 450) want = blackLabels;
+        } else {
+            pendingSince = 0;
+        }
+        boolean liftWant = lifted ? value < 0.18f : value < 0.10f;
+        if (liftWant != lifted) {
+            if (liftSince == 0) liftSince = now;
+            if (typing || now - liftSince < 450) liftWant = lifted;
+        } else {
+            liftSince = 0;
+        }
         if (!want.equals(blackLabels)) {
+            pendingSince = 0;
             blackLabels = want;
             L.d("labels -> " + (want ? "black" : "white") + " value=" + String.format("%.2f", value));
             Glass.recolor(root);
         }
         // frosted lift over near-black, with hysteresis (on < 0.10, off > 0.18) so it never flickers
-        boolean lift = lifted ? value < 0.18f : value < 0.10f;
+        boolean lift = liftWant;
         if (lift != lifted) {
+            liftSince = 0;
             lifted = lift;
             L.d("frosted lift " + (lift ? "on" : "off") + " value=" + String.format("%.2f", value));
             Glass.contrastChanged(root);     // restyle slab + keys with the new recipe
