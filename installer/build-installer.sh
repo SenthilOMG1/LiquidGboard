@@ -43,6 +43,11 @@ PY
 
 echo "== sign"
 KS="$ROOT/../keystore/installer.jks"
+if [ ! -f "$KS" ] && [ "${LIQUIDGBOARD_NEW_KEY:-}" != "1" ]; then
+  echo "!! $KS is missing. A new key means existing installs can never update in place."
+  echo "   Restore the key from your backup, or set LIQUIDGBOARD_NEW_KEY=1 to create a new one on purpose."
+  exit 1
+fi
 if [ ! -f "$KS" ]; then
   mkdir -p "$(dirname "$KS")"
   keytool -genkeypair -keystore "$KS" -alias installer -keyalg RSA -keysize 4096 -validity 36500 -dname "CN=LiquidGboard Installer" \

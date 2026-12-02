@@ -49,7 +49,7 @@ import java.util.zip.ZipFile;
 public final class MainActivity extends Activity {
     static final String TARGET_PACKAGE = "com.liquidgboard.keyboard";
     /** Version of the keyboard features this installer builds (helper code). Bump with every release. */
-    static final String KEYBOARD_VERSION = "0.75";
+    static final String KEYBOARD_VERSION = "0.76";
     private LinearLayout updateCard;
     private TextView updateText;
     private static final String ACTION_INSTALL = "com.liquidgboard.installer.INSTALL_STATUS";
@@ -188,7 +188,8 @@ public final class MainActivity extends Activity {
 
     @Override protected void onDestroy() {
         super.onDestroy();
-        try { unregisterReceiver(installStatus); } catch (Throwable ignored) {}
+        // a build / install still running: keep listening so its result is recorded (and busy cleared)
+        if (!busy) try { unregisterReceiver(installStatus); } catch (Throwable ignored) {}
     }
 
     /** The system's install confirmation, held when it arrived while we were in the background. */
@@ -215,8 +216,10 @@ public final class MainActivity extends Activity {
     private boolean systemComponent(Intent i) {
         try {
             android.content.pm.ResolveInfo ri = getPackageManager().resolveActivity(i, 0);
-            return ri != null && ri.activityInfo != null
-                    && (ri.activityInfo.applicationInfo.flags & ApplicationInfo.FLAG_SYSTEM) != 0;
+            // package visibility can hide the system installer from us: then trust the session check
+            // (the status came for our own session id) rather than silently dropping the prompt
+            if (ri == null || ri.activityInfo == null) return true;
+            return (ri.activityInfo.applicationInfo.flags & ApplicationInfo.FLAG_SYSTEM) != 0;
         } catch (Throwable t) {
             return false;
         }
@@ -407,7 +410,7 @@ public final class MainActivity extends Activity {
                     copyCapped(in, out, 1500L << 20);   // an APK bundle is ~130-300 MB; refuse anything absurd
                 }
                 String bad = Origin.check(this, tmp, abi());
-                byte[] so = bad == null ? Patcher.findDictationLib(tmp, abi()) : null;
+                byte[] so = bad == null ? Origin.takeLib() : null;   // exactly the library whose APK was verified
                 if (bad != null) {
                     msg = bad;
                 } else if (so == null) {

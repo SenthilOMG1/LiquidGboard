@@ -120,11 +120,25 @@ final class Chips {
         String flat = t.replace('\n', ' ');
         // OTP: the whole clip is a code, or a short message that talks about a code
         if (flat.matches("\\d{4,8}")) return new Found(Kind.OTP, flat, "🔑  " + spaced(flat));
-        if (flat.length() < 220 && OTP_HINT.matcher(flat).find()) {
+        if (flat.length() < 220 && OTP_HINT.matcher(flat).find() && !Patterns.WEB_URL.matcher(flat).find()) {
+            Matcher h = OTP_HINT.matcher(flat);
+            java.util.ArrayList<Integer> hints = new java.util.ArrayList<>();
+            while (h.find()) hints.add(h.start());
             Matcher m = DIGITS.matcher(flat);
             while (m.find()) {
                 String code = m.group(1);
-                if (code.length() == 4 && code.matches("(19|20)\\d\\d")) continue;   // a year, not a code
+                int at = m.start(1);
+                // part of a phone number / amount / longer number run: not a code
+                String before = flat.substring(Math.max(0, at - 2), at), after = flat.substring(m.end(1), Math.min(flat.length(), m.end(1) + 2));
+                if (before.matches(".*[+\\d][ \\-]?$") || after.matches("^[ \\-]?\\d.*")) continue;
+                String tail = flat.substring(m.end(1), Math.min(flat.length(), m.end(1) + 6)), head = flat.substring(Math.max(0, at - 14), at);
+                if (tail.matches("(?is)^\\s?(mur|rs|usd|eur|inr|gbp|aed|\\$|€|£).*") || head.matches("(?is).*(rs\\.?|\\$|€|£|mur)\\s?$")) continue;   // an amount
+                if (head.matches("(?is).*\\b(order|ref|invoice|tracking|account|a/c|no\\.?)\\s*[:#]?\\s*$")) continue;           // a reference number
+                boolean near = false;
+                for (int p : hints) if (Math.abs(p - at) <= 30) { near = true; break; }
+                if (!near) continue;                                                  // a number elsewhere in the message
+                boolean codeWord = flat.substring(Math.max(0, at - 30), at).matches("(?is).*\\b(code|otp|pin|passcode)\\b.*");
+                if (code.length() == 4 && code.matches("(19|20)\\d\\d") && !codeWord) continue;   // a year, not a code
                 return new Found(Kind.OTP, code, "🔑  " + spaced(code));
             }
         }

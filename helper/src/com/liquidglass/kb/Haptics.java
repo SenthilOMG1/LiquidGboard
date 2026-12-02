@@ -136,10 +136,10 @@ public final class Haptics {
     static String kind(View k) {
         Object o = k.getTag(TAG_KIND);
         CharSequence cd = k.getContentDescription();
-        String d = cd == null ? "" : cd.toString().toLowerCase();
+        String d = cd == null ? "" : cd.toString().toLowerCase(java.util.Locale.ROOT);
         if (o instanceof String[] && d.equals(((String[]) o)[1])) return ((String[]) o)[0];
         String id = "";
-        try { if (k.getId() != View.NO_ID) id = k.getResources().getResourceEntryName(k.getId()).toLowerCase(); } catch (Throwable ignored) {}
+        try { if (k.getId() != View.NO_ID) id = k.getResources().getResourceEntryName(k.getId()).toLowerCase(java.util.Locale.ROOT); } catch (Throwable ignored) {}
         String r;
         if (id.contains("space") || d.equals("space")) r = "space";
         else if (id.contains("del") || d.contains("delete") || d.contains("backspace")) r = "delete";
@@ -487,6 +487,9 @@ public final class Haptics {
             long since = SystemClock.uptimeMillis() - lastDownAt;
             if (lastDownAt == 0 || since > 1500) return; // no press haptic was played (vibration off)
             lastDownAt = 0;
+            String kk = kind(key);
+            Kind k = "space".equals(kk) ? Kind.SPACE : "delete".equals(kk) ? Kind.DELETE : "enter".equals(kk) ? Kind.ENTER : null;
+            if (k != null && silenced(c, k)) return;     // its press haptic is off: no out-click either
             // A very fast tap gets a slightly softer out-click so the pair doesn't blur together
             int scale = since < 45 ? 80 : 100;
             playKind(c, Kind.RELEASE, scale);

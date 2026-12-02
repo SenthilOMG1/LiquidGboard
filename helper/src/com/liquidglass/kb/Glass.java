@@ -72,7 +72,7 @@ public final class Glass {
                 // in place (first open flickered). Keep the new keyboard view invisible until the
                 // first glass pass succeeds, at most 350 ms, then fade it in.
                 if (root.getClass().getName().endsWith(".InputView") && Prefs.b(root.getContext(), Prefs.GLASS_ON)) {
-                    root.setTag(TAG_DONE + 9, Boolean.TRUE);
+                    root.setTag(TAG_HOLD, Boolean.TRUE);
                     root.setAlpha(0f);
                     root.postDelayed(new Runnable() { @Override public void run() { reveal(root); } }, 350);
                 }
@@ -90,7 +90,7 @@ public final class Glass {
                         if (root.getTag(TAG_POPUP_ROOT) == null) Universal.light(root.getContext(), vis == View.VISIBLE);
                         if (!HonorGlass.available()) universalWindow(root, vis == View.VISIBLE);
                         if (vis != View.VISIBLE) return;
-                        if (root.getTag(TAG_POPUP_ROOT) == null) {
+                        if (root.getTag(TAG_POPUP_ROOT) == null && Prefs.b(root.getContext(), Prefs.GLASS_ON)) {
                             navBar(root);                                   // window bar colour: once per show
                             root.postDelayed(new Runnable() { @Override public void run() { navBar(root); } }, 300);
                         }
@@ -124,6 +124,7 @@ public final class Glass {
                         // show Gboard's stock skin for the frames until the coalesced pass: global
                         // layout runs before this frame's draw, so glass them right now.
                         try {
+                            if (!Prefs.b(root.getContext(), Prefs.GLASS_ON)) return;
                             long now = android.os.SystemClock.uptimeMillis();
                             // loop breaker: a pass that itself causes a layout (Gboard's resize
                             // overlay re-laid out every frame = the overlay jumped) backs off
@@ -570,8 +571,8 @@ public final class Glass {
         if (HonorGlass.available() && f.getWidth() > 0 && f.getHeight() > 0) {
             boolean dark = dark(f.getContext());
             String sig = generation + ":" + dark + ":" + f.getWidth() + "x" + f.getHeight();
-            if (!sig.equals(styled.get(f)) && HonorGlass.apply(f, HonorGlass.Kind.BODY, null, 0f, dark, 0, 0, -1)) {
-                styled.put(f, sig);
+            if (!sig.equals(f.getTag(TAG_HOLD + 1)) && HonorGlass.apply(f, HonorGlass.Kind.BODY, null, 0f, dark, 0, 0, -1)) {
+                f.setTag(TAG_HOLD + 1, sig);
                 L.d("ime nav frame glass " + f.getWidth() + "x" + f.getHeight());
             }
         }
@@ -655,7 +656,8 @@ public final class Glass {
      * only (keys are deeper and have their own guard); plain colour fills only.
      */
     private static void clearBottomFills(View root, View v, int depth, float minTop, float maxH) {
-        if (depth > 0 && v.getHeight() > 0 && v.getHeight() < maxH && v.getTag(TAG_DONE) == null) {
+        if (depth > 0 && v.getHeight() > 0 && v.getHeight() < maxH && v.getTag(TAG_DONE) == null
+                && v.getWidth() >= root.getWidth() * 0.9f && !(v instanceof ViewGroup && ((ViewGroup) v).getChildCount() > 0)) {
             Drawable bg = v.getBackground();
             if (bg instanceof ColorDrawable && ((ColorDrawable) bg).getAlpha() > 0) {
                 int[] l = new int[2];
@@ -1073,13 +1075,22 @@ public final class Glass {
     }
 
     /** Text and icons inside a key take {@code col} (0 = restore Gboard's colours). */
+    private static TextView paintMain;
+
+    /** Adaptive label colour for a key: the main label full strength, hint labels softer. */
     private static void paintLabels(View v, int col) {
+        paintMain = col != 0 && !(v instanceof TextView) ? mainText(v) : null;
+        try { paintLabels0(v, col); } finally { paintMain = null; }
+    }
+
+    private static void paintLabels0(View v, int colIn) {
         if (v instanceof TextView) {
             TextView t = (TextView) v;
+            int col = colIn != 0 && paintMain != null && t != paintMain ? (colIn & 0x00ffffff) | 0x8c000000 : colIn;
             Object orig = t.getTag(TAG_ORIG_COLOR);
             int cur = t.getCurrentTextColor();
             if (col != 0) {
-                boolean ours = cur == 0xff000000 || cur == 0xffffffff;   // a colour we painted earlier
+                boolean ours = cur == 0xff000000 || cur == 0xffffffff || cur == 0x8c000000 || cur == 0x8cffffff;   // a colour we painted earlier
                 if (orig == null ? !ours || cur != col : (cur != col && !ours && cur != (Integer) orig)) t.setTag(TAG_ORIG_COLOR, cur);
                 if (cur != col) t.setTextColor(col);
             } else if (orig != null) {
@@ -1088,6 +1099,7 @@ public final class Glass {
             }
         } else if (v instanceof ImageView) {
             ImageView iv = (ImageView) v;
+            int col = colIn;
             Object had = iv.getTag(TAG_ORIG_COLOR);
             if (col != 0) {
                 if (!Integer.valueOf(col).equals(had)) {
@@ -1103,7 +1115,7 @@ public final class Glass {
             for (int i = 0; i < g.getChildCount(); i++) {
                 View ch = g.getChildAt(i);
                 if (ch.getClass().getName().endsWith("CardView")) continue; // clipboard thumbnails keep their pixels
-                paintLabels(ch, col);
+                paintLabels0(ch, colIn);
             }
         }
     }
@@ -1126,7 +1138,7 @@ public final class Glass {
             lastCol = col;
             if (votes >= 9) break;
         }
-        if (votes == 0) return;
+        if (votes == 0 || (themeDark != null && (votes < 3 || votesDark * 2 == votes))) return;   // too few / tie: keep
         boolean d = votesDark * 2 > votes;
         if (votes >= 3 && votesDark * 3 > votes && votesDark * 3 < votes * 2) return;   // no clear majority: keep the current theme
         if (themeDark == null || themeDark != d) {
@@ -1214,7 +1226,7 @@ public final class Glass {
         lenses.clear();
         tracks.clear();
         walk((ViewGroup) root, root, slab, keys, false);
-        detectTheme(keys);
+        if (root.getTag(TAG_POPUP_ROOT) == null) detectTheme(keys);
         boolean dark = dark(c);
         // The glass slab hugs the keyboard: from just above the topmost key / toolbar icon to the
         // bottom. Gboard sometimes adds full-screen layers (expanded toolbar panel); those must
@@ -1244,11 +1256,13 @@ public final class Glass {
         // the toolbar row is the top of the keyboard: nothing above it is (Gboard's resize handles sat
         // above it and the slab jumped between the two edges = flicker in resize mode)
         View hdrTop = header(root);
-        if (!content.isEmpty() && hdrTop != null && hdrTop.isShown() && hdrTop.getHeight() > 0) {
+        if (!content.isEmpty() && hdrTop != null && hdrTop.getVisibility() != View.GONE && hdrTop.getHeight() > 0) {
             Rect hr = new Rect();
             hdrTop.getDrawingRect(hr);
             ((ViewGroup) root).offsetDescendantRectToMyCoords(hdrTop, hr);
-            if (hr.top > content.top && hr.top < content.bottom) content.top = hr.top;
+            if (hr.top > content.top && hr.top < content.bottom && hdrTop.isShown()) content.top = hr.top;
+            // hidden under a clipboard chip (INVISIBLE): still the top of the glass, the chip sits there
+            else if (hr.top < content.top && hdrTop.getVisibility() == View.INVISIBLE) content.top = hr.top;
         }
         if (!content.isEmpty() && root.getHeight() - content.top < screenH * 0.85f) {
             slab.set(0, Math.max(0, content.top - (int) (10 * dp)), root.getWidth(), root.getHeight());
@@ -1474,6 +1488,7 @@ public final class Glass {
         ArrayList<View> strips = new ArrayList<>();
         collectOutside(decor, root, rootBottom, strips);
         for (View v : strips) {
+            if (v.getClass().getName().endsWith("NavigationBarFrame")) continue;   // owned by clearImeNavFrame
             String sig = generation + ":" + dark + ":" + panel + ":" + v.getWidth() + "x" + v.getHeight();
             if (sig.equals(styled.get(v)) && v.getBackground() == null) continue;
             v.setBackground(null);
@@ -1660,10 +1675,10 @@ public final class Glass {
 
     static boolean isThemeButton(View v) {
         CharSequence cd = v.getContentDescription();
-        if (cd != null && THEME_CD.matcher(cd.toString().trim().toLowerCase()).matches()) return true;
+        if (cd != null && THEME_CD.matcher(cd.toString().trim().toLowerCase(java.util.Locale.ROOT)).matches()) return true;
         // panel tiles: the caption under the icon
         TextView t = firstText(v);
-        return t != null && t.getText() != null && THEME_TXT.matcher(t.getText().toString().trim().toLowerCase()).matches();
+        return t != null && t.getText() != null && THEME_TXT.matcher(t.getText().toString().trim().toLowerCase(java.util.Locale.ROOT)).matches();
     }
 
     /** Suggestion-strip cell (inside Gboard's candidates holder). */
@@ -1763,9 +1778,10 @@ public final class Glass {
         ArrayList<Integer> ws = new ArrayList<>();
         for (View k : keys) {
             TextView t = firstText(k);
-            if (t != null && t.getText() != null && t.getText().length() == 1 && !isCandidate(k)) ws.add(k.getWidth());
+            if (t != null && t.getText() != null && !isCandidate(k)
+                    && t.getText().toString().codePointCount(0, t.getText().length()) == 1) ws.add(k.getWidth());
         }
-        if (ws.size() < 5) return;
+        if (ws.size() < 5) { stdKeyW = 0; return; }   // not this layout's width: never reuse another layout's
         java.util.Collections.sort(ws);
         stdKeyW = ws.get(ws.size() / 2);
     }
@@ -2099,10 +2115,12 @@ public final class Glass {
         }
     }
 
+    private static final int TAG_HOLD = 0x6c6b0019;
+
     /** End of the cold-start hold: fade the keyboard in (once per keyboard view). */
     static void reveal(final View root) {
-        if (root.getTag(TAG_DONE + 9) == null) return;
-        root.setTag(TAG_DONE + 9, null);
+        if (root.getTag(TAG_HOLD) == null) return;
+        root.setTag(TAG_HOLD, null);
         root.animate().alpha(1f).setDuration(110).start();
     }
 
