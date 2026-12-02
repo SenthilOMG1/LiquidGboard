@@ -1782,7 +1782,9 @@ public final class Glass {
             ArrayList<View> all = new ArrayList<>();
             collectAll((ViewGroup) k, all);
             Rect vr = new Rect();
-            float m = 3.5f * dp;
+            // clear of the rounded corner, not just the rectangle: a corner of radius r cuts ~0.3r
+            float rad = capRadius(k, cap, dp);
+            float m = 3f * dp + 0.32f * rad, mt = 2f * dp + 0.32f * rad;
             for (View v : all) {
                 if (!(v instanceof TextView) || v == main || v.getVisibility() != View.VISIBLE || v.getWidth() == 0) continue;
                 TextView t = (TextView) v;
@@ -1799,7 +1801,7 @@ public final class Glass {
                 float dx = 0, dy = 0;
                 if (x1 > cap.right - m) dx = (cap.right - m) - x1;
                 if (x0 + dx < cap.left + m) dx = (cap.left + m) - x0;
-                if (top < cap.top + m * 0.7f) dy = (cap.top + m * 0.7f) - top;
+                if (top < cap.top + mt) dy = (cap.top + mt) - top;
                 if (bottom + dy > cap.bottom - m) dy = (cap.bottom - m) - bottom;
                 if (Math.abs(t.getTranslationX() - dx) > 0.5f) t.setTranslationX(dx);
                 if (Math.abs(t.getTranslationY() - dy) > 0.5f) t.setTranslationY(dy);
