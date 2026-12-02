@@ -331,24 +331,54 @@ public final class Glass {
         k.setTag(TAG_DONE + 14, hide ? Boolean.TRUE : null);
     }
 
-    /** A chip's visible pill: its content (icon, ✕, text) plus padding, not its whole inset view. */
+    /**
+     * A chip's visible pill: what is actually drawn inside it (text, icons, the thumbnail) plus
+     * padding. Measured from the drawn leaves, transforms included, skipping anything invisible or
+     * fully transparent: Gboard animates chips in, and the direct children's boxes caught the
+     * animation half way (glass round the ✕ only, or ✕ + thumbnail without the text).
+     */
     private static RectF pillRect(View v, float dp) {
         RectF full = new RectF(0, 0, v.getWidth(), v.getHeight());
         if (!(v instanceof ViewGroup) || ((ViewGroup) v).getChildCount() == 0) return full;
-        Rect u = null, cr = new Rect();
-        ViewGroup g = (ViewGroup) v;
-        for (int i = 0; i < g.getChildCount(); i++) {
-            View ch = g.getChildAt(i);
-            if (ch.getVisibility() != View.VISIBLE || ch.getWidth() == 0) continue;
-            ch.getHitRect(cr);
-            if (u == null) u = new Rect(cr); else u.union(cr);
-        }
-        if (u == null) return full;
+        RectF u = new RectF();
+        leafUnion((ViewGroup) v, 0f, 0f, u, 0);
+        if (u.isEmpty()) return full;
         RectF r = new RectF(u.left - 8 * dp, u.top - 4 * dp, u.right + 8 * dp, u.bottom + 4 * dp);
         float minH = 30 * dp;
         if (r.height() < minH) { float cy = r.centerY(); r.top = cy - minH / 2f; r.bottom = cy + minH / 2f; }
         r.intersect(full);
         return r;
+    }
+
+    private static void leafUnion(ViewGroup g, float ox, float oy, RectF u, int depth) {
+        for (int i = 0; i < g.getChildCount(); i++) {
+            View ch = g.getChildAt(i);
+            if (ch.getVisibility() != View.VISIBLE || ch.getWidth() == 0 || ch.getHeight() == 0 || ch.getAlpha() < 0.05f) continue;
+            RectF b = new RectF(0, 0, ch.getWidth(), ch.getHeight());
+            ch.getMatrix().mapRect(b);
+            b.offset(ch.getLeft() + ox, ch.getTop() + oy);
+            boolean leaf = ch instanceof TextView || ch instanceof android.widget.ImageView || ch.getClass().getName().endsWith("CardView")
+                    || !(ch instanceof ViewGroup) || ((ViewGroup) ch).getChildCount() == 0 || depth > 6;
+            if (leaf) {
+                if (ch instanceof TextView) {          // the text's own width, not the stretched view
+                    TextView t = (TextView) ch;
+                    CharSequence tx = t.getText();
+                    if (tx == null || tx.length() == 0) continue;
+                    float w = t.getPaint().measureText(tx, 0, tx.length()) + t.getTotalPaddingLeft() + t.getTotalPaddingRight();
+                    if (w < b.width()) {
+                        int grav = t.getGravity() & android.view.Gravity.HORIZONTAL_GRAVITY_MASK;
+                        if (grav == android.view.Gravity.CENTER_HORIZONTAL) b.inset((b.width() - w) / 2f, 0);
+                        else if (grav == android.view.Gravity.RIGHT || grav == android.view.Gravity.END) b.left = b.right - w;
+                        else b.right = b.left + w;
+                    }
+                }
+                if (!(ch instanceof TextView) && !(ch instanceof android.widget.ImageView) && !ch.getClass().getName().endsWith("CardView")
+                        && ch.getBackground() == null && ch.getForeground() == null) continue;   // an empty spacer / focus ring
+                if (u.isEmpty()) u.set(b); else u.union(b);
+            } else {
+                leafUnion((ViewGroup) ch, b.left, b.top, u, depth + 1);
+            }
+        }
     }
 
     /** A header key much wider than tall that isn't a suggestion: a row of chips, not an icon button. */
@@ -397,16 +427,35 @@ public final class Glass {
         int col = labelColor(root.getContext());
         if (col != 0) for (View p : pillDone.keySet())
             if (p != null && p.isAttachedToWindow() && p.getBackground() instanceof Probe) paintChip(p, col);
-        if (headerDumps < 8) {
+        if (headerDumps < 30) {
             StringBuilder b = new StringBuilder();
             shapeOf(hdr, b, 0);
             String s = b.toString();
             if (!s.equals(headerShape)) {
                 boolean first = headerShape == null;
                 headerShape = s;
-                if (!first) { headerDumps++; L.d("---- header changed ----"); dump(hdr, 0); }
+                if (!first) { headerDumps++; L.d("---- header changed ----"); hdump(hdr, 0, 0, 0); }
             }
         }
+    }
+
+    private static void hdump(View v, int depth, int ox, int oy) {
+        if (depth > 7 || v.getVisibility() == View.GONE) return;
+        int x = ox + v.getLeft(), y = oy + v.getTop();
+        if (depth > 0) {
+            StringBuilder b = new StringBuilder("hd ");
+            for (int i = 1; i < depth; i++) b.append("  ");
+            Drawable bg = v.getBackground();
+            b.append(v.getClass().getSimpleName()).append(' ').append(x).append(',').append(y).append(' ')
+                    .append(v.getWidth()).append('x').append(v.getHeight())
+                    .append(v.getVisibility() == View.VISIBLE ? "" : " INVIS").append(v.getAlpha() < 1f ? String.format(" a=%.2f", v.getAlpha()) : "")
+                    .append(v.getScaleX() != 1f ? String.format(" sx=%.2f", v.getScaleX()) : "")
+                    .append(v.getTranslationX() != 0f ? String.format(" tx=%.0f", v.getTranslationX()) : "")
+                    .append(" bg=").append(bg == null ? "-" : bg instanceof Probe ? "GLASS" : dn(bg));
+            if (bg instanceof Probe && v.getTag(TAG_CAP) instanceof RectF) b.append(" cap=").append(((RectF) v.getTag(TAG_CAP)).toShortString());
+            L.d(b.toString());
+        }
+        if (v instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) v).getChildCount(); i++) hdump(((ViewGroup) v).getChildAt(i), depth + 1, depth == 0 ? 0 : x, depth == 0 ? 0 : y);
     }
 
     private static void shapeOf(View v, StringBuilder b, int depth) {
