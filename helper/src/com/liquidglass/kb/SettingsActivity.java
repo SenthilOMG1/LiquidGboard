@@ -406,29 +406,70 @@ public class SettingsActivity extends Activity {
                 + "Honor glass " + HonorGlass.available();
     }
 
+    /**
+     * The log goes out as a FILE: it is saved to Download/LiquidGboard (MediaStore, no permission
+     * needed) and shared as an attachment. Sending up to 200 KB as message text failed silently
+     * (the share sheet re-parcels the intent past Binder's limit) or flooded chat apps.
+     */
     private void shareLog() {
-        String text = deviceInfo() + "\n\n";
-        try {
-            java.io.File f = new java.io.File(getExternalFilesDir(null), "lkb.log");
-            if (f.exists()) {
-                long len = f.length(), skip = Math.max(0, len - 200 * 1024);   // last 200 KB fits a share intent
-                try (java.io.RandomAccessFile r = new java.io.RandomAccessFile(f, "r")) {
-                    r.seek(skip);
-                    byte[] b = new byte[(int) (len - skip)];
-                    r.readFully(b);
-                    text += new String(b, java.nio.charset.StandardCharsets.UTF_8);
+        final android.content.Context app = getApplicationContext();
+        new Thread(() -> {
+            String info = deviceInfo();
+            byte[] body;
+            try {
+                java.io.File f = new java.io.File(app.getExternalFilesDir(null), "lkb.log");
+                if (f.exists()) {
+                    long len = f.length(), skip = Math.max(0, len - 512 * 1024);
+                    try (java.io.RandomAccessFile r = new java.io.RandomAccessFile(f, "r")) {
+                        r.seek(skip);
+                        body = new byte[(int) (len - skip)];
+                        r.readFully(body);
+                    }
+                } else {
+                    body = "(no log yet: use the keyboard first)".getBytes(java.nio.charset.StandardCharsets.UTF_8);
                 }
-            } else {
-                text += "(no log yet: use the keyboard first)";
+            } catch (Throwable t) {
+                body = ("(log unreadable: " + t.getClass().getSimpleName() + ")").getBytes(java.nio.charset.StandardCharsets.UTF_8);
             }
-        } catch (Throwable t) {
-            text += "(log unreadable: " + t.getClass().getSimpleName() + ")";
-        }
-        android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_SEND)
-                .setType("text/plain")
-                .putExtra(android.content.Intent.EXTRA_SUBJECT, "LiquidGboard log")
-                .putExtra(android.content.Intent.EXTRA_TEXT, text);
-        startActivity(android.content.Intent.createChooser(i, "Share LiquidGboard log"));
+            android.net.Uri uri = null;
+            try {
+                String name = "LiquidGboard-log-" + new java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(new java.util.Date()) + ".txt";
+                android.content.ContentValues cv = new android.content.ContentValues();
+                cv.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name);
+                cv.put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "text/plain");
+                cv.put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS + "/LiquidGboard");
+                uri = app.getContentResolver().insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+                if (uri != null) try (java.io.OutputStream o = app.getContentResolver().openOutputStream(uri)) {
+                    o.write((info + "\n\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    o.write(body);
+                }
+            } catch (Throwable t) {
+                L.e("log export", t);
+                uri = null;
+            }
+            final android.net.Uri u = uri;
+            final String tail = new String(body, Math.max(0, body.length - 48 * 1024), Math.min(body.length, 48 * 1024), java.nio.charset.StandardCharsets.UTF_8);
+            runOnUiThread(() -> {
+                try {
+                    android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_SEND)
+                            .setType("text/plain")
+                            .putExtra(android.content.Intent.EXTRA_SUBJECT, "LiquidGboard log");
+                    if (u != null) {
+                        i.putExtra(android.content.Intent.EXTRA_STREAM, u)
+                                .putExtra(android.content.Intent.EXTRA_TEXT, info)
+                                .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        i.setClipData(android.content.ClipData.newRawUri("LiquidGboard log", u));   // grant survives the chooser
+                        android.widget.Toast.makeText(this, "Log saved to Download/LiquidGboard", android.widget.Toast.LENGTH_SHORT).show();
+                    } else {
+                        i.putExtra(android.content.Intent.EXTRA_TEXT, info + "\n\n" + tail);   // no file: a small text tail
+                    }
+                    startActivity(android.content.Intent.createChooser(i, "Share LiquidGboard log"));
+                } catch (Throwable t) {
+                    L.e("log share", t);
+                    android.widget.Toast.makeText(this, u != null ? "Couldn't open sharing. The log is in Download/LiquidGboard" : "Couldn't share the log", android.widget.Toast.LENGTH_LONG).show();
+                }
+            });
+        }, "lkb-log-share").start();
     }
 
     @Override protected void onResume() {
