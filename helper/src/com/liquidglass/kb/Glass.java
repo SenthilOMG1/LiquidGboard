@@ -420,6 +420,10 @@ public final class Glass {
         long now = android.os.SystemClock.uptimeMillis();
         if (now - headerTickAt < 150 || !HonorGlass.available()) return;
         headerTickAt = now;
+        if (!sideDone.isEmpty()) {
+            int sc = labelColor(root.getContext());
+            if (sc != 0) for (View b : sideDone.keySet()) paintSide(b, sc);
+        }
         View hdr = headerView();
         if (hdr == null || !hdr.isAttachedToWindow() || hdr.getRootView() != root.getRootView()) return;
         float dp = root.getResources().getDisplayMetrics().density;
@@ -1940,6 +1944,13 @@ public final class Glass {
                 continue;
             }
             boolean side = v.getClass().getName().endsWith("KeyboardSideFrame") || v.getTag(TAG_DONE + 11) != null;
+            if (side) {
+                // one-handed column: no panel of its own (a slab inside the slab), just glass buttons on the body
+                HonorGlass.clear(v);
+                if (v instanceof ViewGroup) sideButtons((ViewGroup) v, dark, dp);
+                styled.put(v, s2);
+                continue;
+            }
             // the visible pill is shorter than the view: keep the glass to that pill
             RectF r = side ? null : new RectF(0, v.getHeight() * 0.12f, v.getWidth(), v.getHeight() * 0.88f);
             if (side) r = new RectF(4 * dp, 6 * dp, v.getWidth() - 4 * dp, v.getHeight() - 6 * dp);
@@ -1975,6 +1986,25 @@ public final class Glass {
             RectF cap = new RectF((b.getWidth() - d) / 2f, (b.getHeight() - d) / 2f, (b.getWidth() + d) / 2f, (b.getHeight() + d) / 2f);
             HonorGlass.apply(b, HonorGlass.Kind.KEY, cap, d / 2f, dark, 0, 0, -1);
             b.setBackground(new Probe(b, cap, d / 2f));
+            sideDone.put(b, Boolean.TRUE);
+        }
+        int col = labelColor(frame.getContext());
+        if (col != 0) for (View b : sideDone.keySet()) paintSide(b, col);
+    }
+
+    /** Glassed one-handed buttons: their icons follow the key labels (Gboard's pale grey vanished on glass). */
+    private static final WeakHashMap<View, Boolean> sideDone = new WeakHashMap<>();
+
+    private static void paintSide(View v, int col) {
+        if (v == null || !v.isAttachedToWindow()) return;
+        if (v instanceof android.widget.ImageView) {
+            android.widget.ImageView iv = (android.widget.ImageView) v;
+            if (iv.getImageTintList() == null || iv.getImageTintList().getDefaultColor() != col)
+                iv.setImageTintList(android.content.res.ColorStateList.valueOf(col));
+        } else if (v instanceof TextView) {
+            if (((TextView) v).getCurrentTextColor() != col) ((TextView) v).setTextColor(col);
+        } else if (v instanceof ViewGroup) {
+            for (int i = 0; i < ((ViewGroup) v).getChildCount(); i++) paintSide(((ViewGroup) v).getChildAt(i), col);
         }
     }
 
