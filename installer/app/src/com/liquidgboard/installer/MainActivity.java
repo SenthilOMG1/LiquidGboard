@@ -48,6 +48,10 @@ import java.util.zip.ZipFile;
  */
 public final class MainActivity extends Activity {
     static final String TARGET_PACKAGE = "com.liquidgboard.keyboard";
+    /** Version of the keyboard features this installer builds (helper code). Bump with every release. */
+    static final String KEYBOARD_VERSION = "0.62";
+    private LinearLayout updateCard;
+    private TextView updateText;
     private static final String ACTION_INSTALL = "com.liquidgboard.installer.INSTALL_STATUS";
     private static final int PICK_RAMBLER = 41;
 
@@ -83,6 +87,18 @@ public final class MainActivity extends Activity {
                 + "your normal Gboard stays as it is.", 14, 0xffc9cfdb, false);
         intro.setPadding(0, (int) (10 * dp), 0, (int) (6 * dp));
         col.addView(intro);
+
+        // update available (filled in by the GitHub check below)
+        updateCard = card(col, "Update available");
+        updateText = text("", 14, 0xffe8ebf2, false);
+        updateCard.addView(updateText);
+        Button dl = button("Download the new installer", v -> {
+            try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(Updates.DOWNLOAD))); } catch (Throwable ignored) {}
+        });
+        dl.setBackground(round(0xff3d7bff, 14));
+        updateCard.addView(dl);
+        updateCard.setVisibility(View.GONE);
+        checkUpdates();
 
         // 1. Gboard
         LinearLayout c1 = card(col, "1  ·  Your Gboard");
@@ -150,14 +166,64 @@ public final class MainActivity extends Activity {
         else registerReceiver(installStatus, f);
     }
 
+    private void checkUpdates() {
+        Updates.schedule(this);
+        if (android.os.Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 7);
+        }
+        new Thread(() -> {
+            String[] l = Updates.latest();
+            if (l == null || !Updates.newer(l[0], Updates.installed(this))) return;
+            runOnUiThread(() -> {
+                if (isFinishing()) return;
+                String notes = l[1].length() > 600 ? l[1].substring(0, 600) + "…" : l[1];
+                updateText.setText("Installer " + l[0] + " is out (you have " + Updates.installed(this) + "). Download and install it, "
+                        + "then open it and tap Update LiquidGboard to get the new features."
+                        + (notes.isEmpty() ? "" : "\n\nWhat's new:\n" + notes));
+                updateCard.setVisibility(View.VISIBLE);
+            });
+        }, "lgb-update-check").start();
+    }
+
     @Override protected void onDestroy() {
         super.onDestroy();
         try { unregisterReceiver(installStatus); } catch (Throwable ignored) {}
     }
 
+    /** The system's install confirmation, held when it arrived while we were in the background. */
+    private static Intent pendingConfirm;
+    private boolean resumed;
+
     @Override protected void onResume() {
         super.onResume();
+        resumed = true;
+        if (pendingConfirm != null) {
+            Intent c = pendingConfirm;
+            pendingConfirm = null;
+            try { startActivity(c); } catch (Throwable t) { line("Couldn't open the install prompt: " + t); }
+        }
         refresh();
+    }
+
+    @Override protected void onPause() {
+        resumed = false;
+        super.onPause();
+    }
+
+    /** Only the system package installer may be launched from an install-status broadcast. */
+    private boolean systemComponent(Intent i) {
+        try {
+            android.content.pm.ResolveInfo ri = getPackageManager().resolveActivity(i, 0);
+            return ri != null && ri.activityInfo != null
+                    && (ri.activityInfo.applicationInfo.flags & ApplicationInfo.FLAG_SYSTEM) != 0;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private static String why(Throwable t) {
+        return t.getMessage() != null ? t.getMessage() : t.toString();
     }
 
     private TextView text(String s, float sp, int color, boolean bold) {
@@ -275,10 +341,29 @@ public final class MainActivity extends Activity {
         installButton.setAlpha(installButton.isEnabled() ? 1f : 0.45f);
         boolean installed;
         try { pm.getPackageInfo(TARGET_PACKAGE, 0); installed = true; } catch (PackageManager.NameNotFoundException e) { installed = false; }
-        if (installed && !busy) installButton.setText("Reinstall / update LiquidGboard");
+        if (installed && !busy) {
+            android.content.SharedPreferences bp = getSharedPreferences("built", MODE_PRIVATE);
+            String kb = bp.getString("keyboard", null), gb = bp.getString("gboard", null);
+            boolean newFeatures = !KEYBOARD_VERSION.equals(kb);
+            boolean gboardMoved = gb != null && gboard != null && !gb.equals(gboard.versionName);
+            if (newFeatures || gboardMoved) {
+                installButton.setText("Update LiquidGboard");
+                installButton.setBackground(round(0xff3d7bff, 14));
+                if (!busy && log.getText().length() == 0)
+                    line(newFeatures ? "This installer has a newer LiquidGboard (" + KEYBOARD_VERSION + "): tap Update LiquidGboard to repatch with the new features. Your settings stay."
+                            : "Gboard updated since LiquidGboard was built: tap Update LiquidGboard to rebuild it from the new Gboard.");
+            } else {
+                installButton.setText("Reinstall LiquidGboard");
+            }
+        }
         enableKb.setVisibility(installed ? View.VISIBLE : View.GONE);
-        switchKb.setVisibility(installed ? View.VISIBLE : View.GONE);
-        star.setVisibility(installed ? View.VISIBLE : View.GONE);   // only once they've got it working
+        boolean enabled = false;
+        try {
+            for (android.view.inputmethod.InputMethodInfo im : ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).getEnabledInputMethodList())
+                if (TARGET_PACKAGE.equals(im.getPackageName())) enabled = true;
+        } catch (Throwable ignored) {}
+        switchKb.setVisibility(installed && enabled ? View.VISIBLE : View.GONE);   // the picker lists enabled keyboards only
+        star.setVisibility(installed && enabled ? View.VISIBLE : View.GONE);      // only once they've got it working
     }
 
     private static boolean gboardHasDictation(ApplicationInfo ai) {
@@ -319,17 +404,22 @@ public final class MainActivity extends Activity {
             File tmp = new File(getCacheDir(), "rambler-source");
             try {
                 try (InputStream in = getContentResolver().openInputStream(uri); OutputStream out = new FileOutputStream(tmp)) {
-                    copy(in, out);
+                    copyCapped(in, out, 1500L << 20);   // an APK bundle is ~130-300 MB; refuse anything absurd
                 }
-                byte[] so = Patcher.findDictationLib(tmp, abi());
-                if (so == null) {
+                String bad = Origin.check(this, tmp, abi());
+                byte[] so = bad == null ? Patcher.findDictationLib(tmp, abi()) : null;
+                if (bad != null) {
+                    msg = bad;
+                } else if (so == null) {
                     msg = "That file doesn't contain Gboard's voice module for " + abi() + ". Pick the Gboard APK BUNDLE (.apkm) for " + abi() + ".";
                 } else {
-                    try (OutputStream o = new FileOutputStream(ramblerLib())) { o.write(so); }
+                    File part = new File(ramblerLib().getPath() + ".part");   // never leave a truncated library behind
+                    try (OutputStream o = new FileOutputStream(part)) { o.write(so); }
+                    if (!part.renameTo(ramblerLib())) throw new java.io.IOException("couldn't save the voice module");
                     msg = null;
                 }
             } catch (Throwable t) {
-                msg = "Couldn't read that file: " + t.getMessage();
+                msg = "Couldn't read that file: " + why(t);
             } finally {
                 tmp.delete();
             }
@@ -343,6 +433,17 @@ public final class MainActivity extends Activity {
 
     private static void copyFile(File from, File to) throws java.io.IOException {
         try (InputStream in = new FileInputStream(from); OutputStream out = new FileOutputStream(to)) { copy(in, out); }
+    }
+
+    private static void copyCapped(InputStream in, OutputStream out, long max) throws java.io.IOException {
+        byte[] buf = new byte[1 << 16];
+        long total = 0;
+        int r;
+        while ((r = in.read(buf)) > 0) {
+            total += r;
+            if (total > max) throw new java.io.IOException("that file is too big to be a Gboard bundle");
+            out.write(buf, 0, r);
+        }
     }
 
     private static void copy(InputStream in, OutputStream out) throws java.io.IOException {
@@ -414,7 +515,7 @@ public final class MainActivity extends Activity {
                 line("Built in " + (System.currentTimeMillis() - t0) / 1000 + " s, " + signed.length() / 1048576 + " MB. Installing…");
                 install(signed);
             } catch (Throwable t) {
-                line("\n✗ " + (t instanceof OutOfMemoryError ? "this phone ran out of memory for the build" : t.getMessage()));
+                line("\n✗ " + (t instanceof OutOfMemoryError ? "this phone ran out of memory for the build" : why(t)));
                 line("Nothing was installed. If this keeps happening, report it on GitHub with this log.");
                 if (sessionId >= 0) { try { getPackageManager().getPackageInstaller().abandonSession(sessionId); } catch (Throwable ignored) {} }
                 deleteAll(new File(getCacheDir(), "build"));
@@ -444,23 +545,32 @@ public final class MainActivity extends Activity {
     private final BroadcastReceiver installStatus = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
             // only our own session's results (Android 12 can't make this receiver private)
-            if (i.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -2) != sessionId) return;
+            if (sessionId < 0 || i.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -2) != sessionId) return;
             int status = i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
             if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
                 Intent confirm = i.getParcelableExtra(Intent.EXTRA_INTENT);
-                if (confirm != null) {
+                if (confirm != null && systemComponent(confirm)) {
                     confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                    startActivity(confirm);
+                    if (resumed) startActivity(confirm);
+                    else {
+                        // background activity starts are blocked: show it when the user comes back
+                        pendingConfirm = confirm;
+                        line("Almost done: come back to the installer to confirm the install.");
+                    }
                 }
                 return;
             }
             if (status == PackageInstaller.STATUS_SUCCESS) {
                 line("\n✓ LiquidGboard installed.");
+                getSharedPreferences("built", MODE_PRIVATE).edit()
+                        .putString("keyboard", KEYBOARD_VERSION)
+                        .putString("gboard", gboard != null ? gboard.versionName : "")
+                        .apply();
                 line("Next: turn it on in keyboard settings, then switch to it (buttons below).");
                 line("If you like it, a ⭐ on GitHub helps other people find it.");
             } else {
                 String msg = i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
-                line("\n✗ Install failed: " + msg);
+                line("\n✗ Install failed: " + (msg != null ? msg : "status " + status));
                 if (msg != null && (msg.contains("signatures") || msg.contains("INSTALL_FAILED_UPDATE_INCOMPATIBLE")))
                     line("A LiquidGboard signed with a different key is already installed. Uninstall it first, then try again.");
             }

@@ -18,4 +18,7 @@ sponsored by Google LLC or Honor Device Co., Ltd.
   - ARSCLib by REAndroid (https://github.com/REAndroid/ARSCLib), Apache License 2.0
   - apksig from the Android Open Source Project (https://android.googlesource.com/platform/tools/apksig),
     Apache License 2.0
-  The Apache License 2.0 text: https://www.apache.org/licenses/LICENSE-2.0
+  The full Apache License 2.0 text is in licenses/APACHE-2.0.txt.
+- The universal glass shader (helper/src/com/liquidglass/kb/Universal.java) adapts maths from
+  Liquid-Glass-Android (https://github.com/QWEA0/Liquid-Glass-Android), Copyright (c) 2025-2026 pandadog,
+  MIT License. The MIT notice is in licenses/MIT-Liquid-Glass-Android.txt.

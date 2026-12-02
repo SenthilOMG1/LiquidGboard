@@ -59,13 +59,18 @@ public final class Haptics {
             int id = ev.getPointerId(idx);
             if (a == android.view.MotionEvent.ACTION_DOWN) dismissStart(root, ev.getX(), ev.getY());
             else if (a == android.view.MotionEvent.ACTION_MOVE && swipeArmed) dismissMove(root, ev.getX(), ev.getY());
-            else if (a == android.view.MotionEvent.ACTION_UP || a == android.view.MotionEvent.ACTION_CANCEL) swipeArmed = false;
+            else if (a == android.view.MotionEvent.ACTION_UP || a == android.view.MotionEvent.ACTION_CANCEL
+                    || a == android.view.MotionEvent.ACTION_POINTER_DOWN || a == android.view.MotionEvent.ACTION_POINTER_UP) swipeArmed = false;   // one finger only
             if (a == android.view.MotionEvent.ACTION_DOWN || a == android.view.MotionEvent.ACTION_POINTER_DOWN) {
                 View k = keyAt(root, ev.getX(idx), ev.getY(idx));
                 touchedKey = k;
                 touchedAt = SystemClock.uptimeMillis();
                 if (a == android.view.MotionEvent.ACTION_DOWN) {
                     // a new gesture: anything left from a lost UP is stale (watchdog / isHeld rely on this)
+                    for (int i = 0; i < downKey.size(); i++) {         // release keys whose UP never came
+                        View old = downKey.valueAt(i);
+                        if (old != null && old != k) Goo.up(old);
+                    }
                     downKey.clear(); downAt.clear();
                     glideKey = k; glideOn = false; deleteRun = 0; limitPlayed = false; deleteDownAt = 0;
                 }
@@ -416,15 +421,35 @@ public final class Haptics {
                     k = null;
             }
             if (k != null && k != Kind.HANDLE) gboardVibrates = true;
+            if (k != null && duplicate(k)) return true;
             boolean ok = k != null && playKind(c, k, 100);
             if (ok) {
                 if (k != Kind.RELEASE && k != Kind.HANDLE && !silenced(c, k)) lastDownAt = SystemClock.uptimeMillis();
                 return true;
             }
+            if (k != null && k != Kind.RELEASE && k != Kind.HANDLE) {
+                // no engine effect for this one (other phones): Gboard's click, and our release click still follows
+                boolean r = v.performHapticFeedback(constant);
+                if (r && !silenced(c, k)) lastDownAt = SystemClock.uptimeMillis();
+                return r;
+            }
         } catch (Throwable t) {
             L.e("haptic perform failed", t);
         }
         return v.performHapticFeedback(constant);
+    }
+
+    private static long dupTouch = -1, dupAt;
+    private static Kind dupKind;
+
+    /** Gboard can ask twice for one press (perform + its custom vibration path): play it once. */
+    private static boolean duplicate(Kind k) {
+        long now = SystemClock.uptimeMillis();
+        boolean dup = touchedAt == dupTouch && k == dupKind && now - dupAt < 30;
+        dupTouch = touchedAt;
+        dupKind = k;
+        dupAt = now;
+        return dup;
     }
 
     public static void note(View v) {
@@ -440,6 +465,7 @@ public final class Haptics {
             int scale = Math.max(30, Math.min(100, strength <= 0 ? 70 : strength));
             Kind kk = classify(v);
             gboardVibrates = true;
+            if (duplicate(kk)) return true;
             boolean ok = playKind(v.getContext(), kk, scale);
             if (ok && !silenced(v.getContext(), kk)) lastDownAt = SystemClock.uptimeMillis();
             return ok;

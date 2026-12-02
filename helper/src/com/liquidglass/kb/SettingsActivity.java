@@ -199,7 +199,7 @@ public class SettingsActivity extends Activity {
         credits();
     }
 
-    static final String VERSION = "0.45";
+    static final String VERSION = "0.62";
     private static final String REPO = "https://github.com/SenthilOMG1/LiquidGboard";
     private static final String KOFI = "https://ko-fi.com/senthil27";
 
@@ -246,7 +246,7 @@ public class SettingsActivity extends Activity {
         String gboard = "?";
         try { gboard = getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Throwable ignored) {}
         return "LiquidGboard " + VERSION + "\n"
-                + "Gboard " + gboard + "\n"
+                + "Built from Gboard " + gboard + "\n"
                 + "Device " + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL + "\n"
                 + "Android " + android.os.Build.VERSION.RELEASE + " (SDK " + android.os.Build.VERSION.SDK_INT + ")\n"
                 + "Build " + android.os.Build.DISPLAY + "\n"

@@ -71,7 +71,9 @@ public final class Prefs {
     }
 
     private static final java.util.concurrent.ConcurrentHashMap<String, Object> cache = new java.util.concurrent.ConcurrentHashMap<>();
-    private static boolean listening;
+    private static volatile boolean listening;
+    /** Bumped on every change: a reader that started before it must not cache its (old) value. */
+    private static final java.util.concurrent.atomic.AtomicInteger gen = new java.util.concurrent.atomic.AtomicInteger();
 
     private static void listen(Context c) {
         if (listening) return;
@@ -84,6 +86,7 @@ public final class Prefs {
     private static final SharedPreferences.OnSharedPreferenceChangeListener LISTENER =
             new SharedPreferences.OnSharedPreferenceChangeListener() {
                 @Override public void onSharedPreferenceChanged(SharedPreferences sp, String key) {
+                    gen.incrementAndGet();
                     cache.clear();
                 }
             };
@@ -92,8 +95,10 @@ public final class Prefs {
         Object v = cache.get(k);
         if (v instanceof Integer) return (Integer) v;
         listen(c);
+        int g = gen.get();
         int r = get(c).getInt(k, defInt(k));
-        cache.put(k, r);
+        if (k.equals(JELLY) && reducedMotion(c)) r = 0;   // system "remove animations": no swell / wobble
+        if (g == gen.get()) cache.put(k, r);
         return r;
     }
 
@@ -101,9 +106,20 @@ public final class Prefs {
         Object v = cache.get(k);
         if (v instanceof Boolean) return (Boolean) v;
         listen(c);
+        int g = gen.get();
         boolean r = get(c).getBoolean(k, defBool(k));
-        cache.put(k, r);
+        if (g == gen.get()) cache.put(k, r);
         return r;
+    }
+
+    /** Settings > Accessibility > Remove animations (animator duration scale 0). */
+    static boolean reducedMotion(Context c) {
+        try {
+            return android.provider.Settings.Global.getFloat(c.getContentResolver(),
+                    android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f;
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     static int defInt(String k) {

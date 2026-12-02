@@ -20,20 +20,40 @@ final class Perf {
     private static String[] targets;
     private static final Handler H = new Handler(Looper.getMainLooper());
     private static final Runnable STOP = new Runnable() {
-        @Override public void run() { send(-1); on = false; }
+        @Override public void run() {
+            on = false;
+            bg().post(new Runnable() { @Override public void run() { send(-1); } });
+        }
     };
 
     private Perf() {}
 
     /** Keep the boost alive for the next {@code ms} milliseconds. */
+    private static Handler bg;
+    private static long stopAt;
+
+    private static Handler bg() {
+        if (bg == null) {
+            android.os.HandlerThread t = new android.os.HandlerThread("lkb-perf");
+            t.start();
+            bg = new Handler(t.getLooper());
+        }
+        return bg;
+    }
+
     static void hold(long ms) {
         if (disabled) return;
+        long now = android.os.SystemClock.uptimeMillis();
+        long until = now + Math.min(ms, 4500);
         if (!on) {
             on = true;
-            send(0);
+            bg().post(new Runnable() { @Override public void run() { send(0); } });   // binder calls: never on the key path
+        } else if (until - stopAt < 100) {
+            return;                                                  // timer already covers it
         }
+        stopAt = until;
         H.removeCallbacks(STOP);
-        H.postDelayed(STOP, Math.min(ms, 4500));
+        H.postDelayed(STOP, until - now);
     }
 
     private static void send(int payload) {

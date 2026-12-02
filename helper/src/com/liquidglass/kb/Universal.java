@@ -168,7 +168,7 @@ final class Universal {
             // gravity in the screen plane -> the light sits "above" the phone and slides as you tilt
             float gx = -e.values[0] / 9.81f, gy = e.values[1] / 9.81f;
             float nx = 0.8f * lightX + 0.2f * Math.max(-1f, Math.min(1f, gx * 1.4f + 0.2f));
-            float ny = 0.8f * lightY + 0.2f * Math.max(-1f, Math.min(1f, gy));
+            float ny = 0.8f * lightY + 0.2f * (0.75f + 0.25f * Math.max(-1f, Math.min(1f, gy)));   // flat phone: light still from the top
             float moved = Math.abs(nx - lightX) + Math.abs(ny - lightY);
             lightX = nx;
             lightY = ny;

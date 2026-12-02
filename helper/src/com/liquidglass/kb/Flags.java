@@ -117,16 +117,31 @@ public final class Flags {
      * Language-pack download hook (sqk.c): with Rambler forced on, Gboard can re-request the same
      * speech pack in a loop; let each (language, request) through once per process.
      */
+    /**
+     * Gboard's Google-signature check (patched): true only for LiquidGboard's own package (re-signed,
+     * so the real check would fail) and Gboard's original name; every other package gets the real check.
+     */
+    public static boolean trusted(android.content.Context c, String pkg) {
+        try {
+            return pkg != null && c != null && (pkg.equals(c.getPackageName()) || pkg.equals("com.google.android.inputmethod.latin"));
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     public static boolean skipDownload(String lang, Object req) {
         try {
             if (lang == null) return false;
             // dedupe only a request still in flight (30 s): a failed download can be retried
             long now = android.os.SystemClock.uptimeMillis();
             String key = lang + '|' + req;
-            Object prev = REQUESTED.get(key);
-            if (prev instanceof Long && now - (Long) prev < 30_000) return true;
-            REQUESTED.put(key, now);
-            return false;
+            final boolean[] dup = {false};
+            REQUESTED.compute(key, (kk, prev) -> {           // atomic: two threads can't both pass
+                if (prev != null && now - prev < 30_000) { dup[0] = true; return prev; }
+                return now;
+            });
+            if (REQUESTED.size() > 64) REQUESTED.clear();
+            return dup[0];
         } catch (Throwable t) {
             return false;
         }
