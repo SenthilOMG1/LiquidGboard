@@ -1577,6 +1577,7 @@ public final class Glass {
         lenses.clear();
         tracks.clear();
         hideSpaceLabel = Prefs.b(c, Prefs.HIDE_SPACE_LABEL);
+        skinW = keyboardWidth(root);
         walk((ViewGroup) root, root, slab, keys, false);
         if (root.getTag(TAG_POPUP_ROOT) == null) detectTheme(keys);
         boolean dark = dark(c);
@@ -1944,6 +1945,7 @@ public final class Glass {
             if (side) r = new RectF(4 * dp, 6 * dp, v.getWidth() - 4 * dp, v.getHeight() - 6 * dp);
             HonorGlass.apply(v, side ? HonorGlass.Kind.PANEL : HonorGlass.Kind.POPUP, r,
                     side ? 18 * dp : v.getHeight() * 0.38f, dark, 0, 0, -1);
+            if (side && v instanceof ViewGroup) sideButtons((ViewGroup) v, dark, dp);
             styled.put(v, s2);
         }
         for (View v : lenses) {
@@ -1953,6 +1955,23 @@ public final class Glass {
             v.setBackground(null);
             HonorGlass.apply(v, HonorGlass.Kind.HIGHLIGHT, null, Math.min(v.getWidth(), v.getHeight()) / 2f, dark, 0, 0, -1);
             styled.put(v, s2);
+        }
+    }
+
+    /** One-handed side column: each round control (expand, move, resize) is a glass button. */
+    private static void sideButtons(ViewGroup frame, boolean dark, float dp) {
+        ArrayList<View> all = new ArrayList<>();
+        collectAll(frame, all);
+        for (View b : all) {
+            if (b == frame || b instanceof TextView || b.getWidth() == 0 || b.getHeight() == 0) continue;
+            Drawable bg = b.getBackground();
+            if (bg == null || bg instanceof Probe || !hasShape(bg)) continue;
+            if (b.getWidth() > frame.getWidth() * 0.95f) continue;           // an inner wrapper, not a button
+            b.setBackground(null);
+            float d = Math.min(b.getWidth(), b.getHeight());
+            RectF cap = new RectF((b.getWidth() - d) / 2f, (b.getHeight() - d) / 2f, (b.getWidth() + d) / 2f, (b.getHeight() + d) / 2f);
+            HonorGlass.apply(b, HonorGlass.Kind.KEY, cap, d / 2f, dark, 0, 0, -1);
+            b.setBackground(new Probe(b, cap, d / 2f));
         }
     }
 
@@ -2826,8 +2845,26 @@ public final class Glass {
         }
     }
 
+    /** Width a "skin" spans: the keyboard's own (one-handed / floating keyboards are narrower than the window). */
+    private static int skinW;
+
+    private static int keyboardWidth(View root) {
+        int[] best = {0};
+        boardWidth(root, best, 0);
+        int w = root.getWidth();
+        if (best[0] <= 0) return w;
+        return Math.max((int) (w * 0.6f), Math.min(w, best[0]));
+    }
+
+    private static void boardWidth(View v, int[] best, int depth) {
+        if (v.getVisibility() != View.VISIBLE || depth > 24) return;
+        if (v.getClass().getName().endsWith(".SoftKeyboardView")) { best[0] = Math.max(best[0], v.getWidth()); return; }
+        if (v instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) v).getChildCount(); i++) boardWidth(((ViewGroup) v).getChildAt(i), best, depth + 1);
+    }
+
     private static void walk(ViewGroup g, View root, Rect slab, ArrayList<View> keys, boolean inKeyboard) {
         int rootW = root.getWidth();
+        int sw = skinW > 0 ? skinW : rootW;
         for (int i = 0; i < g.getChildCount(); i++) {
             View v = g.getChildAt(i);
             if (v.getVisibility() != View.VISIBLE) continue;
@@ -2870,7 +2907,7 @@ public final class Glass {
                 v.setBackground(null);
                 bg = null;
             }
-            boolean wide = v.getWidth() >= rootW * 0.9f && v.getHeight() > 0;
+            boolean wide = v.getWidth() >= sw * 0.9f && v.getHeight() > 0;
             if (!isKey && wide && (bg != null || isBoard)) {
                 Rect r = new Rect();
                 v.getDrawingRect(r);
@@ -2941,12 +2978,15 @@ public final class Glass {
         if (bubble == null) stripPopup(v);
         if (HonorGlass.available()) {
             boolean picker = v.getClass().getName().contains("Rectangular"); // long-press accent / alternates picker
-            if (picker) pickerWindow(v, c, dark);
-            else HonorGlass.window(v, c, dark, lastPanel, false);
             float radius = Math.min(18 * dp, Math.min(target.getWidth(), target.getHeight()) / 2.4f);
+            // the popup window's own glass takes the bubble's exact shape: unshaped, it drew a
+            // second, bigger box with its own rim round the bubble (the "double" preview)
+            v.setTag(0x6c6b0026, target);
+            if (picker) pickerWindow(v, c, dark);
+            else HonorGlass.window(v, c, dark, lastPanel, false, bubbleShape(target), radius);
             HonorGlass.apply(target, picker ? HonorGlass.Kind.PICKER : HonorGlass.Kind.POPUP, null, radius, dark, 0, 0, -1);
             L.d("popup glass on " + target.getClass().getSimpleName() + " " + target.getWidth() + "x" + target.getHeight());
-            if (target instanceof ViewGroup) glassHighlights((ViewGroup) target, dark, dp);
+            if (target instanceof ViewGroup) glassHighlights((ViewGroup) target, dark, dp, picker);
         } else {
             // universal: the bubble is one glass panel (system blur + lens shader), denser than keys
             KeyDrawable kd = new KeyDrawable(target, dark, dp);
@@ -2960,13 +3000,24 @@ public final class Glass {
 
     private static int pickerLogs;
 
+    /** The bubble's rectangle in its window's coordinates (window glass shape). */
+    private static RectF bubbleShape(View target) {
+        int[] p = new int[2];
+        target.getLocationInWindow(p);
+        return new RectF(p[0], p[1], p[0] + target.getWidth(), p[1] + target.getHeight());
+    }
+
     /**
      * The picker floats over the keys in its own window: only a window blur hides them. Its surface
      * may not exist yet when the popup is styled (the call failed silently and was never retried,
      * so the keys read straight through): retry for a few frames until it lands.
      */
     private static void pickerWindow(final View v, final Context c, final boolean dark) {
-        boolean ok = HonorGlass.window(v, c, dark, lastPanel, true);
+        Object tg = v.getTag(0x6c6b0026);
+        View target = tg instanceof View ? (View) tg : v;
+        float dp = v.getResources().getDisplayMetrics().density;
+        float radius = Math.min(18 * dp, Math.min(target.getWidth(), target.getHeight()) / 2.4f);
+        boolean ok = HonorGlass.window(v, c, dark, lastPanel, true, bubbleShape(target), radius);
         if (pickerLogs < 8) { pickerLogs++; L.d("picker window blur " + (ok ? "set" : "not ready")); }
         if (ok) { v.setTag(0x6c6b0024, null); return; }
         Object n = v.getTag(0x6c6b0024);
@@ -3027,13 +3078,10 @@ public final class Glass {
      * The accent picker's selection marker (a solid accent-colour circle Gboard slides under your
      * finger) becomes a bright liquid lens that magnifies the letter it sits on.
      */
-    private static void glassHighlights(ViewGroup bubble, boolean dark, float dp) {
-        // a single-key preview has no selection marker: its inner fill just goes (no glass inside glass)
-        int texts = 0;
-        ArrayList<View> all = new ArrayList<>();
-        collectAll(bubble, all);
-        for (View v : all) if (v instanceof TextView && ((TextView) v).getText() != null && ((TextView) v).getText().length() > 0) texts++;
-        boolean picker = texts >= 2;
+    private static void glassHighlights(ViewGroup bubble, boolean dark, float dp, boolean picker) {
+        // a single-key preview has no selection marker: its inner fill just goes (no glass inside glass).
+        // Picker or preview comes from Gboard's popup class: counting letters took the "…" long-press
+        // hint under a preview for a second letter and put a marker inside the preview
         for (int i = 0; i < bubble.getChildCount(); i++) {
             View ch = bubble.getChildAt(i);
             if (ch instanceof TextView || ch instanceof ImageView || ch instanceof ViewGroup && ((ViewGroup) ch).getChildCount() > 0) continue;

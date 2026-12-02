@@ -247,7 +247,7 @@ final class HonorGlass {
             // readable even when it magnifies a white app behind
             if (kind == Kind.HIGHLIGHT) maskColor = dark ? 0x58101318 : 0x24000000;
             else if (kind == Kind.PICKER) maskColor = dark ? 0xb4101318 : 0xc8f4f5f8; // dense smoke: the keys underneath dissolve
-            else if (kind == Kind.POPUP) maskColor = dark ? 0xa0101318 : 0xbcf4f5f8;  // key preview: no letters read through
+            else if (kind == Kind.POPUP) maskColor = dark ? 0xbc101318 : 0xccf4f5f8;  // neighbours don't read through  // key preview: no letters read through
             else if (kind == Kind.ACCENT) maskColor = (0x50 << 24) | (accent(c) & 0xffffff); // lightly tinted glass, not a solid pill
             else if (kind == Kind.KEY && dark) maskColor = (Tint.keyLift() << 24) | 0xffffff; // lifted dark key: a step above the slab
             g.setMaskColor(maskColor);
