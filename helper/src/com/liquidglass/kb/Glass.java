@@ -208,6 +208,10 @@ public final class Glass {
 
     private static int ramblerDumps;
 
+    static void aiDiag(View root) {
+        try { dumpForRambler(root.getRootView()); } catch (Throwable ignored) {}
+    }
+
     /** Diagnostics (twice): every view with a fill or an animation-like class while Rambler is up. */
     private static void dumpForRambler(View top) {
         if (ramblerDumps >= 2) return;
@@ -486,11 +490,11 @@ public final class Glass {
                 // Gboard re-paints the bottom on layout changes: catch it before this frame draws
                 View nf = imeNavFrame != null ? imeNavFrame.get() : null;
                 if (nw.getNavigationBarColor() != Color.TRANSPARENT) navBar(root);
-                else if (nf != null && HonorGlass.available() && !(nf.getBackground() instanceof StripDrawable)) navBarViews(root);
+                else if (nf != null && nf.getBackground() != null) navBarViews(root);
             }
         }
         Drawable rb = root.getBackground();
-        if (rb != null && !(rb instanceof BodyDrawable) && HonorGlass.available()) root.setBackground(null);
+        if (rb != null && !(rb instanceof BodyDrawable) && !(rb instanceof HonorBodyDrawable) && HonorGlass.available()) root.setBackground(null);
         Object o = root.getTag(TAG_KEYS);
         if (!(o instanceof ArrayList)) return;
         boolean lost = false;
@@ -674,12 +678,9 @@ public final class Glass {
             // rim running down the sides and round the bottom (the AI rainbow too)
             if (!sig.equals(f.getTag(TAG_HOLD + 1))) {
                 HonorGlass.clear(f);
-                f.setBackground(new StripDrawable(f, dark));
                 f.setTag(TAG_HOLD + 1, sig);
-                L.d("ime nav strip drawn " + f.getWidth() + "x" + f.getHeight());
-            } else if (!(f.getBackground() instanceof StripDrawable)) {
-                f.setBackground(new StripDrawable(f, dark));
             }
+            if (f.getBackground() != null) f.setBackground(null);      // the body surface shows through
         }
     }
 
@@ -1021,16 +1022,29 @@ public final class Glass {
         return root;
     }
 
+    /**
+     * The keyboard body on Honor: ONE drawn surface from the top of the keyboard to the bottom of the
+     * screen, over the real window blur, using the BODY material's exact colour stack. (Honor's
+     * material can't draw in the IME's nav-bar inset, so a material body always ended in a band
+     * above the nav buttons.) Keys stay real liquid-glass lenses on top; the rim and the AI rainbow
+     * are drawn round the whole shape.
+     */
     private static boolean applyBody(View root, boolean panel, RectF r, boolean dark, float dp) {
-        View host = bodyHost(root);
-        RectF hr = r;
-        if (host != root && r != null) {
-            hr = new RectF(r);
-            hr.offset(root.getLeft(), root.getTop());
-            hr.bottom = Math.max(hr.bottom, host.getHeight());       // down to the window's bottom edge
-            if (root.getTag(0x6c6b0022) == null) { HonorGlass.clear(root); root.setTag(0x6c6b0022, Boolean.TRUE); L.d("body glass on " + idName(host) + " " + host.getWidth() + "x" + host.getHeight()); }
+        if (root.getTag(0x6c6b0022) == null) {
+            HonorGlass.clear(root);
+            View host = bodyHost(root);
+            if (host != root) HonorGlass.clear(host);
+            root.setTag(0x6c6b0022, Boolean.TRUE);
+            L.d("body: one drawn surface down to the screen edge");
         }
-        return HonorGlass.apply(host, panel ? HonorGlass.Kind.PANEL : HonorGlass.Kind.BODY, hr, 28 * dp, dark, 0, 0, -1);
+        Drawable bg = root.getBackground();
+        HonorBodyDrawable hb = bg instanceof HonorBodyDrawable && ((HonorBodyDrawable) bg).dark == dark
+                ? (HonorBodyDrawable) bg : new HonorBodyDrawable(root, dark);
+        hb.panel = panel;
+        hb.top = r != null ? r.top : 0f;
+        if (root.getBackground() != hb) root.setBackground(hb);
+        hb.invalidateSelf();
+        return true;
     }
 
     static void refreshBody(View root) {
@@ -1041,8 +1055,6 @@ public final class Glass {
             float dp = root.getResources().getDisplayMetrics().density;
             boolean dark = dark(root.getContext());
             applyBody(root, lastPanel, new RectF((Rect) r), dark, dp);
-            View f = imeNavFrame != null ? imeNavFrame.get() : null;
-            if (f != null && f.getBackground() instanceof StripDrawable) f.invalidate();
         } catch (Throwable t) {
             L.e("tint refresh", t);
         }
@@ -1454,7 +1466,7 @@ public final class Glass {
                 glassOutsideRoot(root, dark, panel, dp);
                 L.d("body glass slab=" + slab + " keys=" + keys.size());
             }
-            if (root.getBackground() != null && !(root.getBackground() instanceof ColorDrawable
+            if (root.getBackground() != null && !(root.getBackground() instanceof HonorBodyDrawable) && !(root.getBackground() instanceof ColorDrawable
                     && ((ColorDrawable) root.getBackground()).getColor() == Color.TRANSPARENT)) {
                 root.setBackground(null);
             }
@@ -2148,6 +2160,72 @@ public final class Glass {
      * over the window blur, and its rim continued down both sides and round the bottom corners. While
      * AI / Rambler is active the rim takes the same colour and pulse as the glass's AI edge light.
      */
+    static final class HonorBodyDrawable extends Drawable {
+        private final View host;
+        final boolean dark;
+        boolean panel;
+        float top;
+        private final float dp;
+        private final Paint l0 = new Paint(Paint.ANTI_ALIAS_FLAG), l1 = new Paint(Paint.ANTI_ALIAS_FLAG),
+                mk = new Paint(Paint.ANTI_ALIAS_FLAG), extra = new Paint(Paint.ANTI_ALIAS_FLAG), rim = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.Path path = new android.graphics.Path();
+        private final RectF rf = new RectF();
+        private Boolean layersAt;
+
+        HonorBodyDrawable(View host, boolean dark) {
+            this.host = host;
+            this.dark = dark;
+            this.dp = host.getResources().getDisplayMetrics().density;
+            rim.setStyle(Paint.Style.STROKE);
+            extra.setColor(dark ? 0x2a101217 : 0x30ffffff);   // panels (emoji grid) a touch denser
+        }
+
+        private void layers() {
+            layersAt = Tint.lifted();
+            int[] L = HonorGlass.bodyLayers(host.getContext(), dark);
+            l0.setColor(L[0]);
+            l1.setColor(L[1]);
+            l1.setBlendMode(L[2] == 1 ? android.graphics.BlendMode.LIGHTEN : android.graphics.BlendMode.LUMINOSITY);
+            mk.setColor(L[3]);
+        }
+
+        @Override public void draw(Canvas c) {
+            Rect b = getBounds();
+            if (b.isEmpty()) return;
+            if (layersAt == null || layersAt != Tint.lifted()) layers();
+            float R = 28 * dp;
+            rf.set(b.left, Math.max(b.top, top), b.right, b.bottom);
+            path.reset();
+            path.addRoundRect(rf, R, R, android.graphics.Path.Direction.CW);
+            c.drawPath(path, l0);
+            c.drawPath(path, l1);
+            c.drawPath(path, mk);
+            if (panel) c.drawPath(path, extra);
+            // rim round the whole shape, bottom included; the AI rainbow takes it over
+            int ai = HonorGlass.aiEdgeColor;
+            float in = 1.2f * dp;
+            rf.inset(in, in);
+            if (ai != 0) {
+                float th = Math.max(2f, HonorGlass.aiEdgeThickness) * dp * 0.55f;
+                rim.setColor(ai);
+                rim.setAlpha((int) (Color.alpha(ai) * 0.35f));
+                rim.setStrokeWidth(th * 2.2f);
+                c.drawRoundRect(rf, R - in, R - in, rim);
+                rim.setColor(ai);
+                rim.setStrokeWidth(th);
+                c.drawRoundRect(rf, R - in, R - in, rim);
+            } else {
+                rim.setColor(dark ? 0x40ffffff : 0x66ffffff);
+                rim.setStrokeWidth(1.2f * dp);
+                c.drawRoundRect(rf, R - in, R - in, rim);
+            }
+        }
+
+        @Override public void setAlpha(int a) {}
+        @Override public void setColorFilter(android.graphics.ColorFilter cf) {}
+        @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
+    }
+
     static final class StripDrawable extends Drawable {
         private final View host;
         private final boolean dark;

@@ -77,6 +77,7 @@ final class AiGlow extends View {
             if (!(root instanceof FrameLayout)) return;
             if (instance == null) {
                 if (!aiActive || failed || android.os.Build.VERSION.SDK_INT < 33) return;   // RuntimeShader: API 33+
+                Glass.aiDiag(root);
                 instance = new AiGlow(root.getContext());
                 FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1, Gravity.TOP);
                 ((FrameLayout) root).addView(instance, lp);
