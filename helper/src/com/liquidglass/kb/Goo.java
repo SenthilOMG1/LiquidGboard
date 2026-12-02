@@ -144,14 +144,22 @@ final class Goo {
         return v / (1f + Math.abs(v) * 0.6f);
     }
 
-    private void light(int event) {
+    private void light(final int event) {
         lastLightAt = android.os.SystemClock.uptimeMillis();
         if (bridgeShown) return; // the bridge render carries the light while connected
+        if (!HonorGlass.available()) return;
+        // Honor's material call is a synchronous system call: run it right after this touch event,
+        // so Gboard commits the key (and plays its haptic) first
+        key.post(new Runnable() { @Override public void run() { lightNow(event); } });
+    }
+
+    private void lightNow(int event) {
+        if (bridgeShown || !key.isAttachedToWindow()) return;
         if (!HonorGlass.available()) return;
         Object cap = key.getTag(Glass.TAG_CAP);
         if (!(cap instanceof RectF)) return;
         RectF r = (RectF) cap;
-        float radius = Glass.capRadius(r, key.getResources().getDisplayMetrics().density);
+        float radius = Glass.capRadius(key, r, key.getResources().getDisplayMetrics().density);
         HonorGlass.apply(key, Glass.kindOf(key), r, radius, Glass.dark(key.getContext()),
                 Math.max(r.left, Math.min(r.right, lx)), Math.max(r.top, Math.min(r.bottom, ly)), event);
     }
@@ -220,12 +228,8 @@ final class Goo {
         }
         applyTransform(amount);
         long nowNs = System.nanoTime();
-        if (bridgeShown || connected || nowNs - lastBridgeNs > 15_000_000L) { // neck geometry at most ~60 Hz
-            if (nowNs - lastBridgeNs > 15_000_000L || !bridgeShown) {
-                lastBridgeNs = nowNs;
-                try { updateBridge(amount); } catch (Throwable t) { L.e("bridge", t); }
-            }
-        } else {
+        if (nowNs - lastBridgeNs > 15_000_000L) {                  // neck geometry at most ~60 Hz
+            lastBridgeNs = nowNs;
             try { updateBridge(amount); } catch (Throwable t) { L.e("bridge", t); }
         }
         boolean settled = !down && press.settled() && ox.settled() && oy.settled() && !bridgeShown && bridge.value < 0.02f;
@@ -309,7 +313,7 @@ final class Goo {
 
         boolean want = partner != null && bridge.value > 0.02f;
         android.graphics.Path body = want ? fusedOutline(cap, dp) : null;
-        float radius = Glass.capRadius(cap, dp);
+        float radius = Glass.capRadius(key, cap, dp);
         boolean dark = Glass.dark(key.getContext());
         boolean honor = HonorGlass.available();
         if (body != null) {
@@ -350,7 +354,7 @@ final class Goo {
         Object c = hidden.getTag(Glass.TAG_CAP);
         if (c instanceof RectF) {
             RectF r = (RectF) c;
-            HonorGlass.apply(hidden, Glass.kindOf(hidden), r, Glass.capRadius(r, dp), dark, 0, 0, -1);
+            HonorGlass.apply(hidden, Glass.kindOf(hidden), r, Glass.capRadius(hidden, r, dp), dark, 0, 0, -1);
         }
         hidden = null;
     }
@@ -404,7 +408,7 @@ final class Goo {
         if (pr == null) return null;
         float[] a = toLocal(pr.left, pr.top), b = toLocal(pr.right, pr.bottom);
         RectF n = new RectF(Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1]));
-        float ra = Glass.capRadius(cap, dp), rb = Glass.capRadius(n, dp);
+        float ra = Glass.capRadius(key, cap, dp), rb = Glass.capRadius(partner, n, dp);
         float rest = Math.max(1f, restGap(partner, bdirX, bdirY));
         // blend radius grows with the bridge spring: the drops reach out, fuse, and on letting go
         // the shrinking k pinches the neck off by itself

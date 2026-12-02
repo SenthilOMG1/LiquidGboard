@@ -38,6 +38,12 @@ melt into each other when you drag, and every touch is tuned on Honor's Magic Ha
 - **Enter key** is accent-tinted glass in your Material You colour. Toolbar buttons are round glass.
 - Emoji / GIF / sticker panels: glass tabs with a liquid selection lens that slides and stretches.
 
+### On other phones (universal glass)
+Phones without MagicOS 11 get LiquidGboard's own glass automatically: the system's cross-window blur behind the
+keyboard (Android 12+) and every key drawn as a glass lens by a GPU shader (Android 13+), with a rim light that
+follows the phone's tilt, liquid merging, and a pressed key that magnifies its own letter. Real refraction of the
+app behind is Honor-only: stock Android doesn't let a keyboard read another app's pixels.
+
 ### Liquid motion
 - **Finger-tracked press.** The key swells under your finger, leans and stretches toward it, then
   springs back with one soft wobble. Real spring physics on the display's frame clock (60-120 Hz),
@@ -45,6 +51,8 @@ melt into each other when you drag, and every touch is tuned on Honor's Magic Ha
 - **Keys melt together.** Drag deliberately from one key toward its neighbour and the two caps fuse
   into one body (signed-distance smooth-min, the same maths as Honor's `HnFusionView`), the neck
   stretches as you pull and pinches off when you let go.
+- **Swipe down on the suggestion bar** to put the keyboard away (setting, on by default).
+- **Seamless navigation bar.** The glass continues under the hide-keyboard and switch-keyboard buttons.
 - **AI glow.** While Rambler (voice) or AI Writing Tools are active, a rainbow edge light travels
   around the glass.
 
@@ -96,6 +104,10 @@ Two ways, both use **your own Gboard**. Nothing of Google's is ever downloaded f
 **Rambler voice typing (optional).** Rambler needs Gboard's voice module, which the Play Store doesn't install by
 default and which this project can't redistribute. The installer walks you through downloading your exact Gboard
 version's APK bundle from APKMirror yourself (one file, about 130 MB) and picks the module out of it.
+
+**Updates.** The installer checks GitHub once a day for a new release (it only reads the public release list) and
+notifies you. Install the new installer, open it and tap **Update LiquidGboard** to repatch your keyboard with the
+new features; it also offers this when Gboard itself has updated. Your settings stay.
 
 Notes: the installer works with any Gboard version (it finds Gboard's internals by fingerprint, see below). Updates:
 open the installer again and tap Reinstall. The signing key lives in the installer, so if you uninstall the
@@ -155,7 +167,9 @@ helper/src (Java) ──javac + d8──▶ classes N.dex ─────┤
 | `HonorGlass.java` | MagicOS 11 material recipes (body, panel, key, accent, popup, picker, lens) |
 | `Goo.java` | finger-tracked spring press and key-to-key liquid fusion |
 | `Haptics.java` | touch hub, key classification, Honor named effects + HnHapticPlayer waveforms |
+| `Universal.java` | glass on non-Honor phones: AGSL key shader, pressed-key lens, tilt light |
 | `Tint.java` | colour picking of the app behind: black / white adaptive key labels |
+| `Prefs.java`, `L.java`, `Perf.java`, `SystemGlass.java` | settings store, private log, Honor animation boost, system transparency |
 | `Slider.java`, `AiGlow.java`, `Chips.java`, `Mic.java` | tab lens, AI glow, clipboard chips, dictation state |
 | `Flags.java` | Rambler / Writing Tools flag overrides |
 | `SettingsActivity.java` | LiquidGboard settings (glass, motion, haptics, AI), linked from Gboard's settings |
@@ -175,8 +189,10 @@ Tested on 18.4.1 and 18.6.3. Just open the installer again after Gboard updates.
 **My learned words?** LiquidGboard is a separate app with its own dictionary. Gboard's personal
 dictionary export / import works.
 
-**Is it safe?** No network permissions are added; the patches only change look, feel and flags.
-Read the patcher and helper: it is all here.
+**Is it safe?** The keyboard gets no new permissions; the patches only change look, feel and flags. The installer's
+only network use is the daily update check against GitHub's public release list. Rambler's voice module is only
+accepted from a file signed by Google, the same certificate as your installed Gboard. Read the patcher and helper:
+it is all here.
 
 ## Support
 
@@ -191,7 +207,10 @@ Made by Senthil & Miya.
 - **PixelBoard** (Akshay Kadam): its work showed which Gboard flags unlock Rambler and AI Writing Tools, and how
   to get past Gboard's signature check. LiquidGboard is built from stock Gboard and contains no PixelBoard code.
 - **ARSCLib / APKEditor** (REAndroid): the APK, resource and dex engine behind the installer (Apache-2.0).
-- **apksig** (Android Open Source Project): signing in the installer (Apache-2.0).
+- **apksig** (Android Open Source Project): signing and signature checks in the installer (Apache-2.0).
+- **Liquid-Glass-Android** (pandadog / QWEA0): the universal shader adapts its glass maths (MIT).
+
+Licence texts for bundled third-party code are in [licenses/](licenses).
 
 ## License
 

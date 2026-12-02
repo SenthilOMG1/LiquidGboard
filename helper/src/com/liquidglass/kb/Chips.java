@@ -41,7 +41,8 @@ final class Chips {
     private static ClipboardManager cm;
     private static ViewGroup host;
     private static TextView chip;
-    private static int lastShown;   // hash only: the clip text itself is never kept
+    private static int lastShown;
+    private static long attachedAt;   // hash only: the clip text itself is never kept
     private static final Runnable HIDE = new Runnable() {
         @Override public void run() { hide(true); }
     };
@@ -56,11 +57,25 @@ final class Chips {
         Found(Kind k, String v, String l) { kind = k; value = v; label = l; }
     }
 
+    /** Keyboard view detached: drop the chip, give the toolbar back, release the old view. */
+    static void detach(View root) {
+        try {
+            if (host != root) return;
+            hide(false);
+            host = null;
+        } catch (Throwable t) {
+            L.e("chips detach", t);
+        }
+    }
+
     /** Called from Glass on every keyboard show (InputView). */
     static void attach(final View root) {
         try {
             if (chip == null && covered != null) uncover(false);   // never leave the toolbar hidden without a chip
             if (!(root instanceof ViewGroup) || !Prefs.b(root.getContext(), Prefs.SMART_CLIP)) return;
+            long now = android.os.SystemClock.uptimeMillis();
+            if (host == root && now - attachedAt < 1000) return;   // clipboard changes come via the listener
+            attachedAt = now;
             host = (ViewGroup) root;
             if (cm == null) {
                 cm = (ClipboardManager) root.getContext().getApplicationContext().getSystemService(Context.CLIPBOARD_SERVICE);

@@ -97,6 +97,7 @@ public final class Glass {
                     @Override public void onViewAttachedToWindow(View v) {}
                     @Override public void onViewDetachedFromWindow(View v) {
                         try { if (v.getTag(TAG_POPUP_ROOT) == null) Universal.light(v.getContext(), false); } catch (Throwable ignored) {}
+                        Chips.detach(v);
                     }
                 });
                 root.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
@@ -184,6 +185,7 @@ public final class Glass {
                 if (honor) {
                     HonorGlass.apply(k, k == right ? HonorGlass.Kind.ACCENT : HonorGlass.Kind.KEY, cap, d / 2f, dark, 0, 0, -1);
                     k.setTag(TAG_CAP, cap);
+                    k.setTag(TAG_CAP_R, d / 2f);
                     k.setBackground(new Probe(k, cap, d / 2f));
                 } else {
                     k.setBackground(new KeyDrawable(k, dark, dp));
@@ -236,6 +238,7 @@ public final class Glass {
                 RectF cap = new RectF((k.getWidth() - d) / 2f, (k.getHeight() - d) / 2f, (k.getWidth() + d) / 2f, (k.getHeight() + d) / 2f);
                 HonorGlass.apply(k, HonorGlass.Kind.ACCENT, cap, d / 2f, dark, 0, 0, -1);
                 k.setTag(TAG_CAP, cap);
+                k.setTag(TAG_CAP_R, d / 2f);
                 k.setBackground(new Probe(k, cap, d / 2f));
             }
         }
@@ -267,6 +270,7 @@ public final class Glass {
                 RectF r = new RectF(0, 0, v.getWidth(), v.getHeight());
                 HonorGlass.apply(v, HonorGlass.Kind.KEY, r, v.getHeight() / 2f, dark, 0, 0, -1);
                 v.setTag(TAG_CAP, r);
+                v.setTag(TAG_CAP_R, v.getHeight() / 2f);
                 v.setBackground(new Probe(v, r, v.getHeight() / 2f));
                 pillDone.put(v, v.getWidth() + "x" + v.getHeight() + dark + generation);
                 insideGlass = true;
@@ -278,6 +282,7 @@ public final class Glass {
                 RectF r = new RectF(0, 0, v.getWidth(), v.getHeight());
                 HonorGlass.apply(v, HonorGlass.Kind.KEY, r, v.getHeight() / 2f, dark, 0, 0, -1);
                 v.setTag(TAG_CAP, r);
+                v.setTag(TAG_CAP_R, v.getHeight() / 2f);
                 v.setBackground(new Probe(v, r, v.getHeight() / 2f));
                 pillDone.put(v, sig);
             }
@@ -370,6 +375,13 @@ public final class Glass {
         if (root.getWidth() == 0 || root.getWindowVisibility() != View.VISIBLE) return;
         Context c = root.getContext();
         if (!Prefs.b(c, Prefs.GLASS_ON)) return;
+        if (root.getTag(TAG_POPUP_ROOT) == null) {
+            // every frame: Gboard repaints the bar colour on each layout switch (letters <-> numbers),
+            // a throttled check let it show for a few frames = flicker. The colour check is a field read.
+            Window nw = imeWindow != null ? imeWindow.get() : null;
+            long nb = android.os.SystemClock.uptimeMillis();
+            if (nw == null || nw.getNavigationBarColor() != Color.TRANSPARENT || nb - navBarAt > 250) { navBarAt = nb; navBar(root); }
+        }
         Drawable rb = root.getBackground();
         if (rb != null && !(rb instanceof BodyDrawable) && HonorGlass.available()) root.setBackground(null);
         Object o = root.getTag(TAG_KEYS);
@@ -448,13 +460,7 @@ public final class Glass {
     private static void universalNavStrip(View root, boolean dark, float dp) {
         View decor = root.getRootView();
         if (decor == null || decor == root) return;
-        InputMethodService ims = findIms(root.getContext());
-        try {
-            if (ims != null && ims.getWindow() != null && ims.getWindow().getWindow() != null) {
-                Window w = ims.getWindow().getWindow();
-                if (w.getNavigationBarColor() != Color.TRANSPARENT) w.setNavigationBarColor(Color.TRANSPARENT);
-            }
-        } catch (Throwable ignored) {}
+        universalNavColor(root, dark);
         int[] rl = new int[2];
         root.getLocationInWindow(rl);
         ArrayList<View> strips = new ArrayList<>();
@@ -469,11 +475,153 @@ public final class Glass {
         }
     }
 
+    /**
+     * The gesture-bar area below the keyboard is outside the IME window: the system paints it in
+     * the IME window's navigation-bar colour, which Gboard sets to its light theme grey (a white bar
+     * under dark glass). Match the glass instead, every show, with the contrast scrim off.
+     */
+    static void universalNavColor(View root, boolean dark) { navBar(root); }
+
+    private static WeakReference<Window> imeWindow;
+
+    /**
+     * Seamless navigation bar (both paths): the strip with the hide / switch-keyboard buttons is the
+     * window's navigation-bar colour, drawn by the decor ON TOP of the keyboard, and Gboard repaints
+     * it with its theme colour on every show (a white bar under the glass). Keep it transparent so
+     * the glass slab, which already reaches the bottom of the window, continues under the buttons,
+     * and give the buttons the same colour as the key labels. Cheap: field reads unless changed.
+     */
+    private static WeakReference<View> imeNavFrame;
+    private static long navBarAt;
+    private static final java.util.HashSet<String> navLogged = new java.util.HashSet<>();
+
+    /**
+     * Android's own IME navigation-bar frame (holds the hide-keyboard button) sits in the keyboard
+     * window below Gboard's keys; the system / Gboard give it an opaque fill on show. Clear it, and
+     * the fill of its children, so the glass behind shows through.
+     */
+    private static void clearImeNavFrame(View decor) {
+        View f = imeNavFrame != null ? imeNavFrame.get() : null;
+        if (f == null || f.getRootView() != decor) {
+            f = findByClass(decor, "android.inputmethodservice.navigationbar.NavigationBarFrame");
+            if (f == null) return;
+            imeNavFrame = new WeakReference<>(f);
+        }
+        clearFills(f, 0);
+    }
+
+    /**
+     * Gboard's InputView paints its bottom padding (the gesture-bar strip) with a solid theme colour
+     * in onDraw, every frame: that is the white bar under the glass. Its Paint (the only Paint field
+     * of InputView, found by type, so any Gboard version) gets a "keep destination" blend mode, so
+     * the fill draws nothing and the glass slab continues under the navigation buttons.
+     */
+    /** Glass turned off: Gboard's own gesture-bar fill comes back. */
+    static void restorePaddingFill(View root) {
+        if (root.getTag(TAG_DONE + 8) == null) return;
+        root.setTag(TAG_DONE + 8, null);
+        try {
+            for (Class<?> k = root.getClass(); k != null && k != android.widget.FrameLayout.class; k = k.getSuperclass())
+                for (java.lang.reflect.Field fl : k.getDeclaredFields()) {
+                    if (fl.getType() != android.graphics.Paint.class || java.lang.reflect.Modifier.isStatic(fl.getModifiers())) continue;
+                    fl.setAccessible(true);
+                    android.graphics.Paint p = (android.graphics.Paint) fl.get(root);
+                    if (p != null) p.setXfermode(null);
+                }
+            root.invalidate();
+        } catch (Throwable t) {
+            L.e("padding fill restore", t);
+        }
+    }
+
+    static void killPaddingFill(View root) {
+        if (root.getTag(TAG_DONE + 8) != null) return;
+        root.setTag(TAG_DONE + 8, Boolean.TRUE);
+        int n = 0;
+        try {
+            for (Class<?> k = root.getClass(); k != null && k != android.widget.FrameLayout.class; k = k.getSuperclass()) {
+                for (java.lang.reflect.Field fl : k.getDeclaredFields()) {
+                    if (fl.getType() != android.graphics.Paint.class || java.lang.reflect.Modifier.isStatic(fl.getModifiers())) continue;
+                    fl.setAccessible(true);
+                    android.graphics.Paint p = (android.graphics.Paint) fl.get(root);
+                    if (p == null) continue;
+                    p.setXfermode(new android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.DST));
+                    n++;
+                }
+            }
+            root.invalidate();
+        } catch (Throwable t) {
+            L.e("padding fill", t);
+        }
+        L.d("gesture-bar fill disabled (" + n + " paint)");
+    }
+
+    private static void clearFills(View v, int depth) {
+        Drawable bg = v.getBackground();
+        String cls = v.getClass().getSimpleName();
+        if (bg != null && !(bg instanceof BodyDrawable) && !cls.equals("KeyButtonView")) {      // buttons keep their ripple
+            String what = cls + " " + bg.getClass().getSimpleName()
+                    + (bg instanceof ColorDrawable ? String.format("#%08x", ((ColorDrawable) bg).getColor()) : "");
+            if (navLogged.add(what)) L.d("ime nav fill cleared: " + what);
+            v.setBackground(null);
+        }
+        if (v instanceof ViewGroup && depth < 4)
+            for (int i = 0; i < ((ViewGroup) v).getChildCount(); i++) clearFills(((ViewGroup) v).getChildAt(i), depth + 1);
+    }
+
+    private static View findByClass(View v, String name) {
+        if (v.getClass().getName().equals(name)) return v;
+        if (v instanceof ViewGroup)
+            for (int i = 0; i < ((ViewGroup) v).getChildCount(); i++) {
+                View r = findByClass(((ViewGroup) v).getChildAt(i), name);
+                if (r != null) return r;
+            }
+        return null;
+    }
+
+    static void navBar(View root) {
+        try {
+            Window w = imeWindow != null ? imeWindow.get() : null;
+            if (w == null) {
+                InputMethodService ims = findIms(root.getContext());
+                if (ims == null || ims.getWindow() == null || ims.getWindow().getWindow() == null) return;
+                w = ims.getWindow().getWindow();
+                imeWindow = new WeakReference<>(w);
+            }
+            if (w.getDecorView() != root.getRootView()) {
+                // a popup window, or a new keyboard window after the IME restarted: re-resolve once
+                InputMethodService ims = findIms(root.getContext());
+                Window nw = ims != null && ims.getWindow() != null ? ims.getWindow().getWindow() : null;
+                if (nw == null || nw.getDecorView() != root.getRootView()) return;
+                w = nw;
+                imeWindow = new WeakReference<>(w);
+            }
+            clearImeNavFrame(w.getDecorView());
+            if (root.getClass().getName().endsWith(".InputView")) killPaddingFill(root);
+            if ((w.getAttributes().flags & WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS) == 0)
+                w.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+            if (w.getNavigationBarColor() != Color.TRANSPARENT) w.setNavigationBarColor(Color.TRANSPARENT);
+            if (w.getNavigationBarDividerColor() != Color.TRANSPARENT) w.setNavigationBarDividerColor(Color.TRANSPARENT);
+            if (w.isNavigationBarContrastEnforced()) w.setNavigationBarContrastEnforced(false);
+            android.view.WindowInsetsController ic = w.getInsetsController();
+            if (ic != null) {
+                int mask = android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                int lc = labelColor(root.getContext());
+                boolean darkIcons = lc != 0 ? lc == Color.BLACK : !dark(root.getContext());
+                int want = darkIcons ? mask : 0;
+                if ((ic.getSystemBarsAppearance() & mask) != want) ic.setSystemBarsAppearance(want, mask);
+            }
+        } catch (Throwable t) {
+            L.e("nav bar", t);
+        }
+    }
+
     /** Universal path: shown -> retry the system blur; hidden -> no key may stay merged or hidden. */
     private static void universalWindow(View root, boolean shown) {
         try {
             if (shown) {
                 if (root.getBackground() instanceof BodyDrawable) ((BodyDrawable) root.getBackground()).retryBlur();
+                universalNavColor(root, dark(root.getContext()));
                 return;
             }
             Object o = root.getTag(TAG_KEYS);
@@ -873,6 +1021,7 @@ public final class Glass {
             // glass turned off: Gboard's own label colours back, no backdrop sampling
             Tint.stop();
             recolor(root);
+            restorePaddingFill(root);
             return;
         }
         if (!Prefs.b(c, Prefs.ADAPT_COLOR)) Tint.stop();
@@ -1079,7 +1228,7 @@ public final class Glass {
 
     private static View findById(View v, String name) {
         try {
-            if (v.getId() != View.NO_ID && name.equals(v.getResources().getResourceEntryName(v.getId()))) return v;
+            if (v.getId() != View.NO_ID && name.equals(idName(v))) return v;
         } catch (Throwable ignored) {}
         if (v instanceof ViewGroup) {
             ViewGroup g = (ViewGroup) v;
@@ -1121,9 +1270,17 @@ public final class Glass {
                 if (w.getNavigationBarColor() != Color.TRANSPARENT) w.setNavigationBarColor(Color.TRANSPARENT);
             }
         } catch (Throwable ignored) {}
+        navBar(root);
         int[] rl = new int[2];
         root.getLocationInWindow(rl);
         int rootBottom = rl[1] + root.getHeight();
+        if (dumpedRoots.add("strip")) {
+            try { dumpStrip(decor, decor.getHeight() - 140); } catch (Throwable t) { L.e("strip dump", t); }
+            final View dd = decor;
+            decor.postDelayed(new Runnable() { @Override public void run() {
+                try { L.d("---- strip later ----"); dumpStrip(dd, dd.getHeight() - 140); } catch (Throwable t) { L.e("strip dump", t); }
+            } }, 1500);
+        }
         if (dumpedRoots.add("decor")) {
             L.d("---- decor (root at y=" + rl[1] + " h=" + root.getHeight() + " bottom=" + rootBottom + ", window h=" + decor.getHeight() + ") ----");
             dumpDecor(decor, root, 0);
@@ -1140,6 +1297,20 @@ public final class Glass {
             if (!sig.equals(styled.get(v))) L.d("nav strip glass " + v.getClass().getSimpleName() + " " + idName(v) + " " + v.getWidth() + "x" + v.getHeight());
             styled.put(v, sig);
         }
+    }
+
+    /** One-off: every view reaching into the bottom strip (gesture-bar area) of the IME window. */
+    private static void dumpStrip(View v, int top) {
+        int[] l = new int[2];
+        v.getLocationInWindow(l);
+        if (l[1] + v.getHeight() > top && v.getHeight() > 0) {
+            Drawable bg = v.getBackground();
+            L.d("strip " + v.getClass().getName() + " id=" + idName(v) + " y=" + l[1] + " " + v.getWidth() + "x" + v.getHeight()
+                    + " pad=" + v.getPaddingBottom() + " vis=" + v.getVisibility()
+                    + " bg=" + (bg == null ? "-" : bg.getClass().getName() + (bg instanceof ColorDrawable ? String.format("#%08x", ((ColorDrawable) bg).getColor()) : ""))
+                    + " fg=" + (v.getForeground() == null ? "-" : v.getForeground().getClass().getSimpleName()));
+        }
+        if (v instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) v).getChildCount(); i++) dumpStrip(((ViewGroup) v).getChildAt(i), top);
     }
 
     private static void dumpDecor(View v, View root, int depth) {
@@ -1343,10 +1514,11 @@ public final class Glass {
             }
             float tw = label.getPaint().measureText(word) + 36 * dp;
             float w = Math.min(k.getWidth() - 8 * dp, Math.max(tw, 64 * dp));
-            float h = Math.min(k.getHeight() - 20 * dp, 44 * dp);
+            float h = Math.max(8 * dp, Math.min(k.getHeight() - 20 * dp, 44 * dp));
             RectF cap = new RectF((k.getWidth() - w) / 2f, (k.getHeight() - h) / 2f, (k.getWidth() + w) / 2f, (k.getHeight() + h) / 2f);
             HonorGlass.apply(k, HonorGlass.Kind.KEY, cap, h / 2f, dark, 0, 0, -1);
             k.setTag(TAG_CAP, cap);
+            k.setTag(TAG_CAP_R, h / 2f);
             k.setBackground(new Probe(k, cap, h / 2f));
             return;
         }
@@ -1356,6 +1528,7 @@ public final class Glass {
             RectF cap = new RectF((k.getWidth() - d) / 2f, (k.getHeight() - d) / 2f, (k.getWidth() + d) / 2f, (k.getHeight() + d) / 2f);
             HonorGlass.apply(k, isAccentKey(k) ? HonorGlass.Kind.ACCENT : HonorGlass.Kind.KEY, cap, d / 2f, dark, 0, 0, -1);
             k.setTag(TAG_CAP, cap);
+            k.setTag(TAG_CAP_R, d / 2f);
             k.setBackground(new Probe(k, cap, d / 2f));
             return;
         }
@@ -1364,10 +1537,12 @@ public final class Glass {
             float radius = Math.min(12 * dp, cap.height() / 2f);
             HonorGlass.apply(k, isAccentKey(k) ? HonorGlass.Kind.ACCENT : HonorGlass.Kind.KEY, cap, radius, dark, 0, 0, -1);
             k.setTag(TAG_CAP, cap);
+            k.setTag(TAG_CAP_R, null);
             k.setBackground(new Probe(k, cap, radius));
         } else {
             KeyDrawable kd = new KeyDrawable(k, dark, dp);
-            kd.round = inHeader(k);   // toolbar buttons: round glass, like the Honor path
+            kd.round = inHeader(k);
+            if (isAccentKey(k)) kd.accent = (0x66 << 24) | (HonorGlass.accent(k.getContext()) & 0xffffff);   // toolbar buttons: round glass, like the Honor path
             k.setTag(TAG_CAP, capRect(k, dp));   // before attaching: the drawable sizes its cap from it; the merge reads it too
             k.setBackground(kd);
         }
@@ -1385,6 +1560,14 @@ public final class Glass {
             if (((View) p).getTag(TAG_DONE) != null) return false;
         }
         return false;
+    }
+
+    /** Corner radius stored with a key's cap (pills, circles), else the normal key radius. */
+    static final int TAG_CAP_R = 0x6c6b0018;
+
+    static float capRadius(View k, RectF r, float dp) {
+        Object t = k != null ? k.getTag(TAG_CAP_R) : null;
+        return t instanceof Float ? (Float) t : capRadius(r, dp);
     }
 
     /** Typical letter-key width of the current layout (median), 0 unknown: edge keys use it. */
@@ -1952,6 +2135,10 @@ public final class Glass {
 
     /** A glass key cap. Reacts to the pressed state with a jelly squish. */
     static final class KeyDrawable extends Drawable {
+        /** Accent tint (ARGB) under the glass for action keys, 0 = none. */
+        int accent;
+        private Paint accentPaint;
+
         final boolean dark;
         private final View key;
         private final float dp;
@@ -2054,6 +2241,11 @@ public final class Glass {
             if (blur != null) {
                 blur.setBounds((int) cap.left, (int) cap.top, (int) cap.right, (int) cap.bottom);
                 blur.draw(c);
+            }
+            if (accent != 0) {                       // Enter / action key: lightly tinted glass, like Honor's ACCENT
+                if (accentPaint == null) accentPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                accentPaint.setColor(accent);
+                c.drawRoundRect(cap, r, r, accentPaint);
             }
             if (Universal.shaders()) {
                 try {

@@ -71,7 +71,8 @@ public final class Patcher {
     }
 
     private static void die(String m) throws PatchException {
-        throw new PatchException("patch failed: " + m + " (is this Gboard " + TESTED_VERSION + "?)");
+        throw new PatchException("patch failed: " + m + " (this Gboard version changed something LiquidGboard looks for;"
+                + " please open an issue on GitHub with this log. Tested on " + TESTED_VERSION + ")");
     }
 
     // ------------------------------------------------------------------ entry
@@ -456,14 +457,18 @@ public final class Patcher {
             if (!fg.find()) die("flag getter body");
             Matcher nameField = Pattern.compile("iget-object (\\w+), \\1, " + fc + "->(\\w+):Ljava/lang/String;\\n").matcher(s);
             if (!nameField.find()) die("flag name field");
-            if (Integer.parseInt(gm.group(1)) < 2) die("flag getter registers");
-            String reg = fg.group(2), other = reg.equals("v0") ? "v1" : "v0";
+            // two fresh registers (.locals + 2): no existing register is overwritten, whatever the
+            // rest of the method still reads (p registers renumber themselves with .locals)
+            int loc = Integer.parseInt(gm.group(1));
+            if (loc + 1 > 15) die("flag getter registers");
+            String reg = fg.group(2), other = "v" + loc, nameReg = "v" + (loc + 1);
             String newBody = fg.group(1)
                     + "iget-object " + other + ", " + reg + ", " + fg.group(3) + "->" + fg.group(4) + ":Ljava/lang/Object;\n\n"
-                    + "    iget-object " + reg + ", p0, " + flag + "->" + nameField.group(2) + ":Ljava/lang/String;\n\n"
-                    + "    invoke-static {" + reg + ", " + other + "}, Lcom/liquidglass/kb/Flags;->value(Ljava/lang/String;Ljava/lang/Object;)Ljava/lang/Object;\n\n"
+                    + "    iget-object " + nameReg + ", p0, " + flag + "->" + nameField.group(2) + ":Ljava/lang/String;\n\n"
+                    + "    invoke-static {" + nameReg + ", " + other + "}, Lcom/liquidglass/kb/Flags;->value(Ljava/lang/String;Ljava/lang/Object;)Ljava/lang/Object;\n\n"
                     + "    move-result-object p0\n" + fg.group(5) + "return-object p0" + body.substring(fg.end());
-            s = s.substring(0, gm.end()) + newBody + s.substring(gEnd);
+            String header = s.substring(0, gm.start(1)) + (loc + 2) + s.substring(gm.end(1), gm.end());
+            s = header + newBody + s.substring(gEnd);
             put(flag, s);
         }
         if (once("queue", owner.get(FP_LANG_QUEUE))) {
@@ -486,8 +491,11 @@ public final class Patcher {
             Matcher sc = staticHeader(s, "\\w+\\(Landroid/content/Context;Ljava/lang/String;\\)Z");
             if (sc == null) die("signature verifier");
             if (Integer.parseInt(sc.group(1)) < 1) die("signature verifier registers");
-            if (!s.startsWith("\n    const/4 v0, 0x1\n\n    return v0", sc.end())) {
-                put(sig, insertAt(s, sc.end(), "\n    const/4 v0, 0x1\n\n    return v0\n"));
+            // only LiquidGboard itself is treated as Google-signed; every other package keeps Gboard's real check
+            String hook = "Lcom/liquidglass/kb/Flags;->trusted(Landroid/content/Context;Ljava/lang/String;)Z";
+            if (!s.contains(hook)) {
+                put(sig, insertAt(s, sc.end(), "\n    invoke-static {p0, p1}, " + hook + "\n\n    move-result v0\n\n"
+                        + "    if-eqz v0, :lkb_sig_real\n\n    const/4 v0, 0x1\n\n    return v0\n\n    :lkb_sig_real\n"));
             }
 
         }

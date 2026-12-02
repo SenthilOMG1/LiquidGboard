@@ -110,6 +110,7 @@ final class AiGlow extends View {
             }
             // shown again while AI is still on: the loop stopped when the keyboard hid, restart it
             if (want > 0f && !g.ticking && g.isShown()) g.start();
+            failures = 0;   // only failures in a row count
         } catch (Throwable t) {
             failed = ++failures >= 3; // a transient failure may retry; a broken one stops after 3
             L.e("ai glow", t);
