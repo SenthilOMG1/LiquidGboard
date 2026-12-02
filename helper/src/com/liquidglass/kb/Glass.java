@@ -353,7 +353,32 @@ public final class Glass {
 
     /** A header key much wider than tall that isn't a suggestion: a row of chips, not an icon button. */
     static boolean wideHeaderKey(View k) {
-        return k.getWidth() > k.getHeight() * 1.4f && !isCandidate(k);
+        // toolbar icon keys are ~1.4x as wide as tall (186x131): never a chip row
+        return k.getWidth() > k.getHeight() * 2.2f && !isCandidate(k) && !k.getClass().getName().contains("AccessPoint");
+    }
+
+    /**
+     * Text and icons on a glassed chip take the keyboard's label colour: Gboard's dark grey was made
+     * for its own white chip and vanished on the glass. Photos (the screenshot thumbnail) stay as is.
+     */
+    private static void paintChip(View v, int col) {
+        if (v.getClass().getName().endsWith("CardView")) return;
+        if (v instanceof TextView) {
+            TextView t = (TextView) v;
+            if (t.getCurrentTextColor() != col) t.setTextColor(col);
+        } else if (v instanceof android.widget.ImageView) {
+            android.widget.ImageView iv = (android.widget.ImageView) v;
+            Drawable d = iv.getDrawable();
+            boolean icon = d instanceof android.graphics.drawable.VectorDrawable
+                    || d instanceof android.graphics.drawable.DrawableWrapper && ((android.graphics.drawable.DrawableWrapper) d).getDrawable() instanceof android.graphics.drawable.VectorDrawable;
+            if (icon) {
+                android.content.res.ColorStateList want = android.content.res.ColorStateList.valueOf(col);
+                if (iv.getImageTintList() == null || iv.getImageTintList().getDefaultColor() != col) iv.setImageTintList(want);
+            }
+        } else if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) paintChip(g.getChildAt(i), col);
+        }
     }
 
     private static long headerTickAt;
@@ -369,6 +394,9 @@ public final class Glass {
         if (hdr == null || !hdr.isAttachedToWindow() || hdr.getRootView() != root.getRootView()) return;
         float dp = root.getResources().getDisplayMetrics().density;
         headerPills(hdr, root.getWidth(), dark(root.getContext()), dp, false);
+        int col = labelColor(root.getContext());
+        if (col != 0) for (View p : pillDone.keySet())
+            if (p != null && p.isAttachedToWindow() && p.getBackground() instanceof Probe) paintChip(p, col);
         if (headerDumps < 8) {
             StringBuilder b = new StringBuilder();
             shapeOf(hdr, b, 0);
