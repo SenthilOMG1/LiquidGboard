@@ -799,7 +799,7 @@ public final class Glass {
         if (!(c instanceof RectF)) return;
         RectF r = (RectF) c;
         float dp = k.getResources().getDisplayMetrics().density;
-        HonorGlass.apply(k, kindOf(k), r, capRadius(r, dp), dark(k.getContext()), 0, 0, -1);
+        HonorGlass.apply(k, kindOf(k), r, capRadius(k, r, dp), dark(k.getContext()), 0, 0, -1);
     }
 
     /** A visible key the glass pass would style that still wears Gboard's skin (or none of ours). */
@@ -1804,7 +1804,8 @@ public final class Glass {
 
     /** Corner radius of a key cap: round buttons (square caps) stay circles, keys get 12 dp. */
     static float capRadius(RectF cap, float dp) {
-        if (Math.abs(cap.width() - cap.height()) < 1.5f) return cap.height() / 2f;
+        // no "square cap = round button" guess: split / tablet letter keys are near-square and
+        // turned into circles (right-half "v" on a foldable). Round buttons carry TAG_CAP_R.
         return Math.min(keyRadiusDp() * dp, cap.height() / 2f);
     }
 
@@ -2231,8 +2232,17 @@ public final class Glass {
             float top = Math.max(0, cy - half), bottom = Math.min(h, cy + half);
             float half2 = Math.min(cy - top, bottom - cy);
             if (half2 > half * 0.7f) { r.top = cy - half2; r.bottom = cy + half2; }
-            // horizontal: a key much wider than its neighbours with an off-centre letter = edge key
-            if (stdKeyW > 0 && w > stdKeyW * 1.3f && Math.abs(c[0] - w / 2f) > w * 0.12f) {
+            // horizontal: an edge key ("a", "l") is a wide view whose real key is an inner "host" box
+            // (split / tablet layouts: 840 view, 630 host). Gboard's own key sits on that box: so does
+            // the cap. The median guess below misfired there (narrow a / l caps on a foldable).
+            View host = k instanceof ViewGroup ? findById(k, "host") : null;
+            if (host != null && host != k && host.getWidth() > 0 && host.getWidth() < w * 0.92f) {
+                Rect hr = new Rect();
+                host.getDrawingRect(hr);
+                ((ViewGroup) k).offsetDescendantRectToMyCoords(host, hr);
+                r.left = Math.max(0, hr.left + ix);
+                r.right = Math.min(w, hr.right - ix);
+            } else if (stdKeyW > 0 && w > stdKeyW * 1.3f && Math.abs(c[0] - w / 2f) > w * 0.12f) {
                 float cw = stdKeyW - 2 * ix;
                 float left = Math.max(0, Math.min(w - cw, c[0] - cw / 2f));
                 r.left = left;
