@@ -139,6 +139,13 @@ public final class Glass {
                                 return;
                             }
                             if (storm && loggedFills.add("layout storm")) L.d("layout storm: glass passes throttled");
+                            // only when the tree really changed since our last pass: our own pass
+                            // re-lays out (backgrounds, materials) and used to schedule the next one
+                            // forever (25 passes/s, keyboard <-> resize popup ping-pong = flicker)
+                            int ls = layoutSig(root, 0);
+                            Object last = root.getTag(TAG_DONE + 10);
+                            if (last instanceof Integer && (Integer) last == ls) return;
+                            root.setTag(TAG_DONE + 10, ls);
                             // resized keys / panel animations: coalesce to one pass per 40 ms
                             // (250 ms while a layout storm lasts), plus a trailing one
                             root.removeCallbacks(restyle);
@@ -423,7 +430,7 @@ public final class Glass {
                 lost = true;
                 continue;
             }
-            if (k instanceof ViewGroup && innerFill((ViewGroup) k)) stripBackgrounds(k);
+            if (k instanceof ViewGroup && innerFill((ViewGroup) k)) { trace("strip " + idName(k)); stripBackgrounds(k); }
             if (lc != 0 || k.getTag(TAG_LBL) != null) labelCheck(k, lc);
         }
         if (lost) {
@@ -448,7 +455,7 @@ public final class Glass {
         traceWhy.put(why, c == null ? 1 : c + 1);
         long now = android.os.SystemClock.uptimeMillis();
         if (now - traceAt > 1000) {
-            if (traceN > 3) L.d("restyle x" + traceN + "/s " + traceWhy);
+            if (traceN > 3) L.d("churn x" + traceN + "/s " + traceWhy);
             traceN = 0;
             traceWhy.clear();
             traceAt = now;
@@ -460,6 +467,7 @@ public final class Glass {
         TextView t = firstText(k);
         boolean off = t != null && lc != 0 && t.getCurrentTextColor() != lc;
         if (off || (lc == 0 && k.getTag(TAG_LBL) != null)) {
+            trace("label");
             paintLabels(k, lc);
             k.setTag(TAG_LBL, lc != 0 ? Boolean.TRUE : null);   // key-level marker: labels were recoloured
         } else if (lc != 0 && k.getTag(TAG_LBL) == null) {
@@ -657,6 +665,7 @@ public final class Glass {
                 if (l[1] - r[1] >= minTop) {
                     String what = v.getClass().getSimpleName() + " " + idName(v) + " h=" + v.getHeight();
                     if (bottomLogged.add(what)) L.d("bottom fill cleared: " + what + String.format(" #%08x", ((ColorDrawable) bg).getColor()));
+                    trace("bottomfill");
                     v.setBackground(null);
                 }
             }
@@ -762,6 +771,17 @@ public final class Glass {
     }
 
     /** A visible key the glass pass would style that still wears Gboard's skin (or none of ours). */
+    /** Cheap structural signature: views, visibility and sizes (not backgrounds / colours). */
+    private static int layoutSig(View v, int depth) {
+        int h = v.getVisibility() * 31 + v.getWidth() * 7 + v.getHeight();
+        if (v instanceof ViewGroup && depth < 10) {
+            ViewGroup g = (ViewGroup) v;
+            h = h * 31 + g.getChildCount();
+            for (int i = 0; i < g.getChildCount(); i++) h = h * 31 + layoutSig(g.getChildAt(i), depth + 1);
+        }
+        return h;
+    }
+
     private static long layoutBurstAt;
     private static int layoutBurst;
 
@@ -1158,6 +1178,7 @@ public final class Glass {
     private static long lastApplyAt;
 
     private static void apply(View root) {
+        trace(root.getTag(TAG_POPUP_ROOT) != null ? "apply popup" : "apply");
         if (!(root instanceof ViewGroup) || root.getWidth() == 0) return;
         lastApplyAt = android.os.SystemClock.uptimeMillis();
         if (root.getHeight() != lastRootH) {
