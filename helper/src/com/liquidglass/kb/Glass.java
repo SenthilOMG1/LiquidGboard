@@ -439,7 +439,7 @@ public final class Glass {
                 if (!cur.equals(kw) && lt != null) candidatePill(k, lt, cur, dark(c), k.getResources().getDisplayMetrics().density);
             }
             Object kc = k.getTag(TAG_CAP);
-            if (kc instanceof RectF && k.getTag(TAG_HINT) != kc) placeHints(k, (RectF) kc, k.getResources().getDisplayMetrics().density);
+            if (kc instanceof RectF && !hintSig(k, (RectF) kc).equals(k.getTag(TAG_HINT))) placeHints(k, (RectF) kc, k.getResources().getDisplayMetrics().density);
             if (lc != 0 || k.getTag(TAG_LBL) != null) labelCheck(k, lc);
         }
         if (lost) {
@@ -1334,10 +1334,15 @@ public final class Glass {
         try { clipUnderBar((ViewGroup) root, keys, panel); } catch (Throwable t) { L.e("clip under bar", t); }
 
         boolean keyGlass = Prefs.b(c, Prefs.KEY_GLASS);
-        if (root.getTag(TAG_POPUP_ROOT) == null) measureKeys(keys);
+        if (root.getTag(TAG_POPUP_ROOT) == null) {
+            measureKeys(keys);
+            boolean h = detectHints(keys);
+            if (h != hintsOn) { hintsOn = h; L.d("symbol hints " + (h ? "on: tighter key corners" : "off")); }
+        }
+        final String ksigBase = sig + (hintsOn ? ":hints" : "");
         if (root.getTag(TAG_POPUP_ROOT) == null) { Goo.setKeys(keys); Universal.setKeys(keys); }   // a popup's keys must not replace the board's (liquid merge)
         for (View k : keys) {
-            try { styleKey(k, honor && keyGlass, keyGlass, dark, dp, sig); } catch (Throwable t) { L.e("style key", t); }
+            try { styleKey(k, honor && keyGlass, keyGlass, dark, dp, ksigBase); } catch (Throwable t) { L.e("style key", t); }
             int lc = labelColor(c);
             if (lc != 0) { paintLabels(k, lc); k.setTag(TAG_LBL, Boolean.TRUE); }
         }
@@ -1725,7 +1730,7 @@ public final class Glass {
         }
         if (honor) {
             RectF cap = capRect(k, dp);
-            float radius = Math.min(12 * dp, cap.height() / 2f);
+            float radius = Math.min(keyRadiusDp() * dp, cap.height() / 2f);
             HonorGlass.apply(k, isAccentKey(k) ? HonorGlass.Kind.ACCENT : HonorGlass.Kind.KEY, cap, radius, dark, 0, 0, -1);
             k.setTag(TAG_CAP, cap);
             placeHints(k, cap, dp);
@@ -1745,7 +1750,30 @@ public final class Glass {
     /** Corner radius of a key cap: round buttons (square caps) stay circles, keys get 12 dp. */
     static float capRadius(RectF cap, float dp) {
         if (Math.abs(cap.width() - cap.height()) < 1.5f) return cap.height() / 2f;
-        return Math.min(12 * dp, cap.height() / 2f);
+        return Math.min(keyRadiusDp() * dp, cap.height() / 2f);
+    }
+
+    /** Symbol hints ("show symbols on keys") are on: caps use a tighter corner so they fit. */
+    static volatile boolean hintsOn;
+
+    static float keyRadiusDp() {
+        return hintsOn ? 9f : 12f;
+    }
+
+    private static boolean detectHints(ArrayList<View> keys) {
+        int seen = 0;
+        for (View k : keys) {
+            if (!(k instanceof ViewGroup) || isCandidate(k)) continue;
+            int texts = 0;
+            ArrayList<View> all = new ArrayList<>();
+            collectAll((ViewGroup) k, all);
+            for (View v : all)
+                if (v instanceof TextView && v.getVisibility() == View.VISIBLE && ((TextView) v).getText() != null
+                        && ((TextView) v).getText().length() > 0) texts++;
+            if (texts >= 2) return true;
+            if (++seen > 30) break;
+        }
+        return false;
     }
 
     private static boolean inHeader(View k) {
@@ -1808,43 +1836,6 @@ public final class Glass {
         return new RectF(ox + ink.left, base + ink.top, ox + ink.right, base + ink.bottom);
     }
 
-    private static final java.util.HashSet<String> keyDumped = new java.util.HashSet<>();
-
-    /** Diagnostics: the real geometry of one key's views (labels, padding, gravity, transforms). */
-    private static void dumpKey(View k, RectF cap) {
-        try {
-            TextView m = mainText(k);
-            String name = m != null && m.getText() != null ? m.getText().toString() : "?";
-            if (!(name.equals("d") || name.equals("q") || name.equals("D") || name.equals("Q")) || !keyDumped.add(name)) return;
-            L.d("KEY '" + name + "' " + k.getClass().getSimpleName() + " " + k.getWidth() + "x" + k.getHeight()
-                    + " pad=" + k.getPaddingLeft() + "," + k.getPaddingTop() + "," + k.getPaddingRight() + "," + k.getPaddingBottom() + " cap=" + cap.toShortString());
-            ArrayList<View> all = new ArrayList<>();
-            collectAll((ViewGroup) k, all);
-            Rect r = new Rect();
-            for (View v : all) {
-                v.getDrawingRect(r);
-                ((ViewGroup) k).offsetDescendantRectToMyCoords(v, r);
-                String extra = "";
-                if (v instanceof TextView) {
-                    TextView t = (TextView) v;
-                    android.text.Layout lay = t.getLayout();
-                    Rect ink = new Rect();
-                    if (t.getText() != null && t.getText().length() > 0) t.getPaint().getTextBounds(t.getText().toString(), 0, t.getText().length(), ink);
-                    extra = " text='" + t.getText() + "' size=" + t.getTextSize() + " grav=0x" + Integer.toHexString(t.getGravity())
-                            + " tpad=" + t.getTotalPaddingLeft() + "," + t.getTotalPaddingTop()
-                            + (lay != null ? " lineL=" + lay.getLineLeft(0) + " lineR=" + lay.getLineRight(0) + " base=" + lay.getLineBaseline(0) + " layW=" + lay.getWidth() : " nolayout")
-                            + " ink=" + ink.toShortString() + " scroll=" + t.getScrollX() + "," + t.getScrollY();
-                } else if (v instanceof ImageView) {
-                    extra = " img=" + (((ImageView) v).getDrawable() != null ? ((ImageView) v).getDrawable().getClass().getSimpleName() : "-");
-                }
-                L.d("  " + v.getClass().getSimpleName() + " id=" + idName(v) + " rect=" + r.toShortString() + " vis=" + v.getVisibility()
-                        + " tr=" + v.getTranslationX() + "," + v.getTranslationY() + " sc=" + v.getScaleX() + extra);
-            }
-        } catch (Throwable t) {
-            L.e("key dump", t);
-        }
-    }
-
     private static void placeHints(View k, RectF cap, float dp) {
         if (!(k instanceof ViewGroup) || cap == null) return;
         boolean pending = false;
@@ -1854,8 +1845,8 @@ public final class Glass {
             collectAll((ViewGroup) k, all);
             Rect vr = new Rect();
             float rad = capRadius(k, cap, dp);
-            float e = 2.5f * dp;                         // margin inside the glass edge
-            float gap = 2.5f * dp;                       // clear space around the letter
+            float e = 2f * dp;                           // margin inside the glass edge
+            float gap = 1f * dp;                         // clear space around the letter
             RectF letter = null;
             for (View v : all) {
                 if (!(v instanceof TextView) || v == main || v.getVisibility() != View.VISIBLE || v.getWidth() == 0) continue;
@@ -1869,28 +1860,20 @@ public final class Glass {
                     if (letter == null) { pending = true; break; }
                     letter.inset(-gap, -gap);
                 }
-                float bestDx = 0, bestDy = 0, scale = 1f;
-                boolean found = false;
-                for (float sc : new float[]{1f, 0.82f, 0.68f}) {
-                    // scaled about the glyph's top-right corner (the pivot set below)
-                    float w = (ink.right - ink.left) * sc, h = (ink.bottom - ink.top) * sc;
-                    float bx0 = ink.right - w, by1 = ink.top + h;
-                    float best = Float.MAX_VALUE;
-                    for (int dy = 0; dy <= 40; dy++) {
-                        for (int ddx = 0; ddx <= 40; ddx++) {
-                            float cost = ddx + dy;
-                            if (cost >= best) break;
-                            float dx = -ddx;
-                            float l = bx0 + dx, r = ink.right + dx, t2 = ink.top + dy, b = by1 + dy;
-                            if (!inRound(l, t2, cap, rad, e) || !inRound(r, t2, cap, rad, e)
-                                    || !inRound(l, b, cap, rad, e) || !inRound(r, b, cap, rad, e)) continue;
-                            if (letter != null && l < letter.right && r > letter.left && t2 < letter.bottom && b > letter.top) continue;
-                            best = cost; bestDx = dx; bestDy = dy;
-                        }
-                    }
-                    if (best < Float.MAX_VALUE) { scale = sc; found = true; break; }
+                // the same spot on every key: the 45-degree point of the cap's inner corner (where
+                // the eye reads "corner"), one uniform size; smaller only if it would touch the letter
+                float l0 = cap.left + e, t0 = cap.top + e, r0 = cap.right - e;
+                float rr = Math.max(0f, rad - e);
+                float ax = (r0 - rr) + rr * 0.7071f - 0.5f * dp;
+                float ay = (t0 + rr) - rr * 0.7071f + 0.5f * dp;
+                float bestDx = ax - ink.right, bestDy = ay - ink.top, scale = 0.75f;
+                for (float sc : new float[]{0.75f, 0.66f, 0.58f}) {
+                    scale = sc;
+                    float bx0 = ax - (ink.right - ink.left) * sc, by1 = ay + (ink.bottom - ink.top) * sc;
+                    boolean hit = letter != null && bx0 < letter.right && ax > letter.left && ay < letter.bottom && by1 > letter.top;
+                    if (!hit && bx0 >= l0) break;
                 }
-                if (!found) { bestDx = 0; bestDy = 0; scale = 1f; }             // nothing fits: leave Gboard's spot
+                boolean found = true;
                 t.setPivotX(ink.right - vr.left);
                 t.setPivotY(ink.top - vr.top);
                 if (Math.abs(t.getScaleX() - scale) > 0.01f) { t.setScaleX(scale); t.setScaleY(scale); }
@@ -1903,7 +1886,12 @@ public final class Glass {
                 }
             }
         } catch (Throwable ignored) {}
-        k.setTag(TAG_HINT, pending ? null : cap);
+        k.setTag(TAG_HINT, pending ? null : hintSig(k, cap));
+    }
+
+    private static String hintSig(View k, RectF cap) {
+        TextView m = firstText(k);
+        return System.identityHashCode(cap) + ":" + (m != null && m.getText() != null ? m.getText() : "") + ":" + hintsOn;
     }
 
     /** Point inside the rounded cap, at least {@code e} from its edge (corners included). */
@@ -2626,7 +2614,7 @@ public final class Glass {
             o.setAlpha(0f);
         }
 
-        float capRadius() { return round ? cap.height() / 2f : Math.min(11 * dp, cap.height() / 2f); }
+        float capRadius() { return round ? cap.height() / 2f : Math.min((hintsOn ? 8.5f : 11f) * dp, cap.height() / 2f); }
 
         @Override protected void onBoundsChange(Rect b) {
             float ix = panel ? 0 : 3 * dp, iy = panel ? 0 : 5 * dp;
