@@ -33,9 +33,11 @@ import java.util.regex.Pattern;
  */
 final class Chips {
     private static final Pattern OTP_HINT = Pattern.compile(
-            "(?iu)\\b(code|otp|verif\\w*|passcode|pin|one[- ]time|security|login|2fa|token|kod|código)\\b");
+            "(?iu)(\\b(code|otp|verif\\w*|passcode|pin|one[- ]time|security|login|2fa|token|kod|código|passwort|senha|mot de passe|usage unique)\\b|\\w*code\\b|验证码|驗證碼|認証コード|인증번호)");
     // a 4-8 digit code; a sentence full stop / comma right after it is fine ("Your code is 482913.")
     private static final Pattern DIGITS = Pattern.compile("(?<![\\d.,])(\\d{4,8})(?!\\d)(?![.,]\\d)");
+    // a code written in two groups: "123-456", "482 913"
+    private static final Pattern GROUPED = Pattern.compile("(?<![\\d+])(\\d{3})[- ](\\d{3})(?![\\d]|[- ]\\d)");
     private static final long FRESH_MS = 120_000, SHOW_MS = 10_000;
 
     private static ClipboardManager cm;
@@ -118,29 +120,44 @@ final class Chips {
 
     static Found detect(String t) {
         String flat = t.replace('\n', ' ');
-        // OTP: the whole clip is a code, or a short message that talks about a code
-        if (flat.matches("\\d{4,8}")) return new Found(Kind.OTP, flat, "🔑  " + spaced(flat));
-        if (flat.length() < 220 && OTP_HINT.matcher(flat).find() && !Patterns.WEB_URL.matcher(flat).find()) {
+        // OTP: the whole clip is a code (4-6 digits; 7-8 digit clips are usually phone numbers), or a
+        // short message that talks about a code: the best candidate near a hint word wins
+        if (flat.matches("\\d{4,6}") && !flat.matches("(19|20)\\d\\d")) return new Found(Kind.OTP, flat, "🔑  " + spaced(flat));   // a bare year is not a code
+        if (flat.length() < 260 && OTP_HINT.matcher(flat).find()) {
+            java.util.ArrayList<int[]> urls = new java.util.ArrayList<>();
+            Matcher um = Patterns.WEB_URL.matcher(flat);
+            while (um.find()) urls.add(new int[]{um.start(), um.end()});
             Matcher h = OTP_HINT.matcher(flat);
             java.util.ArrayList<Integer> hints = new java.util.ArrayList<>();
             while (h.find()) hints.add(h.start());
+            String best = null;
+            int bestScore = Integer.MAX_VALUE;
+            java.util.ArrayList<String[]> cands = new java.util.ArrayList<>();   // {code, start}
             Matcher m = DIGITS.matcher(flat);
-            while (m.find()) {
-                String code = m.group(1);
-                int at = m.start(1);
-                // part of a phone number / amount / longer number run: not a code
-                String before = flat.substring(Math.max(0, at - 2), at), after = flat.substring(m.end(1), Math.min(flat.length(), m.end(1) + 2));
-                if (before.matches(".*[+\\d][ \\-]?$") || after.matches("^[ \\-]?\\d.*")) continue;
-                String tail = flat.substring(m.end(1), Math.min(flat.length(), m.end(1) + 6)), head = flat.substring(Math.max(0, at - 14), at);
+            while (m.find()) cands.add(new String[]{m.group(1), String.valueOf(m.start(1)), String.valueOf(m.end(1))});
+            Matcher gm = GROUPED.matcher(flat);
+            while (gm.find()) cands.add(new String[]{gm.group(1) + gm.group(2), String.valueOf(gm.start()), String.valueOf(gm.end())});
+            for (String[] cd : cands) {
+                String code = cd[0];
+                int at = Integer.parseInt(cd[1]), end = Integer.parseInt(cd[2]);
+                boolean inUrl = false;
+                for (int[] u : urls) if (at >= u[0] && at < u[1]) { inUrl = true; break; }
+                if (inUrl) continue;                                                  // digits of a link
+                String before = flat.substring(Math.max(0, at - 2), at), after = flat.substring(end, Math.min(flat.length(), end + 2));
+                if (before.matches(".*[+\\d][ \\-]?$") || after.matches("^[ \\-]?\\d.*")) continue;   // part of a longer number
+                String tail = flat.substring(end, Math.min(flat.length(), end + 6)), head = flat.substring(Math.max(0, at - 14), at);
                 if (tail.matches("(?is)^\\s?(mur|rs|usd|eur|inr|gbp|aed|\\$|€|£).*") || head.matches("(?is).*(rs\\.?|\\$|€|£|mur)\\s?$")) continue;   // an amount
-                if (head.matches("(?is).*\\b(order|ref|invoice|tracking|account|a/c|no\\.?)\\s*[:#]?\\s*$")) continue;           // a reference number
-                boolean near = false;
-                for (int p : hints) if (Math.abs(p - at) <= 30) { near = true; break; }
-                if (!near) continue;                                                  // a number elsewhere in the message
-                boolean codeWord = flat.substring(Math.max(0, at - 30), at).matches("(?is).*\\b(code|otp|pin|passcode)\\b.*");
+                if (head.matches("(?is).*\\b(order|invoice|tracking|ref|reference)\\s*(no\\.?|number)?\\s*[:#]?\\s*$")) continue;   // a reference number
+                int dist = Integer.MAX_VALUE;
+                for (int p0 : hints) dist = Math.min(dist, Math.abs(p0 - at));
+                if (dist > 40) continue;                                              // a number elsewhere in the message
+                String pre = flat.substring(Math.max(0, at - 30), at);
+                boolean codeWord = pre.matches("(?is).*\\b(code|otp|pin|passcode|kod|código)\\b.*");
                 if (code.length() == 4 && code.matches("(19|20)\\d\\d") && !codeWord) continue;   // a year, not a code
-                return new Found(Kind.OTP, code, "🔑  " + spaced(code));
+                int score = dist + (code.length() == 6 ? 0 : 12) + (codeWord ? 0 : 8);
+                if (score < bestScore) { bestScore = score; best = code; }
             }
+            if (best != null) return new Found(Kind.OTP, best, "🔑  " + spaced(best));
         }
         Matcher e = Patterns.EMAIL_ADDRESS.matcher(flat);
         if (e.find() && e.group().length() > flat.length() * 0.6) return new Found(Kind.EMAIL, e.group(), "✉  " + e.group());

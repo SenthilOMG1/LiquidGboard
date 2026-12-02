@@ -457,6 +457,11 @@ public final class Haptics {
         return touchedAt;
     }
 
+    /** Any finger still on the keyboard (long glide, held delete). */
+    static boolean fingerDown() {
+        return downKey.size() > 0;
+    }
+
     public static void note(View v) {
         lastView = v;
     }
@@ -503,8 +508,8 @@ public final class Haptics {
         View t = touchedKey;
         // the key this press went down on: fresh touch, or still held (delete auto-repeat). A glide
         // that started on space no longer turns every later letter into a space thock.
-        View k = t != null && (now - touchedAt < 250 || isHeld(t)) ? t : null;
-        if (k == null && v != null && v.getClass().getName().endsWith("SoftKeyView")) k = v;
+        View k = v != null && v.getClass().getName().endsWith("SoftKeyView") ? v : null;
+        if (k == null) k = t != null && (now - touchedAt < 250 || isHeld(t)) ? t : null;
         if (k == null) return Kind.KEY;
         switch (kind(k)) {
             case "space": return Kind.SPACE;

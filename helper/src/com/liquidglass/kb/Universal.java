@@ -30,6 +30,7 @@ final class Universal {
 
     /** Set when the glass shader failed on this GPU: drawn glass from then on, logged once. */
     static volatile boolean broken;
+    static int failures;     // shader draw failures in a row (3 = broken)
 
     static boolean shaders() {
         return Build.VERSION.SDK_INT >= 33 && !broken;
