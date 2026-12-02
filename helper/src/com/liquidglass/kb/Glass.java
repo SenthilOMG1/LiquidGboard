@@ -1979,6 +1979,25 @@ public final class Glass {
                 if (p.getForeground() != null && !(p.getForeground() instanceof RainbowStroke) && p.getHeight() <= v.getHeight() * 2.2f) p.setForeground(null);
                 p = p.getParent() instanceof View ? (View) p.getParent() : null;
             }
+            // Gboard's EditTextOnKeyboard draws its own outline in onDraw: its own Paint / Drawable
+            // fields (not TextView's text paint) draw nothing
+            for (Class<?> k = v.getClass(); k != null && k != android.widget.EditText.class && k != android.widget.TextView.class; k = k.getSuperclass()) {
+                for (java.lang.reflect.Field f : k.getDeclaredFields()) {
+                    if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) continue;
+                    Class<?> ft = f.getType();
+                    if (ft != android.graphics.Paint.class && !Drawable.class.isAssignableFrom(ft)) continue;
+                    f.setAccessible(true);
+                    Object o = f.get(v);
+                    if (o instanceof android.graphics.Paint) {
+                        ((android.graphics.Paint) o).setXfermode(new android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.DST));
+                        if (!fieldDumped) L.d("field outline paint off: " + k.getSimpleName() + "." + f.getName());
+                    } else if (o instanceof Drawable && !(o instanceof RainbowStroke)) {
+                        ((Drawable) o).setAlpha(0);
+                        if (!fieldDumped) L.d("field outline drawable off: " + k.getSimpleName() + "." + f.getName() + " " + o.getClass().getSimpleName());
+                    }
+                }
+            }
+            v.invalidate();
             if (!fieldDumped) L.d("field " + v.getClass().getName() + " " + v.getWidth() + "x" + v.getHeight());
             fieldDumped = true;
         } catch (Throwable t) {
