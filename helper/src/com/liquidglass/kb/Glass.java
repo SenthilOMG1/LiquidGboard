@@ -1793,6 +1793,19 @@ public final class Glass {
     }
     private static boolean hintLogged;
 
+    /** Ink box of a TextView's first line in key coordinates (layout position, no translation). */
+    private static RectF glyphBox(ViewGroup k, TextView t, Rect tmp) {
+        if (t == null || t.getLayout() == null || t.getText() == null || t.getText().length() == 0) return null;
+        android.text.Layout lay = t.getLayout();
+        t.getDrawingRect(tmp);
+        k.offsetDescendantRectToMyCoords(t, tmp);
+        float x0 = tmp.left + t.getTotalPaddingLeft() + lay.getLineLeft(0) - t.getScrollX();
+        float x1 = tmp.left + t.getTotalPaddingLeft() + lay.getLineRight(0) - t.getScrollX();
+        float base = tmp.top + t.getTotalPaddingTop() + lay.getLineBaseline(0) - t.getScrollY();
+        float size = t.getTextSize();
+        return new RectF(x0, base - size * 0.74f, x1, base + size * 0.05f);
+    }
+
     private static void placeHints(View k, RectF cap, float dp) {
         if (!(k instanceof ViewGroup) || cap == null) return;
         boolean pending = false;
@@ -1804,6 +1817,7 @@ public final class Glass {
             // clear of the rounded corner, not just the rectangle: a corner of radius r cuts ~0.3r
             float rad = capRadius(k, cap, dp);
             float m = 3f * dp + 0.32f * rad, mt = 2f * dp + 0.32f * rad;
+            RectF mainBox = glyphBox((ViewGroup) k, main, vr);
             for (View v : all) {
                 if (!(v instanceof TextView) || v == main || v.getVisibility() != View.VISIBLE || v.getWidth() == 0) continue;
                 TextView t = (TextView) v;
@@ -1822,6 +1836,19 @@ public final class Glass {
                 if (x0 + dx < cap.left + m) dx = (cap.left + m) - x0;
                 if (top < cap.top + mt) dy = (cap.top + mt) - top;
                 if (bottom + dy > cap.bottom - m) dy = (cap.bottom - m) - bottom;
+                // never on top of the letter: back toward the corner first, then a little smaller
+                float scale = 1f;
+                RectF hb = new RectF(x0 + dx, top + dy, x1 + dx, bottom + dy);
+                if (mainBox != null && RectF.intersects(hb, mainBox)) {
+                    float edge = 1.5f * dp;
+                    dx = (cap.right - edge) - x1;
+                    dy = (cap.top + edge) - top;
+                    hb.set(x0 + dx, top + dy, x1 + dx, bottom + dy);
+                    if (RectF.intersects(hb, mainBox)) scale = 0.78f;
+                }
+                t.setPivotX(x1 - vr.left);                 // shrink toward the cap corner
+                t.setPivotY(top - vr.top);
+                if (Math.abs(t.getScaleX() - scale) > 0.01f) { t.setScaleX(scale); t.setScaleY(scale); }
                 if (Math.abs(t.getTranslationX() - dx) > 0.5f) t.setTranslationX(dx);
                 if (Math.abs(t.getTranslationY() - dy) > 0.5f) t.setTranslationY(dy);
                 if (!hintLogged && (dx != 0 || dy != 0)) {
