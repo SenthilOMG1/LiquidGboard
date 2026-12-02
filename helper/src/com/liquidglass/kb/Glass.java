@@ -880,7 +880,9 @@ public final class Glass {
                         // the preview letter sits on a lens that shows the app behind: same black /
                         // white rule as the keys (white letter vanished on the lens over white apps)
                         // popup letters contrast with the popup's own glass, not the app behind it
-                        paintLabels(v, labelColor(v.getContext()) == 0 ? 0 : dark(v.getContext()) ? 0xffffffff : 0xff000000);
+                        Context pc = v.getContext();
+                        boolean glassy = Prefs.b(pc, Prefs.GLASS_ON) && Prefs.b(pc, Prefs.POPUP_GLASS);
+                        paintLabels(v, !glassy ? 0 : dark(pc) ? 0xffffffff : 0xff000000);
                     } catch (Throwable t) { L.e("popup predraw", t); }
                     return true;
                 }
@@ -2242,7 +2244,7 @@ public final class Glass {
                 ((ViewGroup) k).offsetDescendantRectToMyCoords(host, hr);
                 r.left = Math.max(0, hr.left + ix);
                 r.right = Math.min(w, hr.right - ix);
-            } else if (stdKeyW > 0 && w > stdKeyW * 1.3f && Math.abs(c[0] - w / 2f) > w * 0.12f) {
+            } else if (stdKeyW > 0 && w > stdKeyW * 1.3f && Math.abs(c[0] - w / 2f) > w * 0.12f && singleLetter(k)) {
                 float cw = stdKeyW - 2 * ix;
                 float left = Math.max(0, Math.min(w - cw, c[0] - cw / 2f));
                 r.left = left;
@@ -2253,6 +2255,13 @@ public final class Glass {
             includeHints(k, r, dp);
         } catch (Throwable ignored) {}
         return r;
+    }
+
+    /** One-character main label: a letter key ("a", "l"), not a toolbar tile ("Floating", "Translate"). */
+    private static boolean singleLetter(View k) {
+        TextView t = mainText(k);
+        CharSequence s = t != null ? t.getText() : null;
+        return s != null && s.length() > 0 && Character.codePointCount(s, 0, s.length()) == 1;
     }
 
     /** Grow the cap to contain every secondary (hint) label's glyph, with a little margin. */
@@ -2768,8 +2777,11 @@ public final class Glass {
             if (slab.left == r.left && slab.top == r.top && slab.right == r.right && slab.bottom == r.bottom) return;
             slab.set(r);
             float top = slab.top, bottom = slab.bottom;
+            int t1 = dark ? 0x3a101217 : 0x55e9ecf2;
+            // the nav strip continues the slab's BOTTOM colour: restarting the gradient there drew a
+            // faint light line where the two meet (reported on a foldable)
             tint.setShader(new LinearGradient(0, top, 0, bottom,
-                    dark ? 0x261a1d24 : 0x40f6f7fb, dark ? 0x3a101217 : 0x55e9ecf2, Shader.TileMode.CLAMP));   // see-through: the blur does the frosting
+                    flat ? t1 : dark ? 0x261a1d24 : 0x40f6f7fb, t1, Shader.TileMode.CLAMP));   // see-through: the blur does the frosting
             rim.setShader(new LinearGradient(0, top, 0, top + 24 * dp,
                     dark ? 0x66ffffff : 0xe6ffffff, 0x00ffffff, Shader.TileMode.CLAMP));
             sheen.setShader(new LinearGradient(0, top, 0, top + 90 * dp,
@@ -2804,7 +2816,7 @@ public final class Glass {
                 if (frost == null) {
                     frost = new Paint(Paint.ANTI_ALIAS_FLAG);
                     frost.setShader(new LinearGradient(0, slab.top, 0, slab.bottom,
-                            dark ? 0xe61c1f27 : 0xeef2f4f8, dark ? 0xf2121419 : 0xf5e6e9ef, Shader.TileMode.CLAMP));
+                            flat ? (dark ? 0xf2121419 : 0xf5e6e9ef) : dark ? 0xe61c1f27 : 0xeef2f4f8, dark ? 0xf2121419 : 0xf5e6e9ef, Shader.TileMode.CLAMP));
                 }
                 c.drawPath(clip, frost);
             }
@@ -2917,6 +2929,7 @@ public final class Glass {
 
         private android.graphics.RuntimeShader shader;
         private final Paint glass = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private Paint popupFrost;
 
         @Override public void draw(Canvas c) {
             if (cap.isEmpty() || hidden) return;
@@ -2928,6 +2941,11 @@ public final class Glass {
             if (blur != null) {
                 blur.setBounds((int) cap.left, (int) cap.top, (int) cap.right, (int) cap.bottom);
                 blur.draw(c);
+            } else if (panel) {
+                // popup over the keys and no cross-window blur: the letters underneath read straight
+                // through the bubble (long-press "." symbols unreadable). Dense frost instead.
+                if (popupFrost == null) { popupFrost = new Paint(Paint.ANTI_ALIAS_FLAG); popupFrost.setColor(dark ? 0xeb1c1f27 : 0xf0eef0f4); }
+                c.drawRoundRect(cap, r, r, popupFrost);
             }
             if (accent != 0) {                       // Enter / action key: lightly tinted glass, like Honor's ACCENT
                 if (accentPaint == null) accentPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
