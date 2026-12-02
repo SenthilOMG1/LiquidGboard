@@ -1121,8 +1121,10 @@ public final class Glass {
         Rect content = new Rect();
         keyBounds((ViewGroup) root, root, content);
         View holder = findById(root, "keyboard_holder");
+        // the holder only when there are no keys to hug (emoji / GIF panels): in resize mode Gboard
+        // stretches it above the keyboard, and the slab jumped between the two edges (flicker)
         if (holder != null && holder.getVisibility() == View.VISIBLE && holder.getHeight() > 0
-                && holder.getHeight() < screenH * 0.8f) {
+                && holder.getHeight() < screenH * 0.8f && (content.isEmpty() || panelShowing)) {
             Rect hr = new Rect();
             holder.getDrawingRect(hr);
             ((ViewGroup) root).offsetDescendantRectToMyCoords(holder, hr);
