@@ -44,6 +44,7 @@ public final class Haptics {
 
     /** A pointer is still down on this key (Goo's watchdog must not release a held key). */
     static boolean isHeld(View k) {
+        if (Shortcuts.holds(k)) return true;
         for (int i = 0; i < downKey.size(); i++) if (downKey.valueAt(i) == k) return true;
         return false;
     }
