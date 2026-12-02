@@ -366,6 +366,7 @@ public final class Patcher {
     }
 
     private static final String T_INPUT_VIEW = "Lcom/google/android/libraries/inputmethod/inputview/InputView;";
+    private static final String T_LANG_SETTINGS = "Lcom/google/android/apps/inputmethod/libs/languageselection/preference/LanguageSpecificSettingFragment;";
     private static final String T_SOFT_KEY = "Lcom/google/android/libraries/inputmethod/widgets/SoftKeyView;";
     private static final String T_DRAG = "Lcom/google/android/libraries/inputmethod/accesspoint/impl/AccessPointDragPopupView;";
     private static final String T_HEADER_PREF = "com.google.android.libraries.inputmethod.settings.widget.HeaderPreference";
@@ -498,6 +499,18 @@ public final class Patcher {
                         + "    if-eqz v0, :lkb_sig_real\n\n    const/4 v0, 0x1\n\n    return v0\n\n    :lkb_sig_real\n"));
             }
 
+        }
+        if (once("languages", T_LANG_SETTINGS)) {
+            // multilingual typing: Gboard caps the extra languages (2 = 3 in total) in its language
+            // settings screen; when a language supports multilingual typing at all, lift the cap
+            String ls = get(T_LANG_SETTINGS);
+            Matcher lm = Pattern.compile("(invoke-interface \\{(v\\d+)\\}, L[^;]+;->d\\(\\)I\\s*\\n(?:\\s*\\.line \\d+\\s*\\n)*\\s*move-result \\2\\s*\\n)").matcher(ls);
+            if (lm.find() && !ls.contains(":lkb_langs")) {
+                String r = lm.group(2);
+                String ins = "\n    if-lez " + r + ", :lkb_langs\n\n    const/16 " + r + ", 0x63\n\n    :lkb_langs\n";
+                put(T_LANG_SETTINGS, ls.substring(0, lm.end()) + ins + ls.substring(lm.end()));
+                log.line("[8c] multilingual typing: no 3-language limit");
+            } else log.line("  (multilingual limit not found: skipped)");
         }
         if (analyticsOff && once("analytics", owner.get(FP_CLEARCUT))) {
             log.line("[8b] analytics off: Gboard's Clearcut logging can't reach Play Services");
