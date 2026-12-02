@@ -65,7 +65,7 @@ final class Tint {
             } else if (cur != null && cur != rootView && cur.isAttachedToWindow() && cur.isShown()) {
                 return;                      // keep a key that is still on screen: no re-register churn
             }
-            stop();
+            stop(curRoot != rootView || cur == rootView); // same keyboard, key to key: keep the labels' state
         }
         if (!HonorGlass.available() || !Prefs.b(rootView.getContext(), Prefs.ADAPT_COLOR)) return;
         final View root = rootView;
@@ -100,70 +100,81 @@ final class Tint {
         }
     }
 
+    static boolean running() {
+        return started;
+    }
+
     /** Adaptive labels or glass turned off, or the keyboard moved: stop sampling. */
     static void stop() {
-        blackLabels = null;           // the next app decides from its first sample, not a stale state
-        pendingSince = 0;
-        lastWanted = null;
+        stop(true);
+    }
+
+    private static void stop(boolean reset) {
+        if (reset) {
+            blackLabels = null;       // the next app decides from its first sample, not a stale state
+            pendingSince = 0;
+            nRing = 0;
+            value = -1f;
+            lifted = false;
+        }
         if (!started) return;
         View cur = pickView != null ? pickView.get() : null;
         try { if (cur != null) HnMaterialManager.removeColorPickListener(cur); } catch (Throwable ignored) {}
         started = false;
         startedRoot = null;
         pickView = null;
-        lifted = false;
-        value = -1f;
     }
 
     private static long pendingSince, liftSince, lastFlipAt;
-    private static Boolean lastWanted;
+    private static final float[] ring = new float[5];
+    private static int nRing, iRing;
 
+    /**
+     * Median of the last 5 samples (~0.4 s): a spike behind one key (a cursor, a suggestion strip
+     * redrawing, a video flash) never reaches the labels, while a real change shows in ~3 samples.
+     * Then hysteresis (black > 0.54, white < 0.40 once decided) and at most one flip per 0.9 s.
+     * (Was: an eased value that one 2-sample spike could flip: 7 flips in 35 s on a ChatGPT page.)
+     */
     private static void onValue(View root, float v) {
-        // ease toward the new value so scrolling content doesn't strobe the labels
-        value = value < 0 ? v : value + (v - value) * 0.7f;
-        Boolean rawWant = value > 0.46f;
-        // black over bright, white over dark; the switch points sit around the contrast crossover
-        // (~0.46) with hysteresis so a mid-grey app doesn't make the labels flicker
-        // switch points at the real black/white contrast crossover (~0.46): 0.43 / 0.49 (was 0.42 / 0.56:
-        // white labels could stay white on a mid-grey page for good)
-        Boolean want = blackLabels == null ? Boolean.valueOf(value > 0.46f)
-                : blackLabels ? Boolean.valueOf(value > 0.43f) : Boolean.valueOf(value > 0.49f);
-        // debounce: the text field behind the keyboard changes as you type (suggestions, new lines),
-        // so a flip must hold for ~0.5 s and never happens mid-typing (was: labels flickering)
+        ring[iRing] = v;
+        iRing = (iRing + 1) % ring.length;
+        if (nRing < ring.length) nRing++;
+        float[] s = java.util.Arrays.copyOf(ring, nRing);
+        if (nRing < ring.length) for (int i = 0; i < nRing; i++) s[i] = ring[(iRing - nRing + i + ring.length) % ring.length];
+        java.util.Arrays.sort(s);
+        float med = s[nRing / 2];
+        value = med;
         long now = android.os.SystemClock.uptimeMillis();
         boolean typing = now - Haptics.lastTouchAt() < 700 || Haptics.fingerDown();
+        Boolean want = blackLabels == null ? Boolean.valueOf(med > 0.47f)
+                : blackLabels ? Boolean.valueOf(med > 0.40f) : Boolean.valueOf(med > 0.54f);
         if (blackLabels != null && !want.equals(blackLabels)) {
-            // clearly bright / clearly dark behind: switch now, typing or not. Borderline: short hold
-            // decisive = two samples in a row agree (a flashing video doesn't strobe the labels), and
-            // at most one flip per 0.6 s
-            boolean decisive = (value > 0.64f || value < 0.34f) && lastWanted != null && lastWanted.equals(want);
             if (pendingSince == 0) pendingSince = now;
-            boolean dwell = now - lastFlipAt < 600;
-            if (dwell || (!decisive && (now - pendingSince < (typing ? 400 : 180)))) want = blackLabels;
+            boolean extreme = med > 0.66f || med < 0.30f;          // clearly bright / dark: right away
+            long hold = extreme ? 100 : typing ? 450 : 220;
+            if (now - pendingSince < hold || now - lastFlipAt < 900) want = blackLabels;
         } else {
             pendingSince = 0;
         }
-        boolean liftWant = lifted ? value < 0.18f : value < 0.10f;
+        boolean liftWant = lifted ? med < 0.18f : med < 0.10f;
         if (liftWant != lifted) {
             if (liftSince == 0) liftSince = now;
             if (now - liftSince < (typing ? 400 : 180)) liftWant = lifted;
         } else {
             liftSince = 0;
         }
-        lastWanted = rawWant;
         if (!want.equals(blackLabels)) {
             lastFlipAt = now;
             pendingSince = 0;
             blackLabels = want;
-            L.d("labels -> " + (want ? "black" : "white") + " value=" + String.format("%.2f", value));
+            L.d("labels -> " + (want ? "black" : "white") + " median=" + String.format("%.2f", med));
             Glass.recolor(root);
         }
         // frosted lift over near-black, with hysteresis (on < 0.10, off > 0.18) so it never flickers
-        boolean lift = liftWant;
-        if (lift != lifted) {
+        if (liftWant != lifted) {
             liftSince = 0;
-            lifted = lift;
-            L.d("frosted lift " + (lift ? "on" : "off") + " value=" + String.format("%.2f", value));
+            lifted = liftWant;
+            L.d("frosted lift " + (liftWant ? "on" : "off") + " median=" + String.format("%.2f", med));
             Glass.contrastChanged(root);     // restyle slab + keys with the new recipe
         }
     }
