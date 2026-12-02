@@ -258,7 +258,9 @@ final class HonorGlass {
             g.setDispersion(Math.min(1f, dispersion * boost));
             m.setGlassParamEx(g);
 
-            if ((kind == Kind.BODY || kind == Kind.PANEL) && aiEdgeColor != 0) {
+            if (suppressEdge) {
+                // seamless pieces (the strip under the keyboard): no rim, or it reads as a line
+            } else if ((kind == Kind.BODY || kind == Kind.PANEL) && aiEdgeColor != 0) {
                 // Rambler / AI active: Honor's renderer draws a rainbow rim around the glass
                 EdgeLightParamEx e = new EdgeLightParamEx((int) aiEdgeAngle, aiEdgeThickness);
                 e.setColor(aiEdgeColor);
@@ -276,6 +278,9 @@ final class HonorGlass {
             return m;
         }
     }
+
+    /** Set around an apply() for glass that continues another piece: no edge light (no seam line). */
+    static volatile boolean suppressEdge;
 
     static void clear(View v) {
         try {
