@@ -1738,13 +1738,16 @@ public final class Glass {
             float radius = Math.min(12 * dp, cap.height() / 2f);
             HonorGlass.apply(k, isAccentKey(k) ? HonorGlass.Kind.ACCENT : HonorGlass.Kind.KEY, cap, radius, dark, 0, 0, -1);
             k.setTag(TAG_CAP, cap);
+            placeHints(k, cap, dp);
             k.setTag(TAG_CAP_R, null);
             k.setBackground(new Probe(k, cap, radius));
         } else {
             KeyDrawable kd = new KeyDrawable(k, dark, dp);
             kd.round = inHeader(k);
             if (isAccentKey(k)) kd.accent = (0x66 << 24) | (HonorGlass.accent(k.getContext()) & 0xffffff);   // toolbar buttons: round glass, like the Honor path
-            k.setTag(TAG_CAP, capRect(k, dp));   // before attaching: the drawable sizes its cap from it; the merge reads it too
+            RectF ucap = capRect(k, dp);
+            k.setTag(TAG_CAP, ucap);   // before attaching: the drawable sizes its cap from it; the merge reads it too
+            placeHints(k, ucap, dp);
             k.setBackground(kd);
         }
     }
@@ -1769,6 +1772,43 @@ public final class Glass {
     static float capRadius(View k, RectF r, float dp) {
         Object t = k != null ? k.getTag(TAG_CAP_R) : null;
         return t instanceof Float ? (Float) t : capRadius(r, dp);
+    }
+
+    /**
+     * Long-press symbol hints ("show symbols on keys"): Gboard draws them in the corner of the whole
+     * key view, outside our inset glass cap (stray marks between keys). Move each one into the top
+     * right corner of its own cap. Translation only: positions are recomputed from the untranslated
+     * layout every time the key is styled.
+     */
+    private static void placeHints(View k, RectF cap, float dp) {
+        if (!(k instanceof ViewGroup) || cap == null) return;
+        try {
+            TextView main = mainText(k);
+            ArrayList<View> all = new ArrayList<>();
+            collectAll((ViewGroup) k, all);
+            Rect vr = new Rect();
+            float m = 3.5f * dp;
+            for (View v : all) {
+                if (!(v instanceof TextView) || v == main || v.getVisibility() != View.VISIBLE || v.getWidth() == 0) continue;
+                TextView t = (TextView) v;
+                android.text.Layout lay = t.getLayout();
+                if (t.getText() == null || t.getText().length() == 0 || lay == null) continue;
+                t.getDrawingRect(vr);
+                ((ViewGroup) k).offsetDescendantRectToMyCoords(t, vr);   // layout position, translation excluded
+                float x0 = vr.left + t.getTotalPaddingLeft() + lay.getLineLeft(0) - t.getScrollX();
+                float x1 = vr.left + t.getTotalPaddingLeft() + lay.getLineRight(0) - t.getScrollX();
+                float base = vr.top + t.getTotalPaddingTop() + lay.getLineBaseline(0) - t.getScrollY();
+                float size = t.getTextSize();
+                float top = base - size * 0.78f, bottom = base + size * 0.12f;
+                float dx = 0, dy = 0;
+                if (x1 > cap.right - m) dx = (cap.right - m) - x1;
+                if (x0 + dx < cap.left + m) dx = (cap.left + m) - x0;
+                if (top < cap.top + m * 0.7f) dy = (cap.top + m * 0.7f) - top;
+                if (bottom + dy > cap.bottom - m) dy = (cap.bottom - m) - bottom;
+                if (Math.abs(t.getTranslationX() - dx) > 0.5f) t.setTranslationX(dx);
+                if (Math.abs(t.getTranslationY() - dy) > 0.5f) t.setTranslationY(dy);
+            }
+        } catch (Throwable ignored) {}
     }
 
     /** Typical letter-key width of the current layout (median), 0 unknown: edge keys use it. */
@@ -1811,8 +1851,39 @@ public final class Glass {
                 r.left = left;
                 r.right = left + cw;
             }
+            // long-press symbol hints (Gboard's "show symbols on keys") sit in the corner of the whole
+            // key view: the cap grows to hold them, so they read as part of the key, not stray marks
+            includeHints(k, r, dp);
         } catch (Throwable ignored) {}
         return r;
+    }
+
+    /** Grow the cap to contain every secondary (hint) label's glyph, with a little margin. */
+    private static void includeHints(View k, RectF r, float dp) {
+        if (!(k instanceof ViewGroup)) return;
+        TextView main = mainText(k);
+        ArrayList<View> all = new ArrayList<>();
+        collectAll((ViewGroup) k, all);
+        Rect vr = new Rect();
+        for (View v : all) {
+            if (!(v instanceof TextView) || v == main || v.getVisibility() != View.VISIBLE || v.getWidth() == 0) continue;
+            TextView t = (TextView) v;
+            if (t.getText() == null || t.getText().length() == 0 || t.getLayout() == null) continue;
+            android.text.Layout lay = t.getLayout();
+            t.getDrawingRect(vr);
+            ((ViewGroup) k).offsetDescendantRectToMyCoords(t, vr);
+            float x0 = vr.left + t.getTotalPaddingLeft() + lay.getLineLeft(0) - t.getScrollX();
+            float x1 = vr.left + t.getTotalPaddingLeft() + lay.getLineRight(0) - t.getScrollX();
+            float base = vr.top + t.getTotalPaddingTop() + lay.getLineBaseline(0) - t.getScrollY();
+            float size = t.getTextSize();
+            RectF g = new RectF(x0, base - size * 0.78f, x1, base + size * 0.12f);
+            g.inset(-2.5f * dp, -2f * dp);
+            r.union(g);
+        }
+        r.left = Math.max(0, r.left);
+        r.top = Math.max(0, r.top);
+        r.right = Math.min(k.getWidth(), r.right);
+        r.bottom = Math.min(k.getHeight(), r.bottom);
     }
 
     /** Visual centre of a key's label in key coordinates: text by baseline + size, icons by bounds. */
