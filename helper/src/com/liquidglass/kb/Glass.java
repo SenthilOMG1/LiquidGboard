@@ -2262,9 +2262,11 @@ public final class Glass {
         if (best != null) {
             best.getDrawingRect(lr);
             ((ViewGroup) k).offsetDescendantRectToMyCoords(best, lr);
-            float baseline = lr.top + best.getBaseline();
-            // the visual middle of letters sits ~1/3 of the text size above the baseline
-            return new float[]{lr.exactCenterX(), baseline - best.getTextSize() * 0.33f};
+            // the centre of the label's content box: where Gboard centres its text. One rule for every
+            // key (its letter view has no baseline: -1), so caps in a row line up in every layout
+            float top = lr.top + best.getTotalPaddingTop(), bottom = lr.bottom - best.getTotalPaddingBottom();
+            if (bottom - top < best.getTextSize() * 0.5f) { top = lr.top; bottom = lr.bottom; }
+            return new float[]{lr.exactCenterX(), (top + bottom) / 2f};
         }
         if (icon != null) {
             icon.getDrawingRect(lr);
