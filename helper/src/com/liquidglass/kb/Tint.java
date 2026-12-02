@@ -71,7 +71,7 @@ final class Tint {
         final View root = rootView;
         try {
             HnMaterialManager.ColorPickParams p = new HnMaterialManager.ColorPickParams();
-            p.frameInterval = 10;            // ~12 samples/s at 120 Hz: follows Chrome repainting behind the keys
+            p.frameInterval = 5;            // ~12 samples/s at 120 Hz: follows Chrome repainting behind the keys
             p.crossLayer = true;             // what is BEHIND the keyboard window
             p.mode = HnMaterialManager.ColorPickParams.COLOR_PICK_MODE_VALUE;
             p.needCallback = true;
@@ -116,7 +116,7 @@ final class Tint {
 
     private static void onValue(View root, float v) {
         // ease toward the new value so scrolling content doesn't strobe the labels
-        value = value < 0 ? v : value + (v - value) * 0.5f;
+        value = value < 0 ? v : value + (v - value) * 0.7f;
         // black over bright, white over dark; the switch points sit around the contrast crossover
         // (~0.46) with hysteresis so a mid-grey app doesn't make the labels flicker
         Boolean want = blackLabels == null ? Boolean.valueOf(value > 0.50f)
@@ -126,15 +126,17 @@ final class Tint {
         long now = android.os.SystemClock.uptimeMillis();
         boolean typing = now - Haptics.lastTouchAt() < 700 || Haptics.fingerDown();
         if (blackLabels != null && !want.equals(blackLabels)) {
+            // clearly bright / clearly dark behind: switch now, typing or not. Borderline: short hold
+            boolean decisive = value > 0.64f || value < 0.34f;
             if (pendingSince == 0) pendingSince = now;
-            if (typing || now - pendingSince < 450) want = blackLabels;
+            if (!decisive && (now - pendingSince < (typing ? 400 : 180))) want = blackLabels;
         } else {
             pendingSince = 0;
         }
         boolean liftWant = lifted ? value < 0.18f : value < 0.10f;
         if (liftWant != lifted) {
             if (liftSince == 0) liftSince = now;
-            if (typing || now - liftSince < 450) liftWant = lifted;
+            if (now - liftSince < (typing ? 400 : 180)) liftWant = lifted;
         } else {
             liftSince = 0;
         }
