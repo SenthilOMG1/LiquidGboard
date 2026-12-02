@@ -191,7 +191,7 @@ final class HonorGlass {
                 case POPUP:
                     // Popups float over the keys themselves: much heavier frost + tint so the
                     // letters under them don't read through (iOS does the same).
-                    blur.setRadius(14f + 30f * frost);
+                    blur.setRadius(Math.max(32f, 14f + 30f * frost));   // floor: low frost settings let letters read through
                     tintScale = 1.9f;
                     break;
                 case PICKER:
@@ -199,7 +199,7 @@ final class HonorGlass {
                     // tint (it floats over other letters), not a milky frost
                     // blur hard enough that the letters underneath dissolve (readable accents),
                     // still clear glass: blur, not a milky tint
-                    blur.setRadius(bodyBlur(c) * 0.25f * 4.0f);
+                    blur.setRadius(Math.max(50f, bodyBlur(c)) * 0.25f * 4.0f);   // floor: a low blur setting left the keys sharp under the symbols
                     blur.setScale(0.25f);
                     tintScale = 2.2f;
                     break;
