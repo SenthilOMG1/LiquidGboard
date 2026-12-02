@@ -149,6 +149,8 @@ public class SettingsActivity extends Activity {
         toggle(hf, Prefs.BT_MIC, "Bluetooth microphone", "Adds Voice typing → Use Bluetooth microphone");
         toggle(hf, Prefs.CLOSE_PROACTIVE, "Close proactive suggestions", "A close button on the proactive suggestions bar");
         toggle(hf, Prefs.SPLIT, "Split keyboard", "Gboard's split layout (large screens / landscape)");
+        toggle(hf, Prefs.CLIP_HISTORY, "Longer clipboard history",
+                "Unlocks Gboard's \"Keep clipboard history for\" setting (Gboard settings > Clipboard): keep clips longer than 1 hour");
         hf.addView(label("Restart the keyboard after changing these (Rambler & AI → Restart keyboard).", 13, sub, false));
         addCard(hf);
 

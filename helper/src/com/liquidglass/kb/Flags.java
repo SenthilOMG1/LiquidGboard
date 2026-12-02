@@ -68,6 +68,7 @@ public final class Flags {
         HIDDEN.put("enable_use_bluetooth_setting", Prefs.BT_MIC);
         HIDDEN.put("enable_close_proactive_suggestions_access_point", Prefs.CLOSE_PROACTIVE);
         HIDDEN.put("enable_split_keyboard_on_tablet_large", Prefs.SPLIT);
+        HIDDEN.put("enable_extended_clipboard_history", Prefs.CLIP_HISTORY);
         put(AI, "v3", "nga_lab_modeless_smartedit_regex_version");
     }
 

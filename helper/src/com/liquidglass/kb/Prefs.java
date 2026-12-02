@@ -36,6 +36,7 @@ public final class Prefs {
     public static final String BT_MIC = "hid_bt_mic";
     public static final String CLOSE_PROACTIVE = "hid_close_proactive";
     public static final String SPLIT = "hid_split";
+    public static final String CLIP_HISTORY = "hid_clip_history";   // Gboard's hidden "Keep clipboard history for" setting
 
     // Haptics
     public static final String HAPTICS_ON = "haptics_on";
