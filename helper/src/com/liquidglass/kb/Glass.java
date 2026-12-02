@@ -1956,46 +1956,72 @@ public final class Glass {
         private final View host;
         private final float dp;
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint comet = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final android.graphics.Matrix m = new android.graphics.Matrix();
+        private final android.graphics.Matrix mc = new android.graphics.Matrix();
         private final RectF r = new RectF();
-        private android.graphics.SweepGradient grad;
+        private android.graphics.SweepGradient grad, sparkle;
         private float gw, gh;
+        private final long t0 = android.os.SystemClock.uptimeMillis();
 
         RainbowStroke(View host, float dp) {
             this.host = host;
             this.dp = dp;
             p.setStyle(Paint.Style.STROKE);
-            p.setStrokeWidth(1.6f * dp);
+            p.setStrokeCap(Paint.Cap.ROUND);
+            comet.setStyle(Paint.Style.STROKE);
+            comet.setStrokeCap(Paint.Cap.ROUND);
         }
 
-        private static int hue(float h) {
+        private static int hue(float h, int a) {
             float r = 0.5f + 0.5f * (float) Math.cos(6.28318 * (h));
             float g = 0.5f + 0.5f * (float) Math.cos(6.28318 * (h + 0.33f));
             float b = 0.5f + 0.5f * (float) Math.cos(6.28318 * (h + 0.67f));
-            return Color.rgb((int) (r * 255), (int) (g * 255), (int) (b * 255));
+            return Color.argb(a, (int) (r * 255), (int) (g * 255), (int) (b * 255));
         }
 
         @Override public void draw(Canvas c) {
             Rect b = getBounds();
             if (b.isEmpty()) return;
             r.set(b.left + 2 * dp, b.top + 3 * dp, b.right - 2 * dp, b.bottom - 3 * dp);
-            r.inset(0.8f * dp, 0.8f * dp);
+            r.inset(1.2f * dp, 1.2f * dp);
+            float cx = r.centerX(), cy = r.centerY();
             if (grad == null || gw != r.width() || gh != r.height()) {
                 int[] cols = new int[13];
-                for (int i = 0; i < 13; i++) cols[i] = hue(i / 12f);
-                grad = new android.graphics.SweepGradient(r.centerX(), r.centerY(), cols, null);
+                for (int i = 0; i < 13; i++) cols[i] = hue(i / 12f, 255);
+                grad = new android.graphics.SweepGradient(cx, cy, cols, null);
+                // the travelling light: a bright head with a fading tail, transparent elsewhere
+                sparkle = new android.graphics.SweepGradient(cx, cy,
+                        new int[]{0x00ffffff, 0x00ffffff, 0x55ffffff, 0xeeffffff, 0x00ffffff},
+                        new float[]{0f, 0.72f, 0.9f, 0.985f, 1f});
                 gw = r.width();
                 gh = r.height();
             }
             boolean still = Prefs.reducedMotion(host.getContext());
-            float deg = still ? 0f : (android.os.SystemClock.uptimeMillis() % 6000L) * 0.06f;   // one turn / 6 s
-            m.setRotate(deg, r.centerX(), r.centerY());
+            long t = android.os.SystemClock.uptimeMillis() - t0;
+            float base = still ? 0f : (t % 9000L) * (360f / 9000f);                    // rainbow turns slowly
+            float pulse = still ? 0.8f : 0.62f + 0.38f * (0.5f + 0.5f * (float) Math.sin(t * (6.28318 / 1600.0)));   // breathes
+            m.setRotate(base, cx, cy);
             grad.setLocalMatrix(m);
             p.setShader(grad);
-            p.setAlpha(230);
             float rad = r.height() / 2f;
-            c.drawRoundRect(r, rad, rad, p);
-            if (!still && host.isShown()) invalidateSelf();                // keep turning while visible
+            // glow: wide and faint -> thin and bright
+            float[] widths = {7f, 4f, 1.8f};
+            float[] alphas = {0.16f, 0.32f, 0.95f};
+            for (int i = 0; i < 3; i++) {
+                p.setStrokeWidth(widths[i] * dp);
+                p.setAlpha((int) (255 * alphas[i] * (i == 2 ? Math.max(0.75f, pulse) : pulse)));
+                c.drawRoundRect(r, rad, rad, p);
+            }
+            if (!still) {
+                mc.setRotate((t % 2400L) * (360f / 2400f), cx, cy);                    // the light runs around
+                sparkle.setLocalMatrix(mc);
+                comet.setShader(sparkle);
+                comet.setStrokeWidth(3.2f * dp);
+                comet.setAlpha((int) (255 * (0.55f + 0.45f * pulse)));
+                c.drawRoundRect(r, rad, rad, comet);
+                if (host.isShown()) invalidateSelf();
+            }
         }
 
         @Override public void setAlpha(int a) {}
