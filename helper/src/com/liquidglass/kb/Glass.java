@@ -677,11 +677,8 @@ public final class Glass {
             // Honor's material can't draw in this strip (the IME window's nav-bar inset): a drawn layer
             // continues the glass there instead: matching tint over the window blur, and the keyboard's
             // rim running down the sides and round the bottom (the AI rainbow too)
-            if (!sig.equals(f.getTag(TAG_HOLD + 1))) {
-                HonorGlass.clear(f);
-                f.setTag(TAG_HOLD + 1, sig);
-            }
-            if (f.getBackground() != null) f.setBackground(null);      // the body surface shows through
+            if (!navSig(f, dark).equals(f.getTag(TAG_HOLD + 1))) navStripGlass(f, dark);
+            if (f.getBackground() != null) f.setBackground(null);
         }
     }
 
@@ -1015,6 +1012,22 @@ public final class Glass {
      * bottom edge, under the keys and the nav buttons alike: one glass, its rim and the AI rainbow
      * wrap all the way round. Popups keep their own root.
      */
+    /**
+     * The strip behind the nav buttons: the same material and mode as the body right now (PANEL while
+     * the emoji / toolbar panel is open), its shape reaching far above the view (clipped), so no top
+     * rim: its sides and bottom continue the body's rim, the AI rainbow too.
+     */
+    static boolean navStripGlass(View f, boolean dark) {
+        float dp = f.getResources().getDisplayMetrics().density;
+        RectF shape = new RectF(0, -4000, f.getWidth(), f.getHeight());
+        f.setTag(TAG_HOLD + 1, navSig(f, dark));
+        return HonorGlass.apply(f, lastPanel ? HonorGlass.Kind.PANEL : HonorGlass.Kind.BODY, shape, 28 * dp, dark, 0, 0, -1);
+    }
+
+    private static String navSig(View f, boolean dark) {
+        return generation + ":" + dark + ":" + lastPanel + ":" + f.getWidth() + "x" + f.getHeight();
+    }
+
     static View bodyHost(View root) {
         if (root.getTag(TAG_POPUP_ROOT) != null || !(root.getParent() instanceof ViewGroup)) return root;
         View p = (View) root.getParent();
@@ -1030,22 +1043,25 @@ public final class Glass {
      * above the nav buttons.) Keys stay real liquid-glass lenses on top; the rim and the AI rainbow
      * are drawn round the whole shape.
      */
+    /**
+     * Keyboard body: Honor's real liquid-glass material on the InputView (the drawn surface lost the
+     * material's own blur and frost). The strip behind the nav buttons, where this material can't
+     * reach, gets its own piece of the SAME material and mode (navStripGlass): one look from the keys
+     * to the screen edge, one rim, and the AI rainbow round both.
+     */
     private static boolean applyBody(View root, boolean panel, RectF r, boolean dark, float dp) {
-        if (root.getTag(0x6c6b0022) == null) {
-            HonorGlass.clear(root);
+        if (root.getTag(0x6c6b0023) == null) {
+            root.setTag(0x6c6b0023, Boolean.TRUE);
             View host = bodyHost(root);
-            if (host != root) HonorGlass.clear(host);
-            root.setTag(0x6c6b0022, Boolean.TRUE);
-            L.d("body: one drawn surface down to the screen edge");
+            if (host != root) HonorGlass.clear(host);              // material briefly lived on inputArea
+            if (root.getBackground() instanceof HonorBodyDrawable) root.setBackground(null);
         }
-        Drawable bg = root.getBackground();
-        HonorBodyDrawable hb = bg instanceof HonorBodyDrawable && ((HonorBodyDrawable) bg).dark == dark
-                ? (HonorBodyDrawable) bg : new HonorBodyDrawable(root, dark);
-        hb.panel = panel;
-        hb.top = r != null ? r.top : 0f;
-        if (root.getBackground() != hb) root.setBackground(hb);
-        hb.invalidateSelf();
-        return true;
+        if (root.getBackground() instanceof HonorBodyDrawable) root.setBackground(null);
+        lastPanel = panel;
+        boolean ok = HonorGlass.apply(root, panel ? HonorGlass.Kind.PANEL : HonorGlass.Kind.BODY, r, 28 * dp, dark, 0, 0, -1);
+        View f = imeNavFrame != null ? imeNavFrame.get() : null;
+        if (f != null && f.isAttachedToWindow() && f.getWidth() > 0 && f.getRootView() == root.getRootView()) navStripGlass(f, dark);
+        return ok;
     }
 
     static void refreshBody(View root) {
