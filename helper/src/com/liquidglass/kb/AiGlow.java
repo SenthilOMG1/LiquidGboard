@@ -144,6 +144,17 @@ final class AiGlow extends View {
     private java.lang.ref.WeakReference<View> kbRoot;
     private boolean voiceOn;
 
+    /** The display's bottom corner radius: the glass runs into the screen's own curve, the glow follows it. */
+    private float screenBottomRadius(float dp) {
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 31 && getRootWindowInsets() != null) {
+                android.view.RoundedCorner rc = getRootWindowInsets().getRoundedCorner(android.view.RoundedCorner.POSITION_BOTTOM_LEFT);
+                if (rc != null && rc.getRadius() > 0) return rc.getRadius();
+            }
+        } catch (Throwable ignored) {}
+        return 28 * dp;
+    }
+
     private View kb() {
         View r = kbRoot != null ? kbRoot.get() : null;
         return r != null ? r : getParent() instanceof View ? (View) getParent() : null;
@@ -218,7 +229,7 @@ final class AiGlow extends View {
         shader.setFloatUniform("t", t);
         shader.setFloatUniform("dp", dp);
         shader.setFloatUniform("radius", 28 * dp);
-        shader.setFloatUniform("rbot", Math.min(28 * dp, Math.min(getWidth(), getHeight()) / 2f));
+        shader.setFloatUniform("rbot", Math.min(screenBottomRadius(dp), Math.min(getWidth(), getHeight()) / 2f));
         shader.setFloatUniform("alpha", alpha);
         c.drawRect(0, 0, getWidth(), getHeight(), paint);
     }
