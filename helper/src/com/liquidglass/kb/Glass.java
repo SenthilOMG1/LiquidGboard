@@ -636,7 +636,8 @@ public final class Glass {
         if (HonorGlass.available() && f.getWidth() > 0 && f.getHeight() > 0) {
             boolean dark = dark(f.getContext());
             String sig = generation + ":" + dark + ":" + f.getWidth() + "x" + f.getHeight() + ":" + HonorGlass.aiEdgeOn();
-            boolean okNav = !sig.equals(f.getTag(TAG_HOLD + 1)) && navStripGlass(f, dark);
+            boolean okNav = false;
+            if (!sig.equals(f.getTag(TAG_HOLD + 1))) { HonorGlass.clear(f); okNav = true; }   // the body glass covers the strip
             if (okNav) {
                 f.setTag(TAG_HOLD + 1, sig);
                 L.d("ime nav frame glass " + f.getWidth() + "x" + f.getHeight());
@@ -981,11 +982,7 @@ public final class Glass {
             if (!(r instanceof Rect) || ((Rect) r).isEmpty()) return;
             float dp = root.getResources().getDisplayMetrics().density;
             boolean dark = dark(root.getContext());
-            RectF body = new RectF((Rect) r);
-            body.bottom += 4000;                                  // bottom rim below the clip: the strip continues it
-            HonorGlass.apply(root, lastPanel ? HonorGlass.Kind.PANEL : HonorGlass.Kind.BODY, body, 28 * dp, dark, 0, 0, -1);
-            View f = imeNavFrame != null ? imeNavFrame.get() : null;
-            if (f != null && f.isAttachedToWindow() && f.getWidth() > 0) navStripGlass(f, dark);   // the rainbow runs round it too
+            HonorGlass.apply(root, lastPanel ? HonorGlass.Kind.PANEL : HonorGlass.Kind.BODY, new RectF((Rect) r), 28 * dp, dark, 0, 0, -1);
         } catch (Throwable t) {
             L.e("tint refresh", t);
         }
@@ -1376,7 +1373,8 @@ public final class Glass {
             if (!sig.equals(styled.get(root)) || slabChanged(root, slab)) {
                 boolean win = HonorGlass.window(root, c, dark, panel, false, slab.isEmpty() ? null : new RectF(slab), 28 * dp);
                 RectF r = slab.isEmpty() ? null : new RectF(slab);
-                if (r != null) r.bottom += 4000;               // bottom rim below the clip: the strip below continues it
+                // the body reaches the screen's bottom edge (the keyboard window's): it covers the strip
+                // behind the nav buttons too, and its rim (and the AI rainbow) wraps round the bottom
                 boolean body = HonorGlass.apply(root, panel ? HonorGlass.Kind.PANEL : HonorGlass.Kind.BODY, r, 28 * dp, dark, 0, 0, -1);
                 root.setTag(TAG_SIG + 1, new Rect(slab));
                 if (win && body) { styled.put(root, sig); root.setTag(TAG_RETRY, null); reveal(root); }
