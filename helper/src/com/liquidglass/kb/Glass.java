@@ -990,7 +990,7 @@ public final class Glass {
             if (ic != null) {
                 int mask = android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
                 int lc = labelColor(root.getContext());
-                boolean darkIcons = lc != 0 ? lc == Color.BLACK : !dark(root.getContext());
+                boolean darkIcons = lc != 0 ? (lc & 0xff) < 0x80 : !dark(root.getContext());
                 int want = darkIcons ? mask : 0;
                 if ((ic.getSystemBarsAppearance() & mask) != want) ic.setSystemBarsAppearance(want, mask);
             }
@@ -1404,8 +1404,8 @@ public final class Glass {
     private static int labelColor(Context c) {
         if (!Prefs.b(c, Prefs.ADAPT_COLOR) || !Prefs.b(c, Prefs.GLASS_ON)) return 0;   // 0 = Gboard's own colours (restores)
         if (!HonorGlass.available()) return 0;   // no colour pick off MagicOS 11: keep the theme's own (readable) labels
-        Boolean b = Tint.blackLabels();
-        return b != null && b ? 0xff000000 : 0xffffffff;   // white until the first sample: clear glass is dark
+        int a = Tint.labelArgb();                                   // gliding greys included (Honor-style spring)
+        return a != 0 ? a : 0xffffffff;                             // white until the first sample: clear glass is dark
     }
 
     /** Backdrop flipped bright/dark: recolour every key label and icon now (no glass rebuild). */
@@ -1430,6 +1430,8 @@ public final class Glass {
         try { paintLabels0(v, col); } finally { paintMain = null; }
     }
 
+    private static final int TAG_PAINTED = 0x6c6b0028;
+
     private static void paintLabels0(View v, int colIn) {
         if (v instanceof TextView) {
             TextView t = (TextView) v;
@@ -1437,9 +1439,11 @@ public final class Glass {
             Object orig = t.getTag(TAG_ORIG_COLOR);
             int cur = t.getCurrentTextColor();
             if (col != 0) {
-                boolean ours = cur == 0xff000000 || cur == 0xffffffff || cur == 0x8c000000 || cur == 0x8cffffff;   // a colour we painted earlier
+                Object mine = t.getTag(TAG_PAINTED);
+                boolean ours = (mine instanceof Integer && cur == (Integer) mine)                 // last colour we set (mid-glide greys too)
+                        || cur == 0xff000000 || cur == 0xffffffff || cur == 0x8c000000 || cur == 0x8cffffff;
                 if (orig == null ? !ours || cur != col : (cur != col && !ours && cur != (Integer) orig)) t.setTag(TAG_ORIG_COLOR, cur);
-                if (cur != col) t.setTextColor(col);
+                if (cur != col) { t.setTextColor(col); t.setTag(TAG_PAINTED, col); }
             } else if (orig != null) {
                 if (cur != (Integer) orig) t.setTextColor((Integer) orig);
                 t.setTag(TAG_ORIG_COLOR, null);
@@ -2597,6 +2601,10 @@ public final class Glass {
                 killPosted = true;
                 host.post(new Runnable() { @Override public void run() { killPosted = false; killFieldOutline(host); } });
             }
+            // View draws its foreground in scrolled coordinates: a long text scrolled the field and
+            // dragged the ring sideways with it (Translate box). Pin it to the field itself.
+            int saved = c.save();
+            c.translate(host.getScrollX(), host.getScrollY());
             r.set(b.left + 2 * dp, b.top + 3 * dp, b.right - 2 * dp, b.bottom - 3 * dp);
             r.inset(1.2f * dp, 1.2f * dp);
             float cx = r.centerX(), cy = r.centerY();
@@ -2636,6 +2644,7 @@ public final class Glass {
                 c.drawRoundRect(r, rad, rad, comet);
                 if (host.isShown()) invalidateSelf();
             }
+            c.restoreToCount(saved);
         }
 
         @Override public void setAlpha(int a) {}
