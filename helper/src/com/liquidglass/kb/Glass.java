@@ -124,18 +124,28 @@ public final class Glass {
                         // show Gboard's stock skin for the frames until the coalesced pass: global
                         // layout runs before this frame's draw, so glass them right now.
                         try {
-                            if (root.getWidth() > 0 && root.getWindowVisibility() == View.VISIBLE
-                                    && hasUnstyled((ViewGroup) root, root.getWidth())) {
+                            long now = android.os.SystemClock.uptimeMillis();
+                            // loop breaker: a pass that itself causes a layout (Gboard's resize
+                            // overlay re-laid out every frame = the overlay jumped) backs off
+                            if (now - layoutBurstAt > 500) { layoutBurstAt = now; layoutBurst = 0; }
+                            boolean storm = layoutBurst > 10;
+                            if (!storm && root.getWidth() > 0 && root.getWindowVisibility() == View.VISIBLE
+                                    && hasFresh((ViewGroup) root, root.getWidth())) {
+                                // freshly inflated keys would show Gboard's stock skin: glass them now
+                                layoutBurst++;
                                 root.removeCallbacks(restyle);
+                                trace("layout");
                                 restyle.run();
                                 return;
                             }
+                            if (storm && loggedFills.add("layout storm")) L.d("layout storm: glass passes throttled");
+                            // resized keys / panel animations: coalesce to one pass per 40 ms
+                            // (250 ms while a layout storm lasts), plus a trailing one
+                            root.removeCallbacks(restyle);
+                            long gap = storm ? 250 : 40;
+                            long wait = Math.max(0, gap - (now - lastApplyAt));
+                            root.postDelayed(restyle, wait);
                         } catch (Throwable t) { L.e("layout pass", t); }
-                        // Gboard animates panels with a layout per frame: coalesce to one glass
-                        // pass per 40 ms (plus a trailing one) instead of a full rebuild per frame
-                        root.removeCallbacks(restyle);
-                        long wait = Math.max(0, 40 - (android.os.SystemClock.uptimeMillis() - lastApplyAt));
-                        root.postDelayed(restyle, wait);
                     }
                 });
             }
@@ -408,7 +418,11 @@ public final class Glass {
         for (View k : (ArrayList<View>) o) {
             if (k.getWidth() == 0 || !k.isAttachedToWindow() || k.getVisibility() != View.VISIBLE) continue;
             Drawable bg = k.getBackground();
-            if (!(bg instanceof Probe) && !(bg instanceof KeyDrawable)) { lost = true; continue; }
+            if (!(bg instanceof Probe) && !(bg instanceof KeyDrawable)) {
+                if (!lost) lostWhat = k.getClass().getSimpleName() + " " + idName(k) + " bg=" + (bg == null ? "null" : bg.getClass().getSimpleName());
+                lost = true;
+                continue;
+            }
             if (k instanceof ViewGroup && innerFill((ViewGroup) k)) stripBackgrounds(k);
             if (lc != 0 || k.getTag(TAG_LBL) != null) labelCheck(k, lc);
         }
@@ -417,7 +431,27 @@ public final class Glass {
             if (now - guardRanAt < 120) return;
             guardRanAt = now;
             root.removeCallbacks(restyle);
+            trace("guard lost " + lostWhat);
             restyle.run();
+        }
+    }
+
+    private static String lostWhat;
+    private static int traceN;
+    private static long traceAt;
+    private static final java.util.HashMap<String, Integer> traceWhy = new java.util.HashMap<>();
+
+    /** Diagnostics: how often and why the glass pass is re-run (logs once per second when busy). */
+    private static void trace(String why) {
+        traceN++;
+        Integer c = traceWhy.get(why);
+        traceWhy.put(why, c == null ? 1 : c + 1);
+        long now = android.os.SystemClock.uptimeMillis();
+        if (now - traceAt > 1000) {
+            if (traceN > 3) L.d("restyle x" + traceN + "/s " + traceWhy);
+            traceN = 0;
+            traceWhy.clear();
+            traceAt = now;
         }
     }
 
@@ -728,6 +762,26 @@ public final class Glass {
     }
 
     /** A visible key the glass pass would style that still wears Gboard's skin (or none of ours). */
+    private static long layoutBurstAt;
+    private static int layoutBurst;
+
+    /** Keys still wearing Gboard's own skin (newly inflated), not merely resized. */
+    private static boolean hasFresh(ViewGroup g, int rootW) {
+        for (int i = 0; i < g.getChildCount(); i++) {
+            View v = g.getChildAt(i);
+            if (v.getVisibility() != View.VISIBLE) continue;
+            if (v.getClass().getName().endsWith("SoftKeyView")) {
+                if (v.getWidth() == 0 || v.getHeight() == 0) continue;
+                if (!(v.getWidth() < rootW * 0.7f || isCandidate(v))) continue;
+                Drawable bg = v.getBackground();
+                if (!(bg instanceof Probe) && !(bg instanceof KeyDrawable)) return true;
+            } else if (v instanceof ViewGroup) {
+                if (hasFresh((ViewGroup) v, rootW)) return true;
+            }
+        }
+        return false;
+    }
+
     private static boolean hasUnstyled(ViewGroup g, int rootW) {
         for (int i = 0; i < g.getChildCount(); i++) {
             View v = g.getChildAt(i);
