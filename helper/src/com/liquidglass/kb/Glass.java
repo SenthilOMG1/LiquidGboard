@@ -432,6 +432,8 @@ public final class Glass {
                 continue;
             }
             if (k instanceof ViewGroup && innerFill((ViewGroup) k)) { trace("strip " + idName(k)); stripBackgrounds(k); }
+            Object kc = k.getTag(TAG_CAP);
+            if (kc instanceof RectF && k.getTag(TAG_HINT) != kc) placeHints(k, (RectF) kc, k.getResources().getDisplayMetrics().density);
             if (lc != 0 || k.getTag(TAG_LBL) != null) labelCheck(k, lc);
         }
         if (lost) {
@@ -1240,7 +1242,7 @@ public final class Glass {
         // the holder only when there are no keys to hug (emoji / GIF panels): in resize mode Gboard
         // stretches it above the keyboard, and the slab jumped between the two edges (flicker)
         if (holder != null && holder.getVisibility() == View.VISIBLE && holder.getHeight() > 0
-                && holder.getHeight() < screenH * 0.8f && (content.isEmpty() || panelShowing)) {
+                && holder.getHeight() < screenH * 0.8f) {
             Rect hr = new Rect();
             holder.getDrawingRect(hr);
             ((ViewGroup) root).offsetDescendantRectToMyCoords(holder, hr);
@@ -1252,17 +1254,6 @@ public final class Glass {
             holder.getDrawingRect(hr);
             ((ViewGroup) root).offsetDescendantRectToMyCoords(holder, hr);
             content.set(hr);
-        }
-        // the toolbar row is the top of the keyboard: nothing above it is (Gboard's resize handles sat
-        // above it and the slab jumped between the two edges = flicker in resize mode)
-        View hdrTop = header(root);
-        if (!content.isEmpty() && hdrTop != null && hdrTop.getVisibility() != View.GONE && hdrTop.getHeight() > 0) {
-            Rect hr = new Rect();
-            hdrTop.getDrawingRect(hr);
-            ((ViewGroup) root).offsetDescendantRectToMyCoords(hdrTop, hr);
-            if (hr.top > content.top && hr.top < content.bottom && hdrTop.isShown()) content.top = hr.top;
-            // hidden under a clipboard chip (INVISIBLE): still the top of the glass, the chip sits there
-            else if (hr.top < content.top && hdrTop.getVisibility() == View.INVISIBLE) content.top = hr.top;
         }
         if (!content.isEmpty() && root.getHeight() - content.top < screenH * 0.85f) {
             slab.set(0, Math.max(0, content.top - (int) (10 * dp)), root.getWidth(), root.getHeight());
@@ -1780,8 +1771,12 @@ public final class Glass {
      * right corner of its own cap. Translation only: positions are recomputed from the untranslated
      * layout every time the key is styled.
      */
+    private static final int TAG_HINT = 0x6c6b001b;
+    private static boolean hintLogged;
+
     private static void placeHints(View k, RectF cap, float dp) {
         if (!(k instanceof ViewGroup) || cap == null) return;
+        boolean pending = false;
         try {
             TextView main = mainText(k);
             ArrayList<View> all = new ArrayList<>();
@@ -1792,7 +1787,8 @@ public final class Glass {
                 if (!(v instanceof TextView) || v == main || v.getVisibility() != View.VISIBLE || v.getWidth() == 0) continue;
                 TextView t = (TextView) v;
                 android.text.Layout lay = t.getLayout();
-                if (t.getText() == null || t.getText().length() == 0 || lay == null) continue;
+                if (t.getText() == null || t.getText().length() == 0) continue;
+                if (lay == null) { pending = true; continue; }        // not laid out yet: the guard retries
                 t.getDrawingRect(vr);
                 ((ViewGroup) k).offsetDescendantRectToMyCoords(t, vr);   // layout position, translation excluded
                 float x0 = vr.left + t.getTotalPaddingLeft() + lay.getLineLeft(0) - t.getScrollX();
@@ -1807,8 +1803,13 @@ public final class Glass {
                 if (bottom + dy > cap.bottom - m) dy = (cap.bottom - m) - bottom;
                 if (Math.abs(t.getTranslationX() - dx) > 0.5f) t.setTranslationX(dx);
                 if (Math.abs(t.getTranslationY() - dy) > 0.5f) t.setTranslationY(dy);
+                if (!hintLogged && (dx != 0 || dy != 0)) {
+                    hintLogged = true;
+                    L.d("hint '" + t.getText() + "' moved dx=" + Math.round(dx) + " dy=" + Math.round(dy) + " glyph top=" + Math.round(top) + " cap=" + cap.toShortString());
+                }
             }
         } catch (Throwable ignored) {}
+        k.setTag(TAG_HINT, pending ? null : cap);
     }
 
     /** Typical letter-key width of the current layout (median), 0 unknown: edge keys use it. */
