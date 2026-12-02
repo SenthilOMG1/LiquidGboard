@@ -416,6 +416,7 @@ public final class Glass {
             Window nw = imeWindow != null ? imeWindow.get() : null;
             long nb = android.os.SystemClock.uptimeMillis();
             if (nw == null || nb - navBarAt > 1000) { navBarAt = nb; navBarViews(root); }
+            if (nb - winScanAt > 500 && HonorGlass.available()) { winScanAt = nb; scanDialogs(root); }
         }
         Drawable rb = root.getBackground();
         if (rb != null && !(rb instanceof BodyDrawable) && HonorGlass.available()) root.setBackground(null);
@@ -702,6 +703,106 @@ public final class Glass {
 
     private static int navWrites;
     private static long navWritesAt;
+
+    private static long winScanAt;
+    private static final int TAG_GLASSWIN = 0x6c6b001e;
+
+    /**
+     * Gboard's own dialogs and pickers (Translate's "Translate to" list, menus): separate windows in
+     * the keyboard process, not under the keyboard view. Find them through WindowManagerGlobal and
+     * turn their card into light liquid glass (their text is dark), selected rows into glass pills.
+     */
+    private static void scanDialogs(View imeRoot) {
+        try {
+            Class<?> wmg = Class.forName("android.view.WindowManagerGlobal");
+            Object g = wmg.getMethod("getInstance").invoke(null);
+            java.lang.reflect.Field fv = wmg.getDeclaredField("mViews");
+            fv.setAccessible(true);
+            ArrayList<View> views;
+            synchronized (g) { views = new ArrayList<>((java.util.List<View>) fv.get(g)); }
+            View ime = imeRoot.getRootView();
+            for (View d : views) {
+                if (d == ime || d.getTag(TAG_GLASSWIN) != null || !d.isAttachedToWindow() || d.getWidth() == 0) continue;
+                if (hasTag(d, TAG_DONE, 0)) { d.setTag(TAG_GLASSWIN, Boolean.FALSE); continue; }   // our key popups
+                View card = findCard(d);
+                d.setTag(TAG_GLASSWIN, card != null ? Boolean.TRUE : Boolean.FALSE);
+                if (card != null) glassDialog(d, card);
+            }
+        } catch (Throwable t) {
+            if (loggedFills.add("dialog scan")) L.e("dialog scan", t);
+        }
+    }
+
+    private static boolean hasTag(View v, int tag, int depth) {
+        if (v.getTag(tag) != null) return true;
+        if (v instanceof ViewGroup && depth < 6)
+            for (int i = 0; i < ((ViewGroup) v).getChildCount(); i++) if (hasTag(((ViewGroup) v).getChildAt(i), tag, depth + 1)) return true;
+        return false;
+    }
+
+    /** The dialog's card: the biggest descendant with a fill, clearly smaller than the window. */
+    private static View findCard(View d) {
+        View best = null;
+        ArrayList<View> all = new ArrayList<>();
+        if (d instanceof ViewGroup) collectAll((ViewGroup) d, all);
+        for (View v : all) {
+            Drawable bg = v.getBackground();
+            if (bg == null || bg instanceof android.graphics.drawable.RippleDrawable) continue;
+            if (v.getWidth() < d.getWidth() * 0.5f || v.getHeight() < d.getHeight() * 0.25f) continue;
+            if (best == null || v.getWidth() * v.getHeight() > best.getWidth() * best.getHeight()) best = v;
+        }
+        return best;
+    }
+
+    private static void glassDialog(final View d, final View card) {
+        Context c = card.getContext();
+        final float dp = c.getResources().getDisplayMetrics().density;
+        final float radius = 28 * dp;
+        try {
+            java.lang.reflect.Field fw = d.getClass().getDeclaredField("mWindow");
+            fw.setAccessible(true);
+            Object w = fw.get(d);
+            if (w instanceof Window) {
+                ((Window) w).setFormat(PixelFormat.TRANSLUCENT);
+                ((Window) w).setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            }
+        } catch (Throwable ignored) {}
+        if (d.getBackground() != null) d.setBackground(null);
+        card.setBackground(null);
+        Runnable style = new Runnable() {
+            @Override public void run() {
+                try {
+                    if (card.getWidth() == 0) return;
+                    int[] l = new int[2];
+                    card.getLocationInWindow(l);
+                    HonorGlass.window(card, card.getContext(), false, true, false,
+                            new RectF(l[0], l[1], l[0] + card.getWidth(), l[1] + card.getHeight()), radius);
+                    HonorGlass.apply(card, HonorGlass.Kind.PANEL, new RectF(0, 0, card.getWidth(), card.getHeight()), radius, false, 0, 0, -1);
+                } catch (Throwable t) { L.e("dialog glass", t); }
+            }
+        };
+        card.post(style);
+        // rows: plain fills go, a highlighted row (selected language) becomes a glass pill; ripples stay
+        d.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+            @Override public boolean onPreDraw() {
+                try {
+                    if (card.getBackground() != null) card.setBackground(null);
+                    ArrayList<View> all = new ArrayList<>();
+                    if (card instanceof ViewGroup) collectAll((ViewGroup) card, all);
+                    for (View v : all) {
+                        Drawable bg = v.getBackground();
+                        if (bg == null || bg instanceof android.graphics.drawable.RippleDrawable || v.getWidth() == 0) continue;
+                        v.setBackground(null);
+                        if (v.getHeight() < 16 * dp) continue;            // dividers just go
+                        RectF r = new RectF(0, 0, v.getWidth(), v.getHeight());
+                        HonorGlass.apply(v, HonorGlass.Kind.KEY, r, Math.min(r.height() / 2f, 28 * dp), false, 0, 0, -1);
+                    }
+                } catch (Throwable ignored) {}
+                return true;
+            }
+        });
+        L.d("dialog glass on " + card.getClass().getSimpleName() + " " + card.getWidth() + "x" + card.getHeight());
+    }
 
     static void navBar(View root) {
         try {
