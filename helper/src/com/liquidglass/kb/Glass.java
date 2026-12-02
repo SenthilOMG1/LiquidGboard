@@ -1137,6 +1137,15 @@ public final class Glass {
             ((ViewGroup) root).offsetDescendantRectToMyCoords(holder, hr);
             content.set(hr);
         }
+        // the toolbar row is the top of the keyboard: nothing above it is (Gboard's resize handles sat
+        // above it and the slab jumped between the two edges = flicker in resize mode)
+        View hdrTop = header(root);
+        if (!content.isEmpty() && hdrTop != null && hdrTop.isShown() && hdrTop.getHeight() > 0) {
+            Rect hr = new Rect();
+            hdrTop.getDrawingRect(hr);
+            ((ViewGroup) root).offsetDescendantRectToMyCoords(hdrTop, hr);
+            if (hr.top > content.top && hr.top < content.bottom) content.top = hr.top;
+        }
         if (!content.isEmpty() && root.getHeight() - content.top < screenH * 0.85f) {
             slab.set(0, Math.max(0, content.top - (int) (10 * dp)), root.getWidth(), root.getHeight());
         } else if (!slab.isEmpty()) {
