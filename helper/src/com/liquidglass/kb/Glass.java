@@ -1549,6 +1549,7 @@ public final class Glass {
             L.d("root h=" + lastRootH + " padBottom=" + root.getPaddingBottom());
         }
         Context c = root.getContext();
+        geometryCheck(root, c);
         String rootName = root.getClass().getName();
         if (dumpedRoots.add(rootName + root.getWidth())) {
             L.d("---- tree of " + rootName + " ----");
@@ -1918,6 +1919,32 @@ public final class Glass {
 
     /** Keys stay above the gesture bar: pad by its height; the glass slab still reaches the bottom. */
     private static int lastRootH;
+    private static String lastGeometry;
+
+    /**
+     * Fold / unfold, rotation, display or window size change: Gboard re-lays its keys, often at the
+     * same key size with labels and hints moved inside. Every per-key cache (caps measured from the
+     * labels, hint placement, row levels) is keyed by size and stayed stale until a restart (period
+     * and comma/emoji keys out of place on foldables). Start clean, as a restart would.
+     */
+    private static void geometryCheck(View root, Context c) {
+        android.content.res.Configuration cf = c.getResources().getConfiguration();
+        String g = root.getWidth() + ":" + cf.screenWidthDp + "x" + cf.screenHeightDp + ":" + cf.smallestScreenWidthDp
+                + ":" + cf.densityDpi + ":" + cf.orientation;
+        if (g.equals(lastGeometry)) return;
+        boolean first = lastGeometry == null;
+        lastGeometry = g;
+        if (first) return;
+        generation++;
+        ROW_CY.clear();
+        Object o = root.getTag(TAG_KEYS);
+        if (o instanceof ArrayList) for (Object k : (ArrayList<?>) o) {
+            if (!(k instanceof View)) continue;
+            resetHints((View) k);
+            ((View) k).setTag(TAG_HINT_TRIES, null);
+        }
+        L.d("geometry changed (" + g + "): per-key caches cleared, full restyle");
+    }
 
     /** Translate bar, emoji search bar, one-handed side frame, header notices: glass pills/panels. */
     private static void glassPills(boolean dark, float dp, String sig) {
