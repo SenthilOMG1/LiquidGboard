@@ -1173,6 +1173,24 @@ public final class Glass {
      * the emoji / toolbar panel is open), its shape reaching far above the view (clipped), so no top
      * rim: its sides and bottom continue the body's rim, the AI rainbow too.
      */
+    /**
+     * The keyboard reaches the bottom of the screen (docked, any phone): only then does the display's
+     * own corner cut the glass. Floating / one-handed / tablet-raised keyboards keep their corners.
+     */
+    static boolean dockedAtBottom(View root, Rect slab) {
+        try {
+            if (slab == null || slab.bottom < root.getHeight() - 4) return false;
+            int[] p = new int[2];
+            root.getLocationOnScreen(p);
+            int screenH = root.getResources().getDisplayMetrics().heightPixels;
+            android.view.WindowMetrics wm = root.getContext().getSystemService(android.view.WindowManager.class).getCurrentWindowMetrics();
+            if (wm != null) screenH = wm.getBounds().height();
+            return p[1] + slab.bottom >= screenH - 4;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     static boolean navStripGlass(View f, boolean dark) {
         float dp = f.getResources().getDisplayMetrics().density;
         RectF shape = new RectF(0, -4000, f.getWidth(), f.getHeight() + 600);   // no corners of its own: the screen's cut it
@@ -1622,7 +1640,7 @@ public final class Glass {
                 // bottom edge runs past the screen: the display's own rounded corner cuts it (no second,
                 // tighter corner of ours inside the screen's curve)
                 RectF ws = slab.isEmpty() ? null : new RectF(slab);
-                if (ws != null) ws.bottom += 600;
+                if (ws != null && dockedAtBottom(root, slab)) ws.bottom += 600;   // floating keyboard keeps its own corners
                 boolean win = HonorGlass.window(root, c, dark, panel, false, ws, 28 * dp);
                 RectF r = slab.isEmpty() ? null : new RectF(slab);
                 // the body reaches the screen's bottom edge (the keyboard window's): it covers the strip

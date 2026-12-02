@@ -147,9 +147,14 @@ final class AiGlow extends View {
     /** The display's bottom corner radius: the glass runs into the screen's own curve, the glow follows it. */
     private float screenBottomRadius(float dp) {
         try {
-            if (android.os.Build.VERSION.SDK_INT >= 31 && getRootWindowInsets() != null) {
+            // only when the glow really ends at the bottom of the screen (docked keyboard)
+            int[] p = new int[2];
+            getLocationOnScreen(p);
+            android.view.WindowMetrics wm = getContext().getSystemService(android.view.WindowManager.class).getCurrentWindowMetrics();
+            if (wm == null || p[1] + getHeight() < wm.getBounds().height() - 4) return 28 * dp;
+            if (getRootWindowInsets() != null) {
                 android.view.RoundedCorner rc = getRootWindowInsets().getRoundedCorner(android.view.RoundedCorner.POSITION_BOTTOM_LEFT);
-                if (rc != null && rc.getRadius() > 0) return rc.getRadius();
+                return rc != null ? rc.getRadius() : 0f;     // square-cornered screen: square glow
             }
         } catch (Throwable ignored) {}
         return 28 * dp;
