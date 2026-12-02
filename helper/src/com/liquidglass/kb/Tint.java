@@ -102,6 +102,9 @@ final class Tint {
 
     /** Adaptive labels or glass turned off, or the keyboard moved: stop sampling. */
     static void stop() {
+        blackLabels = null;           // the next app decides from its first sample, not a stale state
+        pendingSince = 0;
+        lastWanted = null;
         if (!started) return;
         View cur = pickView != null ? pickView.get() : null;
         try { if (cur != null) HnMaterialManager.removeColorPickListener(cur); } catch (Throwable ignored) {}
@@ -112,24 +115,31 @@ final class Tint {
         value = -1f;
     }
 
-    private static long pendingSince, liftSince;
+    private static long pendingSince, liftSince, lastFlipAt;
+    private static Boolean lastWanted;
 
     private static void onValue(View root, float v) {
         // ease toward the new value so scrolling content doesn't strobe the labels
         value = value < 0 ? v : value + (v - value) * 0.7f;
+        Boolean rawWant = value > 0.46f;
         // black over bright, white over dark; the switch points sit around the contrast crossover
         // (~0.46) with hysteresis so a mid-grey app doesn't make the labels flicker
-        Boolean want = blackLabels == null ? Boolean.valueOf(value > 0.50f)
-                : blackLabels ? Boolean.valueOf(value > 0.42f) : Boolean.valueOf(value > 0.56f);
+        // switch points at the real black/white contrast crossover (~0.46): 0.43 / 0.49 (was 0.42 / 0.56:
+        // white labels could stay white on a mid-grey page for good)
+        Boolean want = blackLabels == null ? Boolean.valueOf(value > 0.46f)
+                : blackLabels ? Boolean.valueOf(value > 0.43f) : Boolean.valueOf(value > 0.49f);
         // debounce: the text field behind the keyboard changes as you type (suggestions, new lines),
         // so a flip must hold for ~0.5 s and never happens mid-typing (was: labels flickering)
         long now = android.os.SystemClock.uptimeMillis();
         boolean typing = now - Haptics.lastTouchAt() < 700 || Haptics.fingerDown();
         if (blackLabels != null && !want.equals(blackLabels)) {
             // clearly bright / clearly dark behind: switch now, typing or not. Borderline: short hold
-            boolean decisive = value > 0.64f || value < 0.34f;
+            // decisive = two samples in a row agree (a flashing video doesn't strobe the labels), and
+            // at most one flip per 0.6 s
+            boolean decisive = (value > 0.64f || value < 0.34f) && lastWanted != null && lastWanted.equals(want);
             if (pendingSince == 0) pendingSince = now;
-            if (!decisive && (now - pendingSince < (typing ? 400 : 180))) want = blackLabels;
+            boolean dwell = now - lastFlipAt < 600;
+            if (dwell || (!decisive && (now - pendingSince < (typing ? 400 : 180)))) want = blackLabels;
         } else {
             pendingSince = 0;
         }
@@ -140,7 +150,9 @@ final class Tint {
         } else {
             liftSince = 0;
         }
+        lastWanted = rawWant;
         if (!want.equals(blackLabels)) {
+            lastFlipAt = now;
             pendingSince = 0;
             blackLabels = want;
             L.d("labels -> " + (want ? "black" : "white") + " value=" + String.format("%.2f", value));

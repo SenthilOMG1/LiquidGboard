@@ -293,11 +293,13 @@ public final class Glass {
     static boolean hideSpaceLabel;
 
     /** Space bar without "English": the language name's text goes invisible (keeps its layout). */
-    private static void hideLabel(View k) {
+    private static void hideLabel(View k, boolean hide) {
         if (!(k instanceof ViewGroup)) return;
+        if (!hide && k.getTag(TAG_DONE + 14) == null) return;
         ArrayList<View> all = new ArrayList<>();
         collectAll((ViewGroup) k, all);
-        for (View v : all) if (v instanceof TextView && v.getAlpha() != 0f) v.setAlpha(0f);
+        for (View v : all) if (v instanceof TextView) v.setAlpha(hide ? 0f : 1f);
+        k.setTag(TAG_DONE + 14, hide ? Boolean.TRUE : null);
     }
 
     /** A chip's visible pill: its content (icon, ✕, text) plus padding, not its whole inset view. */
@@ -1312,6 +1314,7 @@ public final class Glass {
         pills.clear();
         lenses.clear();
         tracks.clear();
+        hideSpaceLabel = Prefs.b(c, Prefs.HIDE_SPACE_LABEL);
         walk((ViewGroup) root, root, slab, keys, false);
         if (root.getTag(TAG_POPUP_ROOT) == null) detectTheme(keys);
         boolean dark = dark(c);
@@ -1415,7 +1418,6 @@ public final class Glass {
         try { clipUnderBar((ViewGroup) root, keys, panel); } catch (Throwable t) { L.e("clip under bar", t); }
 
         boolean keyGlass = Prefs.b(c, Prefs.KEY_GLASS);
-        hideSpaceLabel = Prefs.b(c, Prefs.HIDE_SPACE_LABEL);
         if (root.getTag(TAG_POPUP_ROOT) == null) {
             measureKeys(keys);
             measureRows(root, keys);
@@ -2451,7 +2453,7 @@ public final class Glass {
                 slab.union(r);
                 if (bg != null) v.setBackground(null);
             }
-            if (isKey && hideSpaceLabel && "space".equals(Haptics.kind(v))) hideLabel(v);
+            if (isKey && "space".equals(Haptics.kind(v))) hideLabel(v, hideSpaceLabel);
             if (isKey && isThemeButton(v)) {        // Theme menu removed: hide its toolbar / panel button
                 v.setVisibility(View.GONE);
                 continue;

@@ -33,11 +33,15 @@ final class Shortcuts {
                 return false;
             }
             if (!tracking) return false;
-            if (a == MotionEvent.ACTION_POINTER_DOWN) { if (armed) cancelTarget(); reset(); return false; }
+            if (a == MotionEvent.ACTION_POINTER_DOWN || a == MotionEvent.ACTION_POINTER_UP) {
+                if (armed) { cancelTarget(); return true; }        // Gboard already got its CANCEL: keep the gesture ours to the end
+                reset();
+                return false;
+            }
             float dp = root.getResources().getDisplayMetrics().density;
             if (a == MotionEvent.ACTION_MOVE) {
                 if (!armed) {
-                    if (Math.hypot(ev.getX() - sx, ev.getY() - sy) < 18 * dp || inside(root, start, ev.getX(), ev.getY())) return false;
+                    if (Math.hypot(ev.getX() - sx, ev.getY() - sy) < 28 * dp || inside(root, start, ev.getX(), ev.getY())) return false;
                     armed = true;
                     // Gboard lets go of the globe key: no language switch, no letter typed
                     MotionEvent c = MotionEvent.obtain(ev);
@@ -47,12 +51,13 @@ final class Shortcuts {
                 }
                 View k = Haptics.keyAt(root, ev.getX(), ev.getY());
                 View t = k != null && action(k) != 0 ? k : null;
+                if (t != null && t == target) Goo.move(root, t, ev.getX(), ev.getY());   // the press follows the finger
                 if (t != target) {
                     cancelTarget();
                     target = t;
                     if (t != null) {
                         Goo.down(root, t, ev.getX(), ev.getY());            // the target key presses in, liquid
-                        Haptics.fx(root.getContext(), "haptic.camera.click_up", true);
+                        Haptics.fx(root.getContext(), "camera.click_up", true);
                     }
                 }
                 return true;
@@ -80,12 +85,18 @@ final class Shortcuts {
         }
     }
 
+    /** The shortcut's target key is being held (Goo's watchdog must not release it). */
+    static boolean holds(View k) {
+        return k != null && k == target;
+    }
+
     private static void cancelTarget() {
         if (target != null) { try { Goo.up(target); } catch (Throwable ignored) {} }
         target = null;
     }
 
     private static void reset() {
+        cancelTarget();                                      // never leave a key pressed
         tracking = false;
         armed = false;
         start = null;
@@ -132,7 +143,7 @@ final class Shortcuts {
         android.view.ViewGroup g = (android.view.ViewGroup) v;
         for (int i = 0; i < g.getChildCount(); i++) {
             TextView t = mainLabel(g.getChildAt(i));
-            if (t != null && t.getText() != null && t.getText().length() > 0 && (best == null || t.getTextSize() > best.getTextSize())) best = t;
+            if (t != null && t.getVisibility() == View.VISIBLE && t.getText() != null && t.getText().length() > 0 && (best == null || t.getTextSize() > best.getTextSize())) best = t;
         }
         return best;
     }
@@ -153,7 +164,7 @@ final class Shortcuts {
                 break;
             }
         }
-        Haptics.fx(root.getContext(), "haptic.camera.click_up", true);
+        Haptics.fx(root.getContext(), "camera.click_up", true);
         L.d("editing shortcut " + act);
     }
 }
