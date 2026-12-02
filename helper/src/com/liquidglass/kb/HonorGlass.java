@@ -197,9 +197,11 @@ final class HonorGlass {
                 case PICKER:
                     // long-press accent picker: the keyboard's liquid glass with a denser smoky
                     // tint (it floats over other letters), not a milky frost
-                    blur.setRadius(bodyBlur(c) * 0.25f * 2.2f);
+                    // blur hard enough that the letters underneath dissolve (readable accents),
+                    // still clear glass: blur, not a milky tint
+                    blur.setRadius(bodyBlur(c) * 0.25f * 4.0f);
                     blur.setScale(0.25f);
-                    tintScale = 1.8f;
+                    tintScale = 2.2f;
                     break;
                 case HIGHLIGHT:
                     blur.setRadius(0f);
@@ -244,7 +246,7 @@ final class HonorGlass {
             // selection lens: a dark smoky lens on dark glass, so the white letter on it stays
             // readable even when it magnifies a white app behind
             if (kind == Kind.HIGHLIGHT) maskColor = dark ? 0x58101318 : 0x24000000;
-            else if (kind == Kind.PICKER) maskColor = dark ? 0x14ffffff : 0x40ffffff; // a faint lift, glass not milk
+            else if (kind == Kind.PICKER) maskColor = dark ? 0x30101318 : 0x40ffffff; // smoky, so white accents read over keys
             else if (kind == Kind.ACCENT) maskColor = (0x50 << 24) | (accent(c) & 0xffffff); // lightly tinted glass, not a solid pill
             else if (kind == Kind.KEY && dark) maskColor = (Tint.keyLift() << 24) | 0xffffff; // lifted dark key: a step above the slab
             g.setMaskColor(maskColor);

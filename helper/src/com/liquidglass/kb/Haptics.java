@@ -452,6 +452,11 @@ public final class Haptics {
         return dup;
     }
 
+    /** Last finger-down on the keyboard (uptime ms): Tint holds colour changes while typing. */
+    static long lastTouchAt() {
+        return touchedAt;
+    }
+
     public static void note(View v) {
         lastView = v;
     }

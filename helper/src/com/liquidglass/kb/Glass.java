@@ -509,6 +509,14 @@ public final class Glass {
             imeNavFrame = new WeakReference<>(f);
         }
         clearFills(f, 0);
+        if (HonorGlass.available() && f.getWidth() > 0 && f.getHeight() > 0) {
+            boolean dark = dark(f.getContext());
+            String sig = generation + ":" + dark + ":" + f.getWidth() + "x" + f.getHeight();
+            if (!sig.equals(styled.get(f)) && HonorGlass.apply(f, HonorGlass.Kind.BODY, null, 0f, dark, 0, 0, -1)) {
+                styled.put(f, sig);
+                L.d("ime nav frame glass " + f.getWidth() + "x" + f.getHeight());
+            }
+        }
     }
 
     /**
@@ -993,20 +1001,44 @@ public final class Glass {
         // adaptive labels on: the colours on screen are ours, not the theme's. Keep the theme seen
         // before recolouring (was: black labels flipped the whole keyboard to milky light glass)
         if (themeDark != null && keys.size() > 0 && labelColor(keys.get(0).getContext()) != 0) return;
+        // vote over the main (largest) label of up to 9 keys: one key's small hint label (other
+        // scripts, e.g. Tamil) used to decide alone and flipped the glass to milky light
+        int votesDark = 0, votes = 0, lastCol = 0;
         for (View k : keys) {
-            TextView t = firstText(k);
+            TextView t = mainText(k);
             if (t == null || t.getText() == null || t.getText().length() == 0) continue;
             Object orig = t.getTag(TAG_ORIG_COLOR);   // our adaptive recolour must not flip the glass theme
             int col = orig instanceof Integer ? (Integer) orig : t.getCurrentTextColor();
             double lum = (0.2126 * Color.red(col) + 0.7152 * Color.green(col) + 0.0722 * Color.blue(col)) / 255.0;
-            boolean d = lum > 0.5;
-            if (themeDark == null || themeDark != d) {
-                L.d("theme labels #" + Integer.toHexString(col) + " lum=" + String.format("%.2f", lum) + " -> " + (d ? "dark" : "light") + " glass");
-                themeDark = d;
-                generation++;
-            }
-            return;
+            if (lum > 0.5) votesDark++;
+            votes++;
+            lastCol = col;
+            if (votes >= 9) break;
         }
+        if (votes == 0) return;
+        boolean d = votesDark * 2 > votes;
+        if (votes >= 3 && votesDark * 3 > votes && votesDark * 3 < votes * 2) return;   // no clear majority: keep the current theme
+        if (themeDark == null || themeDark != d) {
+            L.d("theme labels " + votesDark + "/" + votes + " light-coloured (e.g. #" + Integer.toHexString(lastCol) + ") -> " + (d ? "dark" : "light") + " glass");
+            themeDark = d;
+            generation++;
+        }
+    }
+
+    /** The key's main label: its largest visible text (not the small hint / long-press label). */
+    private static TextView mainText(View v) {
+        if (v instanceof TextView) return (TextView) v;
+        if (!(v instanceof ViewGroup)) return null;
+        TextView best = null;
+        ViewGroup g = (ViewGroup) v;
+        for (int i = 0; i < g.getChildCount(); i++) {
+            View ch = g.getChildAt(i);
+            if (ch.getVisibility() != View.VISIBLE) continue;
+            TextView t = mainText(ch);
+            if (t != null && t.getText() != null && t.getText().length() > 0
+                    && (best == null || t.getTextSize() > best.getTextSize())) best = t;
+        }
+        return best;
     }
 
     private static TextView firstText(View v) {
