@@ -378,6 +378,7 @@ public final class Glass {
         if (root.getTag(TAG_POPUP_ROOT) == null) {
             // every frame: Gboard repaints the bar colour on each layout switch (letters <-> numbers),
             // a throttled check let it show for a few frames = flicker. The colour check is a field read.
+            clearBottomFills(root, root, 0, root.getHeight() * 0.6f, 64 * root.getResources().getDisplayMetrics().density);
             Window nw = imeWindow != null ? imeWindow.get() : null;
             long nb = android.os.SystemClock.uptimeMillis();
             if (nw == null || nw.getNavigationBarColor() != Color.TRANSPARENT || nb - navBarAt > 250) { navBarAt = nb; navBar(root); }
@@ -577,6 +578,35 @@ public final class Glass {
                 if (r != null) return r;
             }
         return null;
+    }
+
+    private static final java.util.HashSet<String> bottomLogged = new java.util.HashSet<>();
+
+    /**
+     * Every frame: Gboard briefly paints thin layout views at the bottom of the keyboard (the spacer
+     * between the last key row and the navigation buttons) in its theme colour while switching
+     * layouts (letters <-> numbers): a 1-3 frame white flash under the glass. Shallow layout views
+     * only (keys are deeper and have their own guard); plain colour fills only.
+     */
+    private static void clearBottomFills(View root, View v, int depth, float minTop, float maxH) {
+        if (depth > 0 && v.getHeight() > 0 && v.getHeight() < maxH && v.getTag(TAG_DONE) == null) {
+            Drawable bg = v.getBackground();
+            if (bg instanceof ColorDrawable && ((ColorDrawable) bg).getAlpha() > 0) {
+                int[] l = new int[2];
+                v.getLocationInWindow(l);
+                int[] r = new int[2];
+                root.getLocationInWindow(r);
+                if (l[1] - r[1] >= minTop) {
+                    String what = v.getClass().getSimpleName() + " " + idName(v) + " h=" + v.getHeight();
+                    if (bottomLogged.add(what)) L.d("bottom fill cleared: " + what + String.format(" #%08x", ((ColorDrawable) bg).getColor()));
+                    v.setBackground(null);
+                }
+            }
+        }
+        if (depth < 4 && v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) clearBottomFills(root, g.getChildAt(i), depth + 1, minTop, maxH);
+        }
     }
 
     static void navBar(View root) {
