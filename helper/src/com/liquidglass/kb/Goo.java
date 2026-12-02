@@ -147,7 +147,7 @@ final class Goo {
     private void light(final int event) {
         lastLightAt = android.os.SystemClock.uptimeMillis();
         if (bridgeShown) return; // the bridge render carries the light while connected
-        if (!HonorGlass.available()) return;
+        if (!HonorGlass.available() || Universal.liteMode) return;
         // Honor's material call is a synchronous system call: run it right after this touch event,
         // so Gboard commits the key (and plays its haptic) first
         key.post(new Runnable() { @Override public void run() { lightNow(event); } });
@@ -261,7 +261,7 @@ final class Goo {
             if (capO instanceof RectF) Glass.reglass(key);
             return;
         }
-        if (root == null || amount <= 0.01f || !(HonorGlass.available() || Universal.shaders())) {
+        if (root == null || amount <= 0.01f || Universal.liteMode || !(HonorGlass.available() || Universal.shaders())) {
             if (connected) { connected = false; partner = null; bridge.target = 0f; }   // never leave the loop waiting on a neck
             return;
         }

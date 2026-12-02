@@ -1,5 +1,7 @@
 package com.liquidglass.kb;
 
+import android.os.Build;
+
 import android.content.Context;
 import android.content.SharedPreferences;
 
@@ -36,6 +38,21 @@ public final class Prefs {
     public static final String BT_MIC = "hid_bt_mic";
     public static final String CLOSE_PROACTIVE = "hid_close_proactive";
     public static final String SPLIT = "hid_split";
+    public static final String PERF_LITE = "perf_lite";   // performance mode: one glass slab, light drawn key caps
+
+    /** Flagship GPU: Snapdragon 8 series, Dimensity 9000 series, Tensor, Exynos 2x00. */
+    static boolean flagshipChip() {
+        try {
+            String soc = Build.VERSION.SDK_INT >= 31 ? Build.SOC_MODEL : "";
+            String mf = Build.VERSION.SDK_INT >= 31 ? Build.SOC_MANUFACTURER : "";
+            if (soc == null) soc = "";
+            soc = soc.toUpperCase(java.util.Locale.ROOT);
+            return soc.matches("^SM8\\d{3}.*") || soc.matches("^MT69\\d\\d.*") || soc.startsWith("S5E99")
+                    || "Google".equalsIgnoreCase(mf) || soc.startsWith("GS") || soc.startsWith("ZUMA") || soc.isEmpty();
+        } catch (Throwable t) {
+            return true;
+        }
+    }
     public static final String CLIP_HISTORY = "hid_clip_history";   // Gboard's hidden "Keep clipboard history for" setting
 
     // Haptics
@@ -142,6 +159,7 @@ public final class Prefs {
 
     static boolean defBool(String k) {
         if (AI_ALL_LANGS.equals(k) || SPLIT.equals(k) || UNIVERSAL.equals(k)) return false;
+        if (PERF_LITE.equals(k)) return !flagshipChip();     // performance mode on by default for mid-range chips
         return true;
     }
 }

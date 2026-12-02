@@ -1363,12 +1363,14 @@ public final class Glass {
         try { clipUnderBar((ViewGroup) root, keys, panel); } catch (Throwable t) { L.e("clip under bar", t); }
 
         boolean keyGlass = Prefs.b(c, Prefs.KEY_GLASS);
+        boolean lite = Prefs.b(c, Prefs.PERF_LITE);
+        if (lite != Universal.liteMode) { Universal.liteMode = lite; L.d("performance mode " + (lite ? "on (light key caps)" : "off (full glass)")); }
         if (root.getTag(TAG_POPUP_ROOT) == null) {
             measureKeys(keys);
             measureRows(root, keys);
             if (!hintsOn && detectHints(keys)) { hintsOn = true; L.d("symbol hints on: tighter key corners"); }
         }
-        final String ksigBase = sig + (hintsOn ? ":hints" : "");
+        final String ksigBase = sig + (hintsOn ? ":hints" : "") + (Universal.liteMode ? ":lite" : "");
         if (root.getTag(TAG_POPUP_ROOT) == null) { Goo.setKeys(keys); Universal.setKeys(keys); }   // a popup's keys must not replace the board's (liquid merge)
         for (View k : keys) {
             try { styleKey(k, honor && keyGlass, keyGlass, dark, dp, ksigBase); } catch (Throwable t) { L.e("style key", t); }
@@ -1782,7 +1784,7 @@ public final class Glass {
             k.setBackground(new Probe(k, cap, d / 2f));
             return;
         }
-        if (honor) {
+        if (honor && !Universal.liteMode) {
             RectF cap = capRect(k, dp);
             float radius = Math.min(keyRadiusDp() * dp, cap.height() / 2f);
             HonorGlass.apply(k, isAccentKey(k) ? HonorGlass.Kind.ACCENT : HonorGlass.Kind.KEY, cap, radius, dark, 0, 0, -1);
@@ -1792,6 +1794,7 @@ public final class Glass {
             k.setBackground(new Probe(k, cap, radius));
         } else {
             k.setTag(TAG_CAP_R, null);
+            if (honor) HonorGlass.clear(k);              // performance mode on Honor: drawn cap, no per-key material
             KeyDrawable kd = new KeyDrawable(k, dark, dp);
             kd.round = inHeader(k);
             if (isAccentKey(k)) kd.accent = (0x66 << 24) | (HonorGlass.accent(k.getContext()) & 0xffffff);   // toolbar buttons: round glass, like the Honor path
