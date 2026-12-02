@@ -1589,6 +1589,7 @@ public final class Glass {
                     if (pf.getBackground() != null && pf.getWidth() <= v.getWidth() + 48 * dp && pf.getHeight() <= v.getHeight() + 48 * dp)
                         pf.setBackground(null);
                 }
+                killFieldOutline(v);
                 if (!(v.getForeground() instanceof RainbowStroke)) v.setForeground(new RainbowStroke(v, dp));
                 styled.put(v, s2);
                 continue;
@@ -1952,6 +1953,39 @@ public final class Glass {
      * A thin AI-rainbow outline (the colours of the AI glow) around a glass text field, slowly
      * turning while the field is on screen; still under Remove animations.
      */
+    private static boolean fieldDumped;
+
+    /**
+     * Gboard's blue outline around keyboard text fields: the field's own background (re-applied on
+     * focus), a framing parent, or a Material TextInputLayout box. Remove it at every source.
+     */
+    static void killFieldOutline(View v) {
+        try {
+            if (v.getBackground() != null) v.setBackground(null);
+            View p = v.getParent() instanceof View ? (View) v.getParent() : null;
+            for (int d = 0; p != null && d < 3; d++) {
+                String cn = p.getClass().getName();
+                if (!fieldDumped) L.d("field parent " + d + " " + cn + " " + p.getWidth() + "x" + p.getHeight()
+                        + " bg=" + (p.getBackground() != null ? p.getBackground().getClass().getSimpleName() : "-")
+                        + " fg=" + (p.getForeground() != null ? p.getForeground().getClass().getSimpleName() : "-"));
+                if (cn.contains("TextInputLayout")) {
+                    try { p.getClass().getMethod("setBoxBackgroundMode", int.class).invoke(p, 0); } catch (Throwable ignored) {}
+                    try { p.getClass().getMethod("setBoxStrokeWidth", int.class).invoke(p, 0); } catch (Throwable ignored) {}
+                    try { p.getClass().getMethod("setBoxStrokeWidthFocused", int.class).invoke(p, 0); } catch (Throwable ignored) {}
+                    try { p.getClass().getMethod("setBoxStrokeColor", int.class).invoke(p, Color.TRANSPARENT); } catch (Throwable ignored) {}
+                }
+                // a frame hugging the field (not the whole keyboard): its outline goes too
+                if (p.getBackground() != null && p.getHeight() <= v.getHeight() * 2.2f) p.setBackground(null);
+                if (p.getForeground() != null && !(p.getForeground() instanceof RainbowStroke) && p.getHeight() <= v.getHeight() * 2.2f) p.setForeground(null);
+                p = p.getParent() instanceof View ? (View) p.getParent() : null;
+            }
+            if (!fieldDumped) L.d("field " + v.getClass().getName() + " " + v.getWidth() + "x" + v.getHeight());
+            fieldDumped = true;
+        } catch (Throwable t) {
+            L.e("field outline", t);
+        }
+    }
+
     static final class RainbowStroke extends Drawable {
         private final View host;
         private final float dp;
@@ -1983,6 +2017,7 @@ public final class Glass {
         @Override public void draw(Canvas c) {
             Rect b = getBounds();
             if (b.isEmpty()) return;
+            if (host.getBackground() != null) host.post(new Runnable() { @Override public void run() { killFieldOutline(host); } });
             r.set(b.left + 2 * dp, b.top + 3 * dp, b.right - 2 * dp, b.bottom - 3 * dp);
             r.inset(1.2f * dp, 1.2f * dp);
             float cx = r.centerX(), cy = r.centerY();
