@@ -38,7 +38,9 @@ public final class L {
     public static void d(String msg) {
         if (Glass.DEBUG_TREES) Log.i("LiquidKb", msg);
         if (file == null) return;
-        final String line = FMT.format(new Date()) + " " + msg + "\n";
+        String ts;
+        try { synchronized (FMT) { ts = FMT.format(new Date()); } } catch (Throwable t) { ts = "?"; }
+        final String line = ts + " " + msg + "\n";
         synchronized (L.class) {
             if (io == null) {
                 android.os.HandlerThread t = new android.os.HandlerThread("lkb-log");

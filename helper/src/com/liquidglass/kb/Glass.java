@@ -1965,8 +1965,11 @@ public final class Glass {
         for (View b : all) {
             if (b == frame || b instanceof TextView || b.getWidth() == 0 || b.getHeight() == 0) continue;
             Drawable bg = b.getBackground();
-            if (bg == null || bg instanceof Probe || !hasShape(bg)) continue;
+            String size = b.getWidth() + "x" + b.getHeight();
+            if (bg instanceof Probe) { if (size.equals(b.getTag(0x6c6b0027))) continue; }
+            else if (bg == null || !hasShape(bg)) continue;
             if (b.getWidth() > frame.getWidth() * 0.95f) continue;           // an inner wrapper, not a button
+            b.setTag(0x6c6b0027, size);
             b.setBackground(null);
             float d = Math.min(b.getWidth(), b.getHeight());
             RectF cap = new RectF((b.getWidth() - d) / 2f, (b.getHeight() - d) / 2f, (b.getWidth() + d) / 2f, (b.getHeight() + d) / 2f);
@@ -2548,6 +2551,8 @@ public final class Glass {
             comet.setStrokeCap(Paint.Cap.ROUND);
         }
 
+        private boolean killPosted;
+
         private static int hue(float h, int a) {
             float r = 0.5f + 0.5f * (float) Math.cos(6.28318 * (h));
             float g = 0.5f + 0.5f * (float) Math.cos(6.28318 * (h + 0.33f));
@@ -2558,7 +2563,10 @@ public final class Glass {
         @Override public void draw(Canvas c) {
             Rect b = getBounds();
             if (b.isEmpty()) return;
-            if (host.getBackground() != null) host.post(new Runnable() { @Override public void run() { killFieldOutline(host); } });
+            if (host.getBackground() != null && !killPosted) {
+                killPosted = true;
+                host.post(new Runnable() { @Override public void run() { killPosted = false; killFieldOutline(host); } });
+            }
             r.set(b.left + 2 * dp, b.top + 3 * dp, b.right - 2 * dp, b.bottom - 3 * dp);
             r.inset(1.2f * dp, 1.2f * dp);
             float cx = r.centerX(), cy = r.centerY();
@@ -3518,10 +3526,10 @@ public final class Glass {
             // Light caught inside the bottom edge, like a lens focusing it
             lip.setShader(new LinearGradient(0, cap.bottom - 8 * dp, 0, cap.bottom,
                     0x00ffffff, dark ? 0x33ffffff : 0x80ffffff, Shader.TileMode.CLAMP));
-            float sr = Math.max(cap.width(), cap.height()) * 0.7f;
+            float sr = Math.max(1f, Math.max(cap.width(), cap.height()) * 0.7f);   // radius must be > 0
             spec.setShader(new RadialGradient(cap.left + cap.width() * 0.3f, cap.top, sr,
                     dark ? 0x30ffffff : 0x73ffffff, 0x00ffffff, Shader.TileMode.CLAMP));
-            glow.setShader(new RadialGradient(cap.centerX(), cap.centerY(), Math.max(cap.width(), cap.height()) * 0.8f,
+            glow.setShader(new RadialGradient(cap.centerX(), cap.centerY(), Math.max(1f, Math.max(cap.width(), cap.height()) * 0.8f),
                     dark ? 0x40ffffff : 0x66ffffff, 0x00ffffff, Shader.TileMode.CLAMP));
         }
 
@@ -3551,6 +3559,7 @@ public final class Glass {
                 c.drawRoundRect(cap, r, r, accentPaint);
             }
             if (Universal.shaders()) {
+                int saved = -1;
                 try {
                     // one shader pass per key: SDF lens, compressed rim, dispersion, tilt-lit specular
                     if (shader == null) { shader = new android.graphics.RuntimeShader(Universal.CAP); glass.setShader(shader); }
@@ -3566,7 +3575,7 @@ public final class Glass {
                     shader.setFloatUniform("rectB", m != null ? m.left : 0f, m != null ? m.top : 0f, m != null ? m.right : 0f, m != null ? m.bottom : 0f);
                     shader.setFloatUniform("radiusB", mergeRadius);
                     shader.setFloatUniform("k", mergeK);
-                    c.save();
+                    saved = c.save();
                     c.translate(cap.left, cap.top);
                     if (m != null) {
                         // the fused drop reaches over the neighbour: draw the union (ancestors are unclipped)
@@ -3577,8 +3586,10 @@ public final class Glass {
                         c.drawRect(0, 0, cap.width(), cap.height(), glass);
                     }
                     c.restore();
+                    Universal.failures = 0;                                  // "in a row": a good frame clears it
                     return;
                 } catch (Throwable t) {
+                    if (saved >= 0) try { c.restoreToCount(saved); } catch (Throwable ignored) {}
                     if (++Universal.failures >= 3) Universal.broken = true;  // this GPU can't run it: drawn glass from now on
                     L.e("glass shader disabled", t);
                 }

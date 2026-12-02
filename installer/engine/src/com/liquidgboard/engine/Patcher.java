@@ -101,7 +101,8 @@ public final class Patcher {
             for (; z.getEntry(n == 1 ? "classes.dex" : "classes" + n + ".dex") != null; n++) {
                 String name = n == 1 ? "classes.dex" : "classes" + n + ".dex";
                 byte[] bytes;
-                try (java.io.InputStream in = z.getInputStream(z.getEntry(name))) { bytes = readAll(in); }
+                java.util.zip.ZipEntry ze = z.getEntry(name);
+                try (java.io.InputStream in = z.getInputStream(ze)) { bytes = readAll(in, ze.getSize()); }
                 dex = DexFile.read(bytes);
                 bytes = null;
                 int before = applied;
@@ -216,6 +217,13 @@ public final class Patcher {
             if (bo.size() > MAX_LIB) throw new java.io.IOException("voice module too large");
         }
         return bo.toByteArray();
+    }
+
+    private static byte[] readAll(java.io.InputStream in, long size) throws java.io.IOException {
+        if (size <= 0 || size > Integer.MAX_VALUE - 8) return readAll(in);
+        byte[] b = new byte[(int) size];
+        new java.io.DataInputStream(in).readFully(b);
+        return b;
     }
 
     private static byte[] readAll(java.io.InputStream in) throws java.io.IOException {

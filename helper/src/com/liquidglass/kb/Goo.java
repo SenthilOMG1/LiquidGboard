@@ -230,7 +230,16 @@ final class Goo {
         long nowNs = System.nanoTime();
         if (nowNs - lastBridgeNs > 15_000_000L) {                  // neck geometry at most ~60 Hz
             lastBridgeNs = nowNs;
-            try { updateBridge(amount); } catch (Throwable t) { L.e("bridge", t); }
+            try { updateBridge(amount); } catch (Throwable t) {
+                L.e("bridge", t);
+                try {
+                    if (bridgeShown) {
+                        restoreHidden(Glass.dark(key.getContext()), key.getResources().getDisplayMetrics().density);
+                        Glass.reglass(key);
+                    }
+                } catch (Throwable ignored) {}
+                bridgeShown = false; connected = false; partner = null; bridge.target = 0f; bridge.reset();
+            }
         }
         boolean settled = !down && press.settled() && ox.settled() && oy.settled() && !bridgeShown && bridge.value < 0.02f;
         if (settled) {
