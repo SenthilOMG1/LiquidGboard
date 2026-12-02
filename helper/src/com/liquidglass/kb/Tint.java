@@ -71,7 +71,7 @@ final class Tint {
         final View root = rootView;
         try {
             HnMaterialManager.ColorPickParams p = new HnMaterialManager.ColorPickParams();
-            p.frameInterval = 5;            // ~12 samples/s at 120 Hz: follows Chrome repainting behind the keys
+            p.frameInterval = 7;            // ~12 samples/s at 120 Hz: follows Chrome repainting behind the keys
             p.crossLayer = true;             // what is BEHIND the keyboard window
             p.mode = HnMaterialManager.ColorPickParams.COLOR_PICK_MODE_VALUE;
             p.needCallback = true;

@@ -206,9 +206,34 @@ public final class Glass {
         return w != null && w.isAttachedToWindow() && w.isShown() && w.getWidth() > 0;
     }
 
+    private static int ramblerDumps;
+
+    /** Diagnostics (twice): every view with a fill or an animation-like class while Rambler is up. */
+    private static void dumpForRambler(View top) {
+        if (ramblerDumps >= 2) return;
+        ramblerDumps++;
+        ArrayList<View> all = new ArrayList<>();
+        if (top instanceof ViewGroup) collectAll((ViewGroup) top, all);
+        L.d("---- rambler dump " + ramblerDumps + " (" + all.size() + " views) ----");
+        int n = 0;
+        for (View v : all) {
+            String cls = v.getClass().getName();
+            Drawable bg = v.getBackground(), fg = v.getForeground();
+            boolean anim = cls.matches("(?i).*(rambler|glow|aurora|gradient|shimmer|anim|lottie|wave|orb|spark|light|nga|jetson|voice|dictation).*");
+            if (bg == null && fg == null && !anim) continue;
+            if (n++ > 80) break;
+            int[] l = new int[2];
+            v.getLocationInWindow(l);
+            L.d("rd " + cls.substring(cls.lastIndexOf('.') + 1) + " id=" + idName(v) + " at " + l[0] + "," + l[1] + " " + v.getWidth() + "x" + v.getHeight()
+                    + " vis=" + v.getVisibility() + " a=" + v.getAlpha()
+                    + " bg=" + (bg == null ? "-" : bg.getClass().getSimpleName()) + " fg=" + (fg == null ? "-" : fg.getClass().getSimpleName()));
+        }
+    }
+
     private static void ramblerPass(View w) {
         boolean on = ramblerShowing();
         L.d("rambler widget shown=" + on + " inInputView=" + isInInputView(w) + " root=" + w.getRootView().getClass().getSimpleName());
+        if (on) dumpForRambler(w.getRootView());
         if (on && Prefs.b(w.getContext(), Prefs.GLASS_ON) && w instanceof ViewGroup) {
             ArrayList<View> ks = new ArrayList<>();
             collectKeys((ViewGroup) w, ks);
@@ -971,10 +996,31 @@ public final class Glass {
      * where it is clipped, so no top rim is drawn: its side and bottom rims continue the keyboard's
      * own, one U-shaped edge (and the Rambler / AI rainbow wraps around the bottom too).
      */
-    static boolean navStripGlass(View f, boolean dark) {
-        float dp = f.getResources().getDisplayMetrics().density;
-        RectF shape = new RectF(0, -4000, f.getWidth(), f.getHeight());
-        return HonorGlass.apply(f, HonorGlass.Kind.BODY, shape, 28 * dp, dark, 0, 0, -1);
+    /**
+     * The keyboard body glass lives on the keyboard's parent container (the IME's inputArea, same
+     * size, no padding) rather than on Gboard's InputView: Honor's material stops at the InputView's
+     * bottom padding, which is the strip behind the nav buttons. On the parent it reaches the window's
+     * bottom edge, under the keys and the nav buttons alike: one glass, its rim and the AI rainbow
+     * wrap all the way round. Popups keep their own root.
+     */
+    static View bodyHost(View root) {
+        if (root.getTag(TAG_POPUP_ROOT) != null || !(root.getParent() instanceof ViewGroup)) return root;
+        View p = (View) root.getParent();
+        if ("inputArea".equals(idName(p)) && p.getPaddingTop() == 0 && p.getPaddingBottom() == 0
+                && p.getWidth() >= root.getWidth() && p.getHeight() >= root.getHeight()) return p;
+        return root;
+    }
+
+    private static boolean applyBody(View root, boolean panel, RectF r, boolean dark, float dp) {
+        View host = bodyHost(root);
+        RectF hr = r;
+        if (host != root && r != null) {
+            hr = new RectF(r);
+            hr.offset(root.getLeft(), root.getTop());
+            hr.bottom = Math.max(hr.bottom, host.getHeight());       // down to the window's bottom edge
+            if (root.getTag(0x6c6b0022) == null) { HonorGlass.clear(root); root.setTag(0x6c6b0022, Boolean.TRUE); L.d("body glass on " + idName(host) + " " + host.getWidth() + "x" + host.getHeight()); }
+        }
+        return HonorGlass.apply(host, panel ? HonorGlass.Kind.PANEL : HonorGlass.Kind.BODY, hr, 28 * dp, dark, 0, 0, -1);
     }
 
     static void refreshBody(View root) {
@@ -984,7 +1030,7 @@ public final class Glass {
             if (!(r instanceof Rect) || ((Rect) r).isEmpty()) return;
             float dp = root.getResources().getDisplayMetrics().density;
             boolean dark = dark(root.getContext());
-            HonorGlass.apply(root, lastPanel ? HonorGlass.Kind.PANEL : HonorGlass.Kind.BODY, new RectF((Rect) r), 28 * dp, dark, 0, 0, -1);
+            applyBody(root, lastPanel, new RectF((Rect) r), dark, dp);
         } catch (Throwable t) {
             L.e("tint refresh", t);
         }
@@ -1295,8 +1341,9 @@ public final class Glass {
                 resetHints((View) k);
                 if (HonorGlass.available()) HonorGlass.clear((View) k);
             }
-            if (HonorGlass.available()) HonorGlass.clear(root);
+            if (HonorGlass.available()) { HonorGlass.clear(root); HonorGlass.clear(bodyHost(root)); }
             styled.remove(root);
+            if (ks instanceof ArrayList) for (Object k : (ArrayList<?>) ks) if (k instanceof View && "space".equals(Haptics.kind((View) k))) hideLabel((View) k, false);
             return;
         }
         if (!Prefs.b(c, Prefs.ADAPT_COLOR)) Tint.stop();
@@ -1378,7 +1425,7 @@ public final class Glass {
                 RectF r = slab.isEmpty() ? null : new RectF(slab);
                 // the body reaches the screen's bottom edge (the keyboard window's): it covers the strip
                 // behind the nav buttons too, and its rim (and the AI rainbow) wraps round the bottom
-                boolean body = HonorGlass.apply(root, panel ? HonorGlass.Kind.PANEL : HonorGlass.Kind.BODY, r, 28 * dp, dark, 0, 0, -1);
+                boolean body = applyBody(root, panel, r, dark, dp);
                 root.setTag(TAG_SIG + 1, new Rect(slab));
                 if (win && body) { styled.put(root, sig); root.setTag(TAG_RETRY, null); reveal(root); }
                 else {
@@ -2451,7 +2498,11 @@ public final class Glass {
                 v.getDrawingRect(r);
                 ((ViewGroup) root).offsetDescendantRectToMyCoords(v, r);
                 slab.union(r);
-                if (bg != null) v.setBackground(null);
+                if (bg != null) {
+                    if (loggedFills.add("skin " + cls + " " + bg.getClass().getName()))
+                        L.d("skin stripped: " + cls + " id=" + idName(v) + " " + v.getWidth() + "x" + v.getHeight() + " bg=" + bg.getClass().getName());
+                    v.setBackground(null);
+                }
             }
             if (isKey && "space".equals(Haptics.kind(v))) hideLabel(v, hideSpaceLabel);
             if (isKey && isThemeButton(v)) {        // Theme menu removed: hide its toolbar / panel button
@@ -2551,7 +2602,7 @@ public final class Glass {
             if (ch.getBackground() == null && ch.getTag(TAG_DONE + 3) == null) continue;
             ch.setBackground(null);
             ch.setTag(TAG_DONE + 3, Boolean.TRUE);
-            if (!picker) { HonorGlass.clear(ch); continue; }
+            if (!picker) { if (HonorGlass.available()) HonorGlass.clear(ch); continue; }
             float r = Math.min(ch.getWidth(), ch.getHeight()) / 2f;
             HonorGlass.apply(ch, HonorGlass.Kind.HIGHLIGHT, null, r, dark, 0, 0, -1);
             L.d("highlight lens " + ch.getWidth() + "x" + ch.getHeight());

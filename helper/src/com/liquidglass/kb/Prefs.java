@@ -143,7 +143,7 @@ public final class Prefs {
     }
 
     static boolean defBool(String k) {
-        if (AI_ALL_LANGS.equals(k) || SPLIT.equals(k) || UNIVERSAL.equals(k) || HIDE_SPACE_LABEL.equals(k)) return false;
+        if (AI_ALL_LANGS.equals(k) || SPLIT.equals(k) || UNIVERSAL.equals(k) || HIDE_SPACE_LABEL.equals(k) || EDIT_SHORTCUTS.equals(k)) return false;
         return true;
     }
 }
