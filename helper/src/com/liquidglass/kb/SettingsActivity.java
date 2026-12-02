@@ -201,7 +201,7 @@ public class SettingsActivity extends Activity {
         credits();
     }
 
-    static final String VERSION = "0.84";
+    static final String VERSION = "0.85";
     private static final String REPO = "https://github.com/SenthilOMG1/LiquidGboard";
     private static final String KOFI = "https://ko-fi.com/senthil27";
 

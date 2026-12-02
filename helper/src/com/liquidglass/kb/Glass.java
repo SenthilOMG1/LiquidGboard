@@ -433,13 +433,13 @@ public final class Glass {
             }
             if (k instanceof ViewGroup && innerFill((ViewGroup) k)) { trace("strip " + idName(k)); stripBackgrounds(k); }
             Object kw = k.getTag(TAG_WORD);
-            if (kw instanceof String && HonorGlass.available()) {      // suggestion changed: re-hug the new word
+            if (kw instanceof String && HonorGlass.available() && Prefs.b(c, Prefs.KEY_GLASS)) {      // suggestion changed: re-hug the new word
                 TextView lt = firstText(k);
                 String cur = lt != null && lt.getText() != null ? lt.getText().toString() : "";
                 if (!cur.equals(kw) && lt != null) candidatePill(k, lt, cur, dark(c), k.getResources().getDisplayMetrics().density);
             }
             Object kc = k.getTag(TAG_CAP);
-            if (kc instanceof RectF && !hintSig(k, (RectF) kc).equals(k.getTag(TAG_HINT))) placeHints(k, (RectF) kc, k.getResources().getDisplayMetrics().density);
+            if (kc instanceof RectF && !hintCurrent(k, (RectF) kc)) placeHints(k, (RectF) kc, k.getResources().getDisplayMetrics().density);
             if (lc != 0 || k.getTag(TAG_LBL) != null) labelCheck(k, lc);
         }
         if (lost) {
@@ -534,6 +534,7 @@ public final class Glass {
         ArrayList<View> strips = new ArrayList<>();
         collectOutside(decor, root, rl[1] + root.getHeight(), strips);
         for (View v : strips) {
+            if (v.getClass().getName().endsWith("NavigationBarFrame")) continue;
             Drawable bg = v.getBackground();
             if (bg instanceof BodyDrawable && ((BodyDrawable) bg).dark == dark) continue;
             BodyDrawable nav = new BodyDrawable(v, dark, dp);
@@ -1216,6 +1217,13 @@ public final class Glass {
             Tint.stop();
             recolor(root);
             restorePaddingFill(root);
+            Object ks = root.getTag(TAG_KEYS);
+            if (ks instanceof ArrayList) for (Object k : (ArrayList<?>) ks) if (k instanceof View) {
+                resetHints((View) k);
+                if (HonorGlass.available()) HonorGlass.clear((View) k);
+            }
+            if (HonorGlass.available()) HonorGlass.clear(root);
+            styled.remove(root);
             return;
         }
         if (!Prefs.b(c, Prefs.ADAPT_COLOR)) Tint.stop();
@@ -1336,8 +1344,7 @@ public final class Glass {
         boolean keyGlass = Prefs.b(c, Prefs.KEY_GLASS);
         if (root.getTag(TAG_POPUP_ROOT) == null) {
             measureKeys(keys);
-            boolean h = detectHints(keys);
-            if (h != hintsOn) { hintsOn = h; L.d("symbol hints " + (h ? "on: tighter key corners" : "off")); }
+            if (!hintsOn && detectHints(keys)) { hintsOn = true; L.d("symbol hints on: tighter key corners"); }
         }
         final String ksigBase = sig + (hintsOn ? ":hints" : "");
         if (root.getTag(TAG_POPUP_ROOT) == null) { Goo.setKeys(keys); Universal.setKeys(keys); }   // a popup's keys must not replace the board's (liquid merge)
@@ -1567,6 +1574,18 @@ public final class Glass {
             String s2 = sig + ":" + v.getWidth() + "x" + v.getHeight();
             if (s2.equals(styled.get(v)) && v.getBackground() == null) continue;
             v.setBackground(null);
+            if (v.getClass().getName().endsWith("TranslateLanguageBar")) {
+                // its language buttons are glass already: no glass bar around glass buttons
+                HonorGlass.clear(v);
+                styled.put(v, s2);
+                continue;
+            }
+            if (v.getTag(TAG_DONE + 13) != null) {                   // a text field: one clear glass pill
+                RectF fr = new RectF(2 * dp, 3 * dp, v.getWidth() - 2 * dp, v.getHeight() - 3 * dp);
+                HonorGlass.apply(v, HonorGlass.Kind.KEY, fr, fr.height() / 2f, dark, 0, 0, -1);
+                styled.put(v, s2);
+                continue;
+            }
             boolean side = v.getClass().getName().endsWith("KeyboardSideFrame") || v.getTag(TAG_DONE + 11) != null;
             // the visible pill is shorter than the view: keep the glass to that pill
             RectF r = side ? null : new RectF(0, v.getHeight() * 0.12f, v.getWidth(), v.getHeight() * 0.88f);
@@ -1703,6 +1722,10 @@ public final class Glass {
         styled.put(k, ksig);
         stripBackgrounds(k);
         if (!keyGlass) {
+            if (HonorGlass.available()) HonorGlass.clear(k);
+            k.setTag(TAG_WORD, null);
+            k.setTag(TAG_CAP_R, null);
+            resetHints(k);
             k.setTag(TAG_CAP, null);
             k.setBackground(new Probe(k, null, dp));
             return;
@@ -1737,6 +1760,7 @@ public final class Glass {
             k.setTag(TAG_CAP_R, null);
             k.setBackground(new Probe(k, cap, radius));
         } else {
+            k.setTag(TAG_CAP_R, null);
             KeyDrawable kd = new KeyDrawable(k, dark, dp);
             kd.round = inHeader(k);
             if (isAccentKey(k)) kd.accent = (0x66 << 24) | (HonorGlass.accent(k.getContext()) & 0xffffff);   // toolbar buttons: round glass, like the Honor path
@@ -1867,13 +1891,13 @@ public final class Glass {
                 float ax = (r0 - rr) + rr * 0.7071f - 0.5f * dp;
                 float ay = (t0 + rr) - rr * 0.7071f + 0.5f * dp;
                 float bestDx = ax - ink.right, bestDy = ay - ink.top, scale = 0.75f;
+                boolean found = false;
                 for (float sc : new float[]{0.75f, 0.66f, 0.58f}) {
                     scale = sc;
                     float bx0 = ax - (ink.right - ink.left) * sc, by1 = ay + (ink.bottom - ink.top) * sc;
                     boolean hit = letter != null && bx0 < letter.right && ax > letter.left && ay < letter.bottom && by1 > letter.top;
-                    if (!hit && bx0 >= l0) break;
+                    if (!hit && bx0 >= l0) { found = true; break; }
                 }
-                boolean found = true;
                 t.setPivotX(ink.right - vr.left);
                 t.setPivotY(ink.top - vr.top);
                 if (Math.abs(t.getScaleX() - scale) > 0.01f) { t.setScaleX(scale); t.setScaleY(scale); }
@@ -1885,13 +1909,49 @@ public final class Glass {
                             + " -> dx=" + bestDx + " dy=" + bestDy + " scale=" + scale + (found ? "" : " (no fit)"));
                 }
             }
-        } catch (Throwable ignored) {}
-        k.setTag(TAG_HINT, pending ? null : hintSig(k, cap));
+        } catch (Throwable t) {
+            pending = true;
+            if (loggedFills.add("hint error")) L.e("hint placement", t);
+        }
+        if (pending) {
+            // not laid out / not drawable yet: retry a few times, then wait for the next real change
+            Object n = k.getTag(TAG_HINT_TRIES);
+            int tries = n instanceof Integer ? (Integer) n : 0;
+            k.setTag(TAG_HINT_TRIES, tries + 1);
+            k.setTag(TAG_HINT, tries + 1 >= 6 ? hintSig(k, cap) : null);
+        } else {
+            k.setTag(TAG_HINT_TRIES, null);
+            k.setTag(TAG_HINT, hintSig(k, cap));
+        }
     }
 
-    private static String hintSig(View k, RectF cap) {
-        TextView m = firstText(k);
-        return System.identityHashCode(cap) + ":" + (m != null && m.getText() != null ? m.getText() : "") + ":" + hintsOn;
+    private static final int TAG_HINT_TRIES = 0x6c6b001d;
+
+    /** Placement key (no allocation to compare): this cap, this letter text object, this corner mode. */
+    private static Object[] hintSig(View k, RectF cap) {
+        TextView m = mainText(k);
+        return new Object[]{cap, m != null ? m.getText() : null, hintsOn};
+    }
+
+    private static boolean hintCurrent(View k, RectF cap) {
+        Object o = k.getTag(TAG_HINT);
+        if (!(o instanceof Object[])) return false;
+        Object[] a = (Object[]) o;
+        TextView m = mainText(k);
+        return a[0] == cap && a[1] == (m != null ? m.getText() : null) && a[2].equals(hintsOn);
+    }
+
+    /** Gboard's own hint placement back (glass / key glass off). */
+    private static void resetHints(View k) {
+        if (!(k instanceof ViewGroup)) return;
+        ArrayList<View> all = new ArrayList<>();
+        collectAll((ViewGroup) k, all);
+        for (View v : all) {
+            if (!(v instanceof TextView)) continue;
+            if (v.getTranslationX() != 0 || v.getTranslationY() != 0) { v.setTranslationX(0); v.setTranslationY(0); }
+            if (v.getScaleX() != 1f) { v.setScaleX(1f); v.setScaleY(1f); }
+        }
+        k.setTag(TAG_HINT, null);
     }
 
     /** Point inside the rounded cap, at least {@code e} from its edge (corners included). */
@@ -2105,6 +2165,12 @@ public final class Glass {
             }
             if (cls.endsWith("TranslateLanguageBar") || cls.endsWith("ExpressionSearchBar") || cls.endsWith("KeyboardSideFrame")
                     || cls.endsWith("NoticeHolderView")) pills.add(v);
+            // text fields inside the keyboard (Translate's "Type here to translate", emoji / GIF search):
+            // Gboard's stroked outline goes, a glass pill takes its place
+            if (v instanceof android.widget.EditText && v.getWidth() > 0) {
+                v.setTag(TAG_DONE + 13, Boolean.TRUE);
+                if (!pills.contains(v)) pills.add(v);
+            }
             if (!isKey && bg != null && (cls.endsWith("AccessPointsBar") || cls.endsWith("AccessPointsPanel"))) {
                 v.setBackground(null);
                 bg = null;
@@ -2614,7 +2680,7 @@ public final class Glass {
             o.setAlpha(0f);
         }
 
-        float capRadius() { return round ? cap.height() / 2f : Math.min((hintsOn ? 8.5f : 11f) * dp, cap.height() / 2f); }
+        float capRadius() { return round ? cap.height() / 2f : Glass.capRadius(cap, dp); }
 
         @Override protected void onBoundsChange(Rect b) {
             float ix = panel ? 0 : 3 * dp, iy = panel ? 0 : 5 * dp;
@@ -2689,7 +2755,7 @@ public final class Glass {
                     c.restore();
                     return;
                 } catch (Throwable t) {
-                    Universal.broken = true;  // this GPU can't run it: drawn glass from now on (logged once)
+                    if (++Universal.failures >= 3) Universal.broken = true;  // this GPU can't run it: drawn glass from now on
                     L.e("glass shader disabled", t);
                 }
             }
@@ -2720,6 +2786,7 @@ public final class Glass {
 
         private void animate(final boolean down) {
             if (Goo.owns(key)) return; // the finger-tracked spring owns scale: never fight it
+            if (Prefs.i(key.getContext(), Prefs.JELLY) == 0) return;   // press squish off / Remove animations
             if (anim != null) anim.cancel();
             anim = ValueAnimator.ofFloat(press, down ? 1f : 0f);
             anim.setDuration(down ? 90 : 420);

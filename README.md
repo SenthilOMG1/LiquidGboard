@@ -52,6 +52,8 @@ app behind is Honor-only: stock Android doesn't let a keyboard read another app'
   into one body (signed-distance smooth-min, the same maths as Honor's `HnFusionView`), the neck
   stretches as you pull and pinches off when you let go.
 - **Swipe down on the suggestion bar** to put the keyboard away (setting, on by default).
+- **Symbols on keys.** With Gboard's "Long press for symbols" hints on, each symbol sits neatly inside its
+  keycap corner, the same size and spot on every key.
 - **Seamless navigation bar.** The glass continues under the hide-keyboard and switch-keyboard buttons.
 - **AI glow.** While Rambler (voice) or AI Writing Tools are active, a rainbow edge light travels
   around the glass.
@@ -79,6 +81,8 @@ phone's own key click), so the same build works everywhere.
 - **Smart clipboard chips**: copy an OTP, phone number, link or email and a glass chip offers to
   paste / call / open it (right after copying, or for 2 minutes when you open the keyboard later).
 - **Rambler and AI Writing Tools** unlocked (Gboard's own features; Rambler needs the dictation split).
+- **Hidden Gboard features** with their own switches: grammar check, Smart Compose, inline autofill suggestions,
+  split keyboard, and **longer clipboard history** (Gboard's hidden "Keep clipboard history for", up to 24 hours).
 - **Google analytics blocked** (installer default): Gboard's usage logging goes to Google through Play
   Services' Clearcut service; the patch points that client at an action nothing answers, so events are dropped
   inside the keyboard. GIF search, voice typing, Rambler and AI Writing Tools keep working (other channels).
@@ -86,6 +90,19 @@ phone's own key click), so the same build works everywhere.
   components disabled. Logs never contain typed text or clipboard content.
 - Installs **next to** Gboard as its own package, so your normal Gboard (and its learned words) stays
   untouched as a fallback.
+
+### What leaves your phone
+- **Typing, clipboard, logs:** nothing. The keyboard's log never contains what you type or copy.
+- **Google analytics (Clearcut):** blocked by default.
+- **Voice typing / Rambler:** Gboard's own voice typing, which can use Google's servers like stock Gboard does.
+- **AI Writing Tools:** on-device (AICore) by default; if you switch the AI engine to Google's cloud, the selected
+  text is sent to Google.
+- **Installer:** one daily check of GitHub's public release list for updates. Nothing about you is sent.
+
+### More than one language?
+Add your languages in **LiquidGboard's** Gboard settings (Languages): it has its own language list, separate from
+normal Gboard. If normal Gboard is also turned on in your keyboard list, the 🌐 key cycles through your languages and
+then to the next keyboard, which is normal Gboard. Turn normal Gboard off in Settings → Keyboards to stay in LiquidGboard.
 
 ---
 

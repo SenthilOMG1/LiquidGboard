@@ -124,7 +124,7 @@ final class Tint {
         // debounce: the text field behind the keyboard changes as you type (suggestions, new lines),
         // so a flip must hold for ~0.5 s and never happens mid-typing (was: labels flickering)
         long now = android.os.SystemClock.uptimeMillis();
-        boolean typing = now - Haptics.lastTouchAt() < 700;
+        boolean typing = now - Haptics.lastTouchAt() < 700 || Haptics.fingerDown();
         if (blackLabels != null && !want.equals(blackLabels)) {
             if (pendingSince == 0) pendingSince = now;
             if (typing || now - pendingSince < 450) want = blackLabels;

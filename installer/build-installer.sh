@@ -39,7 +39,10 @@ with zipfile.ZipFile(out, 'a', zipfile.ZIP_DEFLATED) as z:
                 z.writestr(n, j.read(n))
 print('packaged')
 PY
-"$BT/zipalign" -f -P 16 4 "$W/unsigned.apk" "$W/aligned.apk" 2>/dev/null || cp "$W/unsigned.apk" "$W/aligned.apk"
+if ! "$BT/zipalign" -f -P 16 4 "$W/unsigned.apk" "$W/aligned.apk" 2>/dev/null; then
+  echo "   (zipalign not runnable here: packaging unaligned; the installer has no native libraries, so this is fine)"
+  cp "$W/unsigned.apk" "$W/aligned.apk"
+fi
 
 echo "== sign"
 KS="$ROOT/../keystore/installer.jks"

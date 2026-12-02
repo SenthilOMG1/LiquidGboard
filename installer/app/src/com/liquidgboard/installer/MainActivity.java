@@ -49,7 +49,7 @@ import java.util.zip.ZipFile;
 public final class MainActivity extends Activity {
     static final String TARGET_PACKAGE = "com.liquidgboard.keyboard";
     /** Version of the keyboard features this installer builds (helper code). Bump with every release. */
-    static final String KEYBOARD_VERSION = "0.84";
+    static final String KEYBOARD_VERSION = "0.85";
     private LinearLayout updateCard;
     private TextView updateText;
     private static final String ACTION_INSTALL = "com.liquidgboard.installer.INSTALL_STATUS";
@@ -313,7 +313,7 @@ public final class MainActivity extends Activity {
             gboardStatus.setText("Gboard is not installed. Install Gboard from the Play Store first, then come back.");
         } else {
             gboardStatus.setText("✓  Gboard " + gboard.versionName.replace("-release", "") + " found\n"
-                    + "LiquidGboard finds Gboard's internals by fingerprint, so the version you have is fine. "
+                    + "LiquidGboard finds Gboard's internals by fingerprint, so most Gboard versions work (tested on 18.4 and 18.6). "
                     + "If Google ever changes too much, the installer will tell you what it couldn't find.");
         }
         ramblerInGboard = gboard != null && gboardHasDictation(gboard.applicationInfo);
@@ -461,7 +461,10 @@ public final class MainActivity extends Activity {
         main.post(() -> log.append(s + "\n"));
     }
 
+    private static String builtFrom;   // Gboard version the running build read
+
     private void startInstall() {
+        builtFrom = gboard != null ? gboard.versionName : null;
         if (busy || gboard == null) return;
         android.app.ActivityManager am = (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
         if (am != null && am.getLargeMemoryClass() < 384) {
@@ -557,7 +560,7 @@ public final class MainActivity extends Activity {
                     if (resumed) startActivity(confirm);
                     else {
                         // background activity starts are blocked: show it when the user comes back
-                        pendingConfirm = confirm;
+                        if (!isDestroyed()) pendingConfirm = confirm;   // a closed screen's receiver: the live one handles it
                         line("Almost done: come back to the installer to confirm the install.");
                     }
                 }
@@ -567,7 +570,7 @@ public final class MainActivity extends Activity {
                 line("\n✓ LiquidGboard installed.");
                 getSharedPreferences("built", MODE_PRIVATE).edit()
                         .putString("keyboard", KEYBOARD_VERSION)
-                        .putString("gboard", gboard != null ? gboard.versionName : "")
+                        .putString("gboard", builtFrom != null ? builtFrom : (gboard != null ? gboard.versionName : ""))
                         .apply();
                 line("Next: turn it on in keyboard settings, then switch to it (buttons below).");
                 line("If you like it, a ⭐ on GitHub helps other people find it.");
@@ -584,6 +587,7 @@ public final class MainActivity extends Activity {
 
     private void done() {
         busy = false;
+        if (isDestroyed()) try { unregisterReceiver(installStatus); } catch (Throwable ignored) {}
         installButton.setText("Install LiquidGboard");
         refresh();
     }
