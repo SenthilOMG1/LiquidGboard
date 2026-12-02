@@ -116,7 +116,7 @@ final class Goo {
         g.maxMoved = Math.max(g.maxMoved, (float) Math.hypot(p[0] - g.downLx, p[1] - g.downLy));
         g.setOffsetTarget();
         long now = android.os.SystemClock.uptimeMillis();
-        if (now - g.lastLightAt > 50) g.light(2);
+        if (now - g.lastLightAt > 100) g.light(2);
         g.start();
     }
 

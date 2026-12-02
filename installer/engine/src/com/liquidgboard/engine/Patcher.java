@@ -460,7 +460,7 @@ public final class Patcher {
             // two fresh registers (.locals + 2): no existing register is overwritten, whatever the
             // rest of the method still reads (p registers renumber themselves with .locals)
             int loc = Integer.parseInt(gm.group(1));
-            if (loc + 1 > 15) die("flag getter registers");
+            if (loc + 2 > 15) die("flag getter registers");   // p0 becomes v(loc+2): must fit 4-bit iget operands
             String reg = fg.group(2), other = "v" + loc, nameReg = "v" + (loc + 1);
             String newBody = fg.group(1)
                     + "iget-object " + other + ", " + reg + ", " + fg.group(3) + "->" + fg.group(4) + ":Ljava/lang/Object;\n\n"

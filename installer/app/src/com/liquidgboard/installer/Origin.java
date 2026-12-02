@@ -35,6 +35,8 @@ final class Origin {
             if (want == null) return "Install Gboard from the Play Store first: its signature is what the voice module is checked against.";
             if (!isZip(f)) return "Pick the Gboard APK bundle (.apkm) or APK, not a loose library: a loose .so can't be checked.";
             String lib = "lib/" + abi + "/" + Patcher.DICTATION_LIB;
+            libName = lib;
+            synchronized (Origin.class) { Origin.lib = null; }
             try (ZipFile z = new ZipFile(f)) {
                 if (z.getEntry(lib) != null) return verified(f, want);              // a plain APK holding the module
                 for (Enumeration<? extends ZipEntry> e = z.entries(); e.hasMoreElements(); ) {
@@ -49,17 +51,42 @@ final class Origin {
                     try { return verified(split, want); } finally { split.delete(); }
                 }
             }
-            return null;   // no module inside: the caller reports "doesn't contain the voice module"
+            return null;   // no module inside (takeLib() stays null): the caller reports it
         } catch (Throwable t) {
             return "Couldn't check that file's signature: " + (t.getMessage() != null ? t.getMessage() : t.toString());
         }
+    }
+
+    private static byte[] lib;
+    private static String libName;
+
+    /** The voice module read from the very APK that passed the signature check (once). */
+    static synchronized byte[] takeLib() {
+        byte[] b = lib;
+        lib = null;
+        return b;
     }
 
     private static String verified(File apk, byte[] want) throws Exception {
         ApkVerifier.Result r = new ApkVerifier.Builder(apk).build().verify();
         if (!r.isVerified()) return "That file's signature is broken or missing: download the bundle again from APKMirror.";
         for (X509Certificate x : r.getSignerCertificates())
-            if (Arrays.equals(sha256(x.getEncoded()), want)) return null;
+            if (Arrays.equals(sha256(x.getEncoded()), want)) {
+                try (ZipFile z = new ZipFile(apk)) {
+                    ZipEntry e = z.getEntry(libName);
+                    if (e == null || e.getSize() > (64L << 20)) return "That file's voice module is missing or too large.";
+                    try (InputStream in = z.getInputStream(e)) {
+                        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+                        byte[] b = new byte[1 << 16];
+                        int n;
+                        while ((n = in.read(b)) > 0) { out.write(b, 0, n); if (out.size() > (64 << 20)) return "That file's voice module is too large."; }
+                        byte[] so = out.toByteArray();
+                        if (so.length < 4 || so[0] != 0x7f || so[1] != 'E' || so[2] != 'L' || so[3] != 'F') return "That file's voice module isn't a valid library.";
+                        synchronized (Origin.class) { lib = so; }
+                    }
+                }
+                return null;
+            }
         return "That file isn't signed by Google like your Gboard, so its voice module won't be used. Download the official Gboard bundle from APKMirror.";
     }
 
