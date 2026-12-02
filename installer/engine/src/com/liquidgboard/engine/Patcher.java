@@ -142,6 +142,7 @@ public final class Patcher {
         for (java.util.Map.Entry<String, java.io.File> e : code.entrySet())
             m.getZipEntryMap().add(new com.reandroid.archive.FileInputSource(e.getValue(), e.getKey()));
         manifest(mf, old);
+        resPackage(m, old);
         icon(m, mf);
         m.keepManifestChanges();
         settings(m, old);
@@ -706,6 +707,22 @@ public final class Patcher {
         } catch (Throwable t) {
             log.line("  (app icon kept: " + t + ")");     // cosmetic: never fail the patch over it
         }
+    }
+
+    /**
+     * The resource table's package name follows the app's. Left as Gboard's, two things broke:
+     * MagicOS's theme engine keys launcher icons as "iconId#" + the table's package and never found
+     * ours (the icon came out as a raw, unmasked square), and Gboard's own
+     * getIdentifier(..., getPackageName()) lookups found nothing. No Gboard code names the old
+     * package in a resource lookup (checked: 18.6.3, 19 call sites).
+     */
+    private void resPackage(ApkModule m, String old) {
+        int n = 0;
+        for (java.util.Iterator<com.reandroid.arsc.chunk.PackageBlock> it = m.getTableBlock().getPackages(); it.hasNext();) {
+            com.reandroid.arsc.chunk.PackageBlock p = it.next();
+            if (old.equals(p.getName())) { p.setName(newPkg); n++; }
+        }
+        log.line("  resource package renamed (" + n + ")");
     }
 
     private static int drawable(ApkModule m, com.reandroid.arsc.chunk.PackageBlock pkg, String name, byte[] png) {
