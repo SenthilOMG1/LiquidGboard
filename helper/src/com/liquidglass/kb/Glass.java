@@ -1583,6 +1583,13 @@ public final class Glass {
             if (v.getTag(TAG_DONE + 13) != null) {                   // a text field: one clear glass pill
                 RectF fr = new RectF(2 * dp, 3 * dp, v.getWidth() - 2 * dp, v.getHeight() - 3 * dp);
                 HonorGlass.apply(v, HonorGlass.Kind.KEY, fr, fr.height() / 2f, dark, 0, 0, -1);
+                // Gboard's blue focus ring (drawn by the field's frame) becomes the AI rainbow
+                if (v.getParent() instanceof View) {
+                    View pf = (View) v.getParent();
+                    if (pf.getBackground() != null && pf.getWidth() <= v.getWidth() + 48 * dp && pf.getHeight() <= v.getHeight() + 48 * dp)
+                        pf.setBackground(null);
+                }
+                if (!(v.getForeground() instanceof RainbowStroke)) v.setForeground(new RainbowStroke(v, dp));
                 styled.put(v, s2);
                 continue;
             }
@@ -1939,6 +1946,61 @@ public final class Glass {
         Object[] a = (Object[]) o;
         TextView m = mainText(k);
         return a[0] == cap && a[1] == (m != null ? m.getText() : null) && a[2].equals(hintsOn);
+    }
+
+    /**
+     * A thin AI-rainbow outline (the colours of the AI glow) around a glass text field, slowly
+     * turning while the field is on screen; still under Remove animations.
+     */
+    static final class RainbowStroke extends Drawable {
+        private final View host;
+        private final float dp;
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.Matrix m = new android.graphics.Matrix();
+        private final RectF r = new RectF();
+        private android.graphics.SweepGradient grad;
+        private float gw, gh;
+
+        RainbowStroke(View host, float dp) {
+            this.host = host;
+            this.dp = dp;
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(1.6f * dp);
+        }
+
+        private static int hue(float h) {
+            float r = 0.5f + 0.5f * (float) Math.cos(6.28318 * (h));
+            float g = 0.5f + 0.5f * (float) Math.cos(6.28318 * (h + 0.33f));
+            float b = 0.5f + 0.5f * (float) Math.cos(6.28318 * (h + 0.67f));
+            return Color.rgb((int) (r * 255), (int) (g * 255), (int) (b * 255));
+        }
+
+        @Override public void draw(Canvas c) {
+            Rect b = getBounds();
+            if (b.isEmpty()) return;
+            r.set(b.left + 2 * dp, b.top + 3 * dp, b.right - 2 * dp, b.bottom - 3 * dp);
+            r.inset(0.8f * dp, 0.8f * dp);
+            if (grad == null || gw != r.width() || gh != r.height()) {
+                int[] cols = new int[13];
+                for (int i = 0; i < 13; i++) cols[i] = hue(i / 12f);
+                grad = new android.graphics.SweepGradient(r.centerX(), r.centerY(), cols, null);
+                gw = r.width();
+                gh = r.height();
+            }
+            boolean still = Prefs.reducedMotion(host.getContext());
+            float deg = still ? 0f : (android.os.SystemClock.uptimeMillis() % 6000L) * 0.06f;   // one turn / 6 s
+            m.setRotate(deg, r.centerX(), r.centerY());
+            grad.setLocalMatrix(m);
+            p.setShader(grad);
+            p.setAlpha(230);
+            float rad = r.height() / 2f;
+            c.drawRoundRect(r, rad, rad, p);
+            if (!still && host.isShown()) invalidateSelf();                // keep turning while visible
+        }
+
+        @Override public void setAlpha(int a) {}
+        @Override public void setColorFilter(android.graphics.ColorFilter cf) {}
+        @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
     }
 
     /** Gboard's own hint placement back (glass / key glass off). */
