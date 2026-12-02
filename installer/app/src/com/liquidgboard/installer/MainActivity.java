@@ -490,6 +490,8 @@ public final class MainActivity extends Activity {
                     helper = bo.toByteArray();
                 }
                 Patcher p = new Patcher(TARGET_PACKAGE, this::line).setAnalyticsOff(analyticsOff);
+                try { p.setIcon(asset("icon/kb_bg.png"), asset("icon/fg.png"), asset("icon/mono.png")); }
+                catch (Exception e) { line("(keeping Gboard's icon: " + e.getMessage() + ")"); }
                 // 1. code, straight from Gboard's base APK, one code file at a time (memory)
                 java.util.Map<String, File> code = p.patchCode(new File(ai.sourceDir), helper, new File(work, "code"));
                 helper = null;
@@ -601,4 +603,13 @@ public final class MainActivity extends Activity {
         if (k != null) for (File x : k) deleteAll(x);
         f.delete();
     }
+
+    private byte[] asset(String name) throws java.io.IOException {
+        try (InputStream in = getAssets().open(name)) {
+            java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+            copy(in, bo);
+            return bo.toByteArray();
+        }
+    }
+
 }

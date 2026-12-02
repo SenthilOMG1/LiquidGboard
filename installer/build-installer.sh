@@ -14,6 +14,7 @@ tool() { if head -c2 "$1" 2>/dev/null | grep -q '#!'; then echo bash "$1"; else 
 read -r -a D8 <<<"$(tool "$BT/d8")"; read -r -a APKSIGNER <<<"$(tool "$BT/apksigner")"
 W="$ROOT/work-installer"; rm -rf "$W"; mkdir -p "$W/classes" "$W/dex" "$W/flat" "$W/assets" "$(dirname "$OUT")"
 cp "$HELPER" "$W/assets/helper.dex"
+cp -r "$ROOT/app/assets/." "$W/assets/"     # icon layers for the patched keyboard
 
 echo "== resources"
 "$BT/aapt2" compile --dir "$ROOT/app/res" -o "$W/flat/res.zip"
