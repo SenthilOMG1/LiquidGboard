@@ -32,8 +32,11 @@ final class Universal {
     static volatile boolean broken;
     static int failures;     // shader draw failures in a row (3 = broken)
 
+    /** Performance mode: no per-key shaders, tilt light or lens (light drawn caps instead). */
+    static volatile boolean liteMode;
+
     static boolean shaders() {
-        return Build.VERSION.SDK_INT >= 33 && !broken;
+        return Build.VERSION.SDK_INT >= 33 && !broken && !liteMode;
     }
 
     // ------------------------------------------------------------------ key cap (drawn glass)

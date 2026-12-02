@@ -125,6 +125,7 @@ public class SettingsActivity extends Activity {
         if (HonorGlass.available()) toggle(g, Prefs.ADAPT_COLOR, "Adaptive key labels", "Letters turn black over bright apps and white over dark ones; the glass stays clear");
         if (HonorGlass.available()) toggle(g, Prefs.WINDOW_BLUR, "Window blur", "A real blur behind the whole keyboard, shaped to the glass");
         toggle(g, Prefs.SWIPE_DISMISS, "Swipe down to hide", "Swipe down on the suggestion bar to put the keyboard away");
+        toggle(g, Prefs.PERF_LITE, "Performance mode", "Lighter key glass for smooth typing on mid-range phones (the keyboard itself stays glass). On automatically for non-flagship chips");
         if (HonorGlass.available() || Prefs.b(this, Prefs.UNIVERSAL)) {
             toggle(g, Prefs.UNIVERSAL, "Preview universal glass", "See LiquidGboard the way phones without MagicOS 11 do (vivo, OPPO, Samsung, Pixel). Restart the keyboard after switching");
         }
