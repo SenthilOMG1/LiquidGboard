@@ -68,6 +68,14 @@ public final class Glass {
             Mic.init(root.getContext(), MIC_CHANGED);
             if (root.getTag(TAG_DONE) == null) {
                 root.setTag(TAG_DONE, Boolean.TRUE);
+                // cold start: Gboard's stock look would draw for a few frames before the glass is
+                // in place (first open flickered). Keep the new keyboard view invisible until the
+                // first glass pass succeeds, at most 350 ms, then fade it in.
+                if (root.getClass().getName().endsWith(".InputView") && Prefs.b(root.getContext(), Prefs.GLASS_ON)) {
+                    root.setTag(TAG_DONE + 9, Boolean.TRUE);
+                    root.setAlpha(0f);
+                    root.postDelayed(new Runnable() { @Override public void run() { reveal(root); } }, 350);
+                }
                 for (int i = roots.size() - 1; i >= 0; i--) if (roots.get(i).get() == null) roots.remove(i);
                 roots.add(new WeakReference<>(root));
                 final Runnable restyle = new Runnable() {
@@ -1162,7 +1170,7 @@ public final class Glass {
                 RectF r = slab.isEmpty() ? null : new RectF(slab);
                 boolean body = HonorGlass.apply(root, panel ? HonorGlass.Kind.PANEL : HonorGlass.Kind.BODY, r, 28 * dp, dark, 0, 0, -1);
                 root.setTag(TAG_SIG + 1, new Rect(slab));
-                if (win && body) { styled.put(root, sig); root.setTag(TAG_RETRY, null); }
+                if (win && body) { styled.put(root, sig); root.setTag(TAG_RETRY, null); reveal(root); }
                 else {
                     // surface not ready: retry, but one pending retry at a time and at most 8 in a row
                     Object n = root.getTag(TAG_RETRY);
@@ -1190,6 +1198,7 @@ public final class Glass {
                 root.setBackground(body);
             }
             if (!slab.isEmpty()) body.setSlab(slab);
+            reveal(root);
         }
 
         try { glassPills(dark, dp, sig); } catch (Throwable t) { L.e("pills", t); }
@@ -1973,6 +1982,13 @@ public final class Glass {
             View r = root.getRootView();
             if (r != null && r.getBackground() != null) r.setBackground(null);
         }
+    }
+
+    /** End of the cold-start hold: fade the keyboard in (once per keyboard view). */
+    static void reveal(final View root) {
+        if (root.getTag(TAG_DONE + 9) == null) return;
+        root.setTag(TAG_DONE + 9, null);
+        root.animate().alpha(1f).setDuration(110).start();
     }
 
     static InputMethodService ims(Context c) { return findIms(c); }
