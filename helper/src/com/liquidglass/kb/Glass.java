@@ -1808,6 +1808,43 @@ public final class Glass {
         return new RectF(ox + ink.left, base + ink.top, ox + ink.right, base + ink.bottom);
     }
 
+    private static final java.util.HashSet<String> keyDumped = new java.util.HashSet<>();
+
+    /** Diagnostics: the real geometry of one key's views (labels, padding, gravity, transforms). */
+    private static void dumpKey(View k, RectF cap) {
+        try {
+            TextView m = mainText(k);
+            String name = m != null && m.getText() != null ? m.getText().toString() : "?";
+            if (!(name.equals("d") || name.equals("q") || name.equals("D") || name.equals("Q")) || !keyDumped.add(name)) return;
+            L.d("KEY '" + name + "' " + k.getClass().getSimpleName() + " " + k.getWidth() + "x" + k.getHeight()
+                    + " pad=" + k.getPaddingLeft() + "," + k.getPaddingTop() + "," + k.getPaddingRight() + "," + k.getPaddingBottom() + " cap=" + cap.toShortString());
+            ArrayList<View> all = new ArrayList<>();
+            collectAll((ViewGroup) k, all);
+            Rect r = new Rect();
+            for (View v : all) {
+                v.getDrawingRect(r);
+                ((ViewGroup) k).offsetDescendantRectToMyCoords(v, r);
+                String extra = "";
+                if (v instanceof TextView) {
+                    TextView t = (TextView) v;
+                    android.text.Layout lay = t.getLayout();
+                    Rect ink = new Rect();
+                    if (t.getText() != null && t.getText().length() > 0) t.getPaint().getTextBounds(t.getText().toString(), 0, t.getText().length(), ink);
+                    extra = " text='" + t.getText() + "' size=" + t.getTextSize() + " grav=0x" + Integer.toHexString(t.getGravity())
+                            + " tpad=" + t.getTotalPaddingLeft() + "," + t.getTotalPaddingTop()
+                            + (lay != null ? " lineL=" + lay.getLineLeft(0) + " lineR=" + lay.getLineRight(0) + " base=" + lay.getLineBaseline(0) + " layW=" + lay.getWidth() : " nolayout")
+                            + " ink=" + ink.toShortString() + " scroll=" + t.getScrollX() + "," + t.getScrollY();
+                } else if (v instanceof ImageView) {
+                    extra = " img=" + (((ImageView) v).getDrawable() != null ? ((ImageView) v).getDrawable().getClass().getSimpleName() : "-");
+                }
+                L.d("  " + v.getClass().getSimpleName() + " id=" + idName(v) + " rect=" + r.toShortString() + " vis=" + v.getVisibility()
+                        + " tr=" + v.getTranslationX() + "," + v.getTranslationY() + " sc=" + v.getScaleX() + extra);
+            }
+        } catch (Throwable t) {
+            L.e("key dump", t);
+        }
+    }
+
     private static void placeHints(View k, RectF cap, float dp) {
         if (!(k instanceof ViewGroup) || cap == null) return;
         boolean pending = false;
@@ -1816,49 +1853,105 @@ public final class Glass {
             ArrayList<View> all = new ArrayList<>();
             collectAll((ViewGroup) k, all);
             Rect vr = new Rect();
-            // clear of the rounded corner, not just the rectangle: a corner of radius r cuts ~0.3r
             float rad = capRadius(k, cap, dp);
-            float m = 3f * dp + 0.32f * rad, mt = 2f * dp + 0.32f * rad;
-            RectF mainBox = glyphBox((ViewGroup) k, main, vr);
+            float e = 2.5f * dp;                         // margin inside the glass edge
+            float gap = 2.5f * dp;                       // clear space around the letter
+            RectF letter = null;
             for (View v : all) {
                 if (!(v instanceof TextView) || v == main || v.getVisibility() != View.VISIBLE || v.getWidth() == 0) continue;
                 TextView t = (TextView) v;
-                android.text.Layout lay = t.getLayout();
                 if (t.getText() == null || t.getText().length() == 0) continue;
-                if (lay == null) { pending = true; continue; }        // not laid out yet: the guard retries
-                t.getDrawingRect(vr);
-                ((ViewGroup) k).offsetDescendantRectToMyCoords(t, vr);   // layout position, translation excluded
-                RectF ink = glyphBox((ViewGroup) k, t, vr);   // vr = this hint's layout rect afterwards
+                if (t.getLayout() == null) { pending = true; continue; }        // not laid out yet: the guard retries
+                RectF ink = glyphBox((ViewGroup) k, t, vr);                    // Gboard's own placement, untranslated
                 if (ink == null) continue;
-                float x0 = ink.left, x1 = ink.right, top = ink.top, bottom = ink.bottom;
-                // same spot on every key: the top-right corner of its glass cap, clear of the curve
-                float dx = (cap.right - m) - x1;
-                float dy = (cap.top + mt) - top;
-                float scale = 1f;
-                if (mainBox != null) {
-                    RectF hb = new RectF(x0 + dx, top + dy, x1 + dx, bottom + dy);
-                    RectF mb = new RectF(mainBox);
-                    mb.inset(-1.5f * dp, -1.5f * dp);
-                    if (RectF.intersects(hb, mb)) {
-                        float edge = 1.5f * dp;                     // tighter into the corner first
-                        dx = (cap.right - edge - 0.18f * rad) - x1;
-                        dy = (cap.top + edge + 0.12f * rad) - top;
-                        hb.set(x0 + dx, top + dy, x1 + dx, bottom + dy);
-                        if (RectF.intersects(hb, mb)) scale = 0.75f;
-                    }
+                if (letter == null && main != null) {
+                    letter = renderedInk((ViewGroup) k, main);                  // the letter as actually drawn
+                    if (letter == null) { pending = true; break; }
+                    letter.inset(-gap, -gap);
                 }
-                t.setPivotX(x1 - vr.left);                     // shrink toward the cap corner
-                t.setPivotY(top - vr.top);
+                float bestDx = 0, bestDy = 0, scale = 1f;
+                boolean found = false;
+                for (float sc : new float[]{1f, 0.82f, 0.68f}) {
+                    // scaled about the glyph's top-right corner (the pivot set below)
+                    float w = (ink.right - ink.left) * sc, h = (ink.bottom - ink.top) * sc;
+                    float bx0 = ink.right - w, by1 = ink.top + h;
+                    float best = Float.MAX_VALUE;
+                    for (int dy = 0; dy <= 40; dy++) {
+                        for (int ddx = 0; ddx <= 40; ddx++) {
+                            float cost = ddx + dy;
+                            if (cost >= best) break;
+                            float dx = -ddx;
+                            float l = bx0 + dx, r = ink.right + dx, t2 = ink.top + dy, b = by1 + dy;
+                            if (!inRound(l, t2, cap, rad, e) || !inRound(r, t2, cap, rad, e)
+                                    || !inRound(l, b, cap, rad, e) || !inRound(r, b, cap, rad, e)) continue;
+                            if (letter != null && l < letter.right && r > letter.left && t2 < letter.bottom && b > letter.top) continue;
+                            best = cost; bestDx = dx; bestDy = dy;
+                        }
+                    }
+                    if (best < Float.MAX_VALUE) { scale = sc; found = true; break; }
+                }
+                if (!found) { bestDx = 0; bestDy = 0; scale = 1f; }             // nothing fits: leave Gboard's spot
+                t.setPivotX(ink.right - vr.left);
+                t.setPivotY(ink.top - vr.top);
                 if (Math.abs(t.getScaleX() - scale) > 0.01f) { t.setScaleX(scale); t.setScaleY(scale); }
-                if (Math.abs(t.getTranslationX() - dx) > 0.5f) t.setTranslationX(dx);
-                if (Math.abs(t.getTranslationY() - dy) > 0.5f) t.setTranslationY(dy);
-                if (!hintLogged && (dx != 0 || dy != 0)) {
+                if (Math.abs(t.getTranslationX() - bestDx) > 0.5f) t.setTranslationX(bestDx);
+                if (Math.abs(t.getTranslationY() - bestDy) > 0.5f) t.setTranslationY(bestDy);
+                if (!hintLogged) {
                     hintLogged = true;
-                    L.d("hint '" + t.getText() + "' moved dx=" + Math.round(dx) + " dy=" + Math.round(dy) + " glyph top=" + Math.round(top) + " cap=" + cap.toShortString());
+                    L.d("hint '" + t.getText() + "' ink=" + ink.toShortString() + " letter=" + (letter != null ? letter.toShortString() : "-")
+                            + " -> dx=" + bestDx + " dy=" + bestDy + " scale=" + scale + (found ? "" : " (no fit)"));
                 }
             }
         } catch (Throwable ignored) {}
         k.setTag(TAG_HINT, pending ? null : cap);
+    }
+
+    /** Point inside the rounded cap, at least {@code e} from its edge (corners included). */
+    private static boolean inRound(float x, float y, RectF cap, float rad, float e) {
+        float l = cap.left + e, t = cap.top + e, r = cap.right - e, b = cap.bottom - e;
+        if (x < l || x > r || y < t || y > b) return false;
+        float rr = Math.max(0f, rad - e);
+        float cx = x < l + rr ? l + rr : (x > r - rr ? r - rr : x);
+        float cy = y < t + rr ? t + rr : (y > b - rr ? b - rr : y);
+        float ddx = x - cx, ddy = y - cy;
+        return ddx * ddx + ddy * ddy <= rr * rr + 0.01f;
+    }
+
+    private static android.graphics.Bitmap inkBitmap;
+
+    /**
+     * Ink bounds of a label as Gboard actually draws it (its key letters are a custom view with no
+     * text layout): render the view into a small offscreen bitmap and scan the alpha. Key coords.
+     */
+    private static RectF renderedInk(ViewGroup k, View label) {
+        int w = label.getWidth(), h = label.getHeight();
+        if (w <= 0 || h <= 0 || w > 2000 || h > 2000) return null;
+        if (inkBitmap == null || inkBitmap.getWidth() < w || inkBitmap.getHeight() < h) {
+            inkBitmap = android.graphics.Bitmap.createBitmap(Math.max(w, 160), Math.max(h, 200), android.graphics.Bitmap.Config.ARGB_8888);
+        }
+        inkBitmap.eraseColor(0);
+        android.graphics.Canvas cv = new android.graphics.Canvas(inkBitmap);
+        Drawable bg = label.getBackground();
+        if (bg != null) label.setBackground(null);
+        try { label.draw(cv); } finally { if (bg != null) label.setBackground(bg); }
+        int minX = w, minY = h, maxX = -1, maxY = -1;
+        int[] row = new int[w];
+        for (int y = 0; y < h; y++) {
+            inkBitmap.getPixels(row, 0, w, 0, y, w, 1);
+            for (int x = 0; x < w; x++) {
+                if ((row[x] >>> 24) > 60) {
+                    if (x < minX) minX = x;
+                    if (x > maxX) maxX = x;
+                    if (y < minY) minY = y;
+                    if (y > maxY) maxY = y;
+                }
+            }
+        }
+        if (maxX < 0) return null;
+        Rect pos = new Rect();
+        label.getDrawingRect(pos);
+        k.offsetDescendantRectToMyCoords(label, pos);
+        return new RectF(pos.left + minX, pos.top + minY, pos.left + maxX + 1, pos.top + maxY + 1);
     }
 
     /** Typical letter-key width of the current layout (median), 0 unknown: edge keys use it. */
