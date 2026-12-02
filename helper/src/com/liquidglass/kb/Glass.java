@@ -1175,7 +1175,7 @@ public final class Glass {
      */
     static boolean navStripGlass(View f, boolean dark) {
         float dp = f.getResources().getDisplayMetrics().density;
-        RectF shape = new RectF(0, -4000, f.getWidth(), f.getHeight());
+        RectF shape = new RectF(0, -4000, f.getWidth(), f.getHeight() + 600);   // no corners of its own: the screen's cut it
         f.setTag(TAG_HOLD + 1, navSig(f, dark));
         return HonorGlass.apply(f, lastPanel ? HonorGlass.Kind.PANEL : HonorGlass.Kind.BODY, shape, 28 * dp, dark, 0, 0, -1);
     }
@@ -1619,7 +1619,11 @@ public final class Glass {
         }
         if (honor) {
             if (!sig.equals(styled.get(root)) || slabChanged(root, slab)) {
-                boolean win = HonorGlass.window(root, c, dark, panel, false, slab.isEmpty() ? null : new RectF(slab), 28 * dp);
+                // bottom edge runs past the screen: the display's own rounded corner cuts it (no second,
+                // tighter corner of ours inside the screen's curve)
+                RectF ws = slab.isEmpty() ? null : new RectF(slab);
+                if (ws != null) ws.bottom += 600;
+                boolean win = HonorGlass.window(root, c, dark, panel, false, ws, 28 * dp);
                 RectF r = slab.isEmpty() ? null : new RectF(slab);
                 // the body reaches the screen's bottom edge (the keyboard window's): it covers the strip
                 // behind the nav buttons too, and its rim (and the AI rainbow) wraps round the bottom
