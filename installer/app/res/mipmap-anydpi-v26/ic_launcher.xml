@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- adaptive: launchers shape it (no square tile) and can restyle it (themed icons, glass home screens) -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@drawable/ic_lgb_bg" />
+    <foreground android:drawable="@drawable/ic_lgb_fg" />
+    <monochrome android:drawable="@drawable/ic_lgb_mono" />
+</adaptive-icon>

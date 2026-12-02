@@ -61,6 +61,14 @@ public final class Patcher {
     /** Block Gboard's Google analytics (on by default). Online features don't use this channel. */
     public Patcher setAnalyticsOff(boolean off) { analyticsOff = off; return this; }
 
+    private byte[] iconBg, iconFg, iconMono;
+
+    /** LiquidGboard's own launcher icon (adaptive layers, PNG); null keeps Gboard's. */
+    public Patcher setIcon(byte[] bg, byte[] fg, byte[] mono) {
+        iconBg = bg; iconFg = fg; iconMono = mono;
+        return this;
+    }
+
     public Patcher(String newPkg, Log log) {
         this.newPkg = newPkg;
         this.log = log;
@@ -134,6 +142,7 @@ public final class Patcher {
         for (java.util.Map.Entry<String, java.io.File> e : code.entrySet())
             m.getZipEntryMap().add(new com.reandroid.archive.FileInputSource(e.getValue(), e.getKey()));
         manifest(mf, old);
+        icon(m, mf);
         m.keepManifestChanges();
         settings(m, old);
         log.line("patches applied");
@@ -635,9 +644,76 @@ public final class Patcher {
         return out;
     }
 
+    private static List<ResXmlElement> all(ResXmlElement e) {
+        List<ResXmlElement> out = new ArrayList<>();
+        all(e, out);
+        return out;
+    }
+
     private static void all(ResXmlElement e, List<ResXmlElement> out) {
         out.add(e);
         for (ResXmlElement c : children(e)) all(c, out);
+    }
+
+    /**
+     * The keyboard app's launcher icon becomes LiquidGboard's: three new nodpi drawables (adaptive
+     * background / foreground / monochrome) and Gboard's adaptive icon XMLs (app icon + round icon)
+     * pointed at them. Adaptive layers let every launcher shape it (no square tile) and restyle it
+     * (themed icons, Honor's glass home screen).
+     */
+    private void icon(ApkModule m, AndroidManifestBlock mf) {
+        if (iconBg == null || iconFg == null) return;
+        try {
+            com.reandroid.arsc.chunk.PackageBlock pkg = m.getTableBlock().pickOne();
+            int bg = drawable(m, pkg, "lgb_icon_bg", iconBg);
+            int fg = drawable(m, pkg, "lgb_icon_fg", iconFg);
+            int mono = iconMono != null ? drawable(m, pkg, "lgb_icon_mono", iconMono) : 0;
+            ResXmlElement app = mf.getApplicationElement();
+            int n = 0;
+            java.util.Set<String> done = new java.util.HashSet<>();
+            for (int attr : new int[]{A_ICON, 0x0101052c /* roundIcon */}) {
+                ResXmlAttribute a = app.searchAttributeByResourceId(attr);
+                if (a == null) continue;
+                for (java.util.Iterator<com.reandroid.arsc.value.Entry> it = m.getTableBlock().resolveReference(a.getData()).iterator(); it.hasNext();) {
+                    com.reandroid.arsc.value.Entry e = it.next();
+                    if (e.getResValue() == null) continue;
+                    String path = e.getResValue().getValueAsString();
+                    if (path == null || !path.endsWith(".xml") || !done.add(path)) continue;
+                    com.reandroid.archive.InputSource src = m.getZipEntryMap().getInputSource(path);
+                    if (src == null) continue;
+                    com.reandroid.arsc.chunk.xml.ResXmlDocument d = new com.reandroid.arsc.chunk.xml.ResXmlDocument();
+                    try (java.io.InputStream in = src.openStream()) { d.readBytes(in); }
+                    if (!"adaptive-icon".equals(d.getDocumentElement().getName())) continue;
+                    for (ResXmlElement c : children(d.getDocumentElement())) {
+                        int id = "background".equals(c.getName()) ? bg : "foreground".equals(c.getName()) ? fg
+                                : "monochrome".equals(c.getName()) ? mono : 0;
+                        ResXmlAttribute dr = c.searchAttributeByResourceId(0x01010199 /* drawable */);
+                        if (id != 0 && dr != null) dr.setData(id);
+                    }
+                    if (mono == 0) d.getDocumentElement().removeElementsIf(x -> "monochrome".equals(((ResXmlElement) x).getName()));
+                    d.refresh();
+                    m.getZipEntryMap().add(new ByteInputSource(d.getBytes(), path));
+                    n++;
+                }
+            }
+            // no roundIcon: MagicOS's launcher showed a declared round icon as-is (a big unmasked
+            // square, no glass tile); with only the adaptive icon every launcher shapes it itself
+            for (ResXmlElement el : all(app)) {
+                ResXmlAttribute r = el.searchAttributeByResourceId(0x0101052c);
+                if (r != null) el.removeAttribute(r);
+            }
+            log.line("  LiquidGboard app icon (" + n + " adaptive icon" + (n == 1 ? "" : "s") + ", round icon dropped)");
+        } catch (Throwable t) {
+            log.line("  (app icon kept: " + t + ")");     // cosmetic: never fail the patch over it
+        }
+    }
+
+    private static int drawable(ApkModule m, com.reandroid.arsc.chunk.PackageBlock pkg, String name, byte[] png) {
+        String path = "res/" + name + ".png";
+        com.reandroid.arsc.value.Entry e = pkg.getOrCreate("-nodpi", "drawable", name);
+        e.setValueAsString(path);
+        m.getZipEntryMap().add(new ByteInputSource(png, path));
+        return e.getResourceId();
     }
 
     private void manifest(AndroidManifestBlock mf, String old) {

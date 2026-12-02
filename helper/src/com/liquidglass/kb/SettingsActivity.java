@@ -94,95 +94,35 @@ public class SettingsActivity extends Activity {
             w.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
         }
 
-        // dedicated "Rambler & AI" page when opened from that entry (or the link below)
+        // dedicated "Rambler & AI" / "Support" pages when opened from their rows
         String page = getIntent() != null ? getIntent().getStringExtra("section") : null;
         boolean aiPage = "ai".equals(page), supportPage = "support".equals(page);
-        TextView title = label(aiPage ? "Rambler & AI" : supportPage ? "Support" : "LiquidGboard", 34, fg, true);
-        title.setPadding(0, (int) (20 * dp), 0, 0);
-        list.addView(title);
-        TextView subtitle = label(aiPage ? "Gboard's next-gen voice typing and Google AI Writing Tools."
-                : supportPage ? "Found a bug or have an idea? We read everything."
-                : "MagicOS liquid glass and Honor haptics for your keyboard. Changes apply live.", 15, sub, false);
-        subtitle.setPadding(0, (int) (6 * dp), 0, (int) (4 * dp));
-        list.addView(subtitle);
-        if (aiPage) {
-            buildAi();
-            credits();
-            return;
-        }
-        if (supportPage) {
-            buildSupport();
+        if (aiPage || supportPage) {
+            backLink();
+            TextView title = label(aiPage ? "Rambler & AI" : "Support & about", 32, fg, true);
+            title.setPadding((int) (4 * dp), (int) (8 * dp), 0, 0);
+            if (aiPage) rainbow(title);
+            list.addView(title);
+            TextView subtitle = label(aiPage ? "Gboard's next-gen voice typing and Google AI Writing Tools."
+                    : "Found a bug or have an idea? We read everything.", 15, sub, false);
+            subtitle.setPadding((int) (4 * dp), (int) (6 * dp), 0, (int) (4 * dp));
+            list.addView(subtitle);
+            if (aiPage) buildAi(); else buildSupport();
             credits();
             return;
         }
 
-        section("Glass");
-        LinearLayout g = glassCard();
-        if (HonorGlass.available()) toggle(g, Prefs.FOLLOW_SYSTEM, "Follow system transparency",
-                "Uses Settings > Display > Transparency: the same slider and liquid/frosted choice as the rest of MagicOS. Now: "
-                        + SystemGlass.describe(this));
-        toggle(g, Prefs.GLASS_ON, "Liquid glass keyboard", null);
-        if (HonorGlass.available()) toggle(g, Prefs.ADAPT_COLOR, "Adaptive key labels", "Letters turn black over bright apps and white over dark ones; the glass stays clear");
-        if (HonorGlass.available()) toggle(g, Prefs.WINDOW_BLUR, "Window blur", "A real blur behind the whole keyboard, shaped to the glass");
-        toggle(g, Prefs.SWIPE_DISMISS, "Swipe down to hide", "Swipe down on the suggestion bar to put the keyboard away");
-        toggle(g, Prefs.EDIT_SHORTCUTS, "Editing shortcuts", "Press the globe key and slide to A (select all), Z (undo), X (cut), C (copy) or V (paste)");
-        toggle(g, Prefs.HIDE_SPACE_LABEL, "Clean space bar", "Hide the language name (\"English\") on the space bar");
-        if (HonorGlass.available() || Prefs.b(this, Prefs.UNIVERSAL)) {
-            toggle(g, Prefs.UNIVERSAL, "Preview universal glass", "See LiquidGboard the way phones without MagicOS 11 do (vivo, OPPO, Samsung, Pixel). Restart the keyboard after switching");
-        }
-        toggle(g, Prefs.SMART_CLIP, "Smart clipboard chips", "Copied codes, numbers and links float up as a glass chip to paste");
-        toggle(g, Prefs.KEY_GLASS, "Glass keys", "Every key is its own lens");
-        toggle(g, Prefs.POPUP_GLASS, "Glass popups", "Key previews and accent pickers");
-        slider(g, Prefs.REFRACTION, "Refraction", "How strongly the keys bend what's behind them");
-        slider(g, Prefs.THICKNESS, "Thickness", null);
-        slider(g, Prefs.DEPTH, "Depth", null);
-        slider(g, Prefs.DISPERSION, "Dispersion", "Rainbow fringe at the edges");
-        slider(g, Prefs.FROST, "Frost", "Blur of the app behind");
-        slider(g, Prefs.TINT, "Tint", "Darkens or whitens the glass so letters stay readable");
-        slider(g, Prefs.EDGE, "Edge light", null);
-        slider(g, Prefs.JELLY, "Press squish", "How much a key gives when you press it");
-        addCard(g);
-
-        section("Gboard features");
-        LinearLayout hf = glassCard();
-        toggle(hf, Prefs.GRAMMAR, "Grammar check", "Underlines grammar mistakes as you type, with suggestions");
-        toggle(hf, Prefs.SMART_COMPOSE, "Smart Compose", "Inline word and phrase predictions; swipe or tap space to accept");
-        toggle(hf, Prefs.AUTOFILL, "Inline autofill", "Passwords, addresses and cards from your autofill service as suggestion chips");
-        toggle(hf, Prefs.BT_MIC, "Bluetooth microphone", "Adds Voice typing → Use Bluetooth microphone");
-        toggle(hf, Prefs.CLOSE_PROACTIVE, "Close proactive suggestions", "A close button on the proactive suggestions bar");
-        toggle(hf, Prefs.SPLIT, "Split keyboard", "Gboard's split layout (large screens / landscape)");
-        toggle(hf, Prefs.CLIP_HISTORY, "Longer clipboard history",
-                "Unlocks Gboard's \"Keep clipboard history for\" setting (Gboard settings > Clipboard): keep clips longer than 1 hour");
-        hf.addView(label("Restart the keyboard after changing these (Rambler & AI → Restart keyboard).", 13, sub, false));
-        addCard(hf);
-
-        section("Rambler & AI");
-        LinearLayout ai = glassCard();
-        action(ai, "Rambler & AI  →", "Voice typing, AI Writing Tools, engine and languages", v ->
-                startActivity(new android.content.Intent(this, SettingsActivity.class).putExtra("section", "ai")));
-        addCard(ai);
-
-        section("Haptics");
-        LinearLayout h = glassCard();
-        toggle(h, Prefs.HAPTICS_ON, "Honor haptics", "Plays through MagicOS's haptic engine. Gboard's own vibration setting must be on. \"Honor\" feel = the exact clicks Honor's keyboards use, strength follows system Settings > Sounds & vibration.");
-        slider(h, Prefs.STRENGTH, "Strength", null);
-        styles(h);
-        toggle(h, Prefs.HAPTIC_RELEASE, "Release click", "A lighter click when your finger lifts, so each key goes in and out");
-        toggle(h, Prefs.HAPTIC_SPACE, "Space bar", null);
-        toggle(h, Prefs.HAPTIC_DELETE, "Delete", null);
-        toggle(h, Prefs.HAPTIC_ENTER, "Enter", null);
-        tests(h);
-        addCard(h);
+        hero();
 
         section("Try it");
         LinearLayout t = glassCard();
         EditText e = new EditText(this);
-        e.setHint("Type here to feel it");
+        e.setHint("Type here to feel the glass");
         e.setTextColor(fg);
         e.setHintTextColor(sub);
         e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         e.setGravity(Gravity.TOP | Gravity.START);
-        e.setMinLines(3);
+        e.setMinLines(2);
         GradientDrawable field = new GradientDrawable();
         field.setCornerRadius(18 * dp);
         field.setColor(fill);
@@ -194,13 +134,222 @@ public class SettingsActivity extends Activity {
         t.addView(e, elp);
         addCard(t);
 
-        section("Support");
-        LinearLayout sp = glassCard();
-        action(sp, "Support & about  →", "Report a bug, share a log, version and credits", v ->
+        section("Look");
+        LinearLayout g = glassCard();
+        toggle(g, Prefs.GLASS_ON, "Liquid glass keyboard", "The keyboard, keys and popups become glass");
+        if (HonorGlass.available()) toggle(g, Prefs.FOLLOW_SYSTEM, "Follow system transparency",
+                "Same slider and liquid / frosted choice as Settings › Display › Transparency. Now: " + SystemGlass.describe(this));
+        if (HonorGlass.available()) toggle(g, Prefs.ADAPT_COLOR, "Adaptive key labels", "Black letters over bright apps, white over dark ones");
+        if (HonorGlass.available()) toggle(g, Prefs.WINDOW_BLUR, "Window blur", "A real blur behind the whole keyboard, shaped to the glass");
+        toggle(g, Prefs.KEY_GLASS, "Glass keys", "Every key is its own lens");
+        toggle(g, Prefs.POPUP_GLASS, "Glass popups", "Key previews and accent pickers");
+        if (HonorGlass.available() || Prefs.b(this, Prefs.UNIVERSAL)) {
+            toggle(g, Prefs.UNIVERSAL, "Preview universal glass", "How LiquidGboard looks on phones without MagicOS 11. Restarts the keyboard");
+        }
+        fineTune(g);
+        addCard(g);
+
+        section("Typing");
+        LinearLayout ty = glassCard();
+        toggle(ty, Prefs.SWIPE_DISMISS, "Swipe down to hide", "Swipe down on the suggestion bar to put the keyboard away");
+        toggle(ty, Prefs.EDIT_SHORTCUTS, "Editing shortcuts", "Hold the globe key and slide to A select all · Z undo · X cut · C copy · V paste");
+        toggle(ty, Prefs.HIDE_SPACE_LABEL, "Clean space bar", "Hide the language name on the space bar");
+        toggle(ty, Prefs.SMART_CLIP, "Smart clipboard chips", "Copied codes, numbers and links float up as a glass chip to paste");
+        addCard(ty);
+
+        section("Haptics");
+        LinearLayout h = glassCard();
+        toggle(h, Prefs.HAPTICS_ON, "Honor haptics", "MagicOS's haptic engine. Needs Gboard's own vibration on; strength follows Settings › Sounds & vibration");
+        slider(h, Prefs.STRENGTH, "Strength", null);
+        styles(h);
+        toggle(h, Prefs.HAPTIC_RELEASE, "Release click", "A lighter click when your finger lifts");
+        toggle(h, Prefs.HAPTIC_SPACE, "Space bar", null);
+        toggle(h, Prefs.HAPTIC_DELETE, "Delete", null);
+        toggle(h, Prefs.HAPTIC_ENTER, "Enter", null);
+        tests(h);
+        addCard(h);
+
+        section("Gboard features");
+        LinearLayout hf = glassCard();
+        toggle(hf, Prefs.GRAMMAR, "Grammar check", "Underlines grammar mistakes as you type, with suggestions");
+        toggle(hf, Prefs.SMART_COMPOSE, "Smart Compose", "Inline word and phrase predictions; swipe or tap space to accept");
+        toggle(hf, Prefs.AUTOFILL, "Inline autofill", "Passwords, addresses and cards as suggestion chips");
+        toggle(hf, Prefs.BT_MIC, "Bluetooth microphone", "Adds Voice typing › Use Bluetooth microphone");
+        toggle(hf, Prefs.CLOSE_PROACTIVE, "Close proactive suggestions", "A close button on the proactive suggestions bar");
+        toggle(hf, Prefs.SPLIT, "Split keyboard", "Gboard's split layout (large screens / landscape)");
+        toggle(hf, Prefs.CLIP_HISTORY, "Longer clipboard history", "Unlocks Gboard's \"Keep clipboard history for\" setting");
+        restartRow(hf, "These apply after the keyboard restarts");
+        addCard(hf);
+
+        section("More");
+        LinearLayout more = glassCard();
+        action(more, "Rambler & AI", "Voice typing, AI Writing Tools, engine and languages", v ->
+                startActivity(new android.content.Intent(this, SettingsActivity.class).putExtra("section", "ai")));
+        action(more, "Support & about", "Report a bug, share a log, version and credits", v ->
                 startActivity(new android.content.Intent(this, SettingsActivity.class).putExtra("section", "support")));
-        action(sp, "Buy me a coffee  ☕", "Free and open source. Support it on Ko-fi", v -> open(KOFI));
-        addCard(sp);
+        action(more, "Buy me a coffee", "Free and open source. Support it on Ko-fi", v -> open(KOFI));
+        addCard(more);
         credits();
+    }
+
+    // ------------------------------------------------------------------ header
+
+    private TextView statusText;
+    private Button statusButton;
+
+    /** App icon, name, version and whether LiquidGboard is the keyboard in use (with a fix-it button). */
+    private void hero() {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding((int) (4 * dp), (int) (24 * dp), 0, (int) (6 * dp));
+        android.widget.ImageView icon = new android.widget.ImageView(this);
+        try { icon.setImageDrawable(getPackageManager().getApplicationIcon(getPackageName())); } catch (Throwable ignored) {}
+        row.addView(icon, new LinearLayout.LayoutParams((int) (64 * dp), (int) (64 * dp)));
+        LinearLayout names = new LinearLayout(this);
+        names.setOrientation(LinearLayout.VERTICAL);
+        names.setPadding((int) (14 * dp), 0, 0, 0);
+        LinearLayout titleRow = new LinearLayout(this);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        titleRow.addView(label("LiquidGboard", 28, fg, true));
+        TextView ver = label("v" + VERSION, 12, accent, true);
+        GradientDrawable vb = new GradientDrawable();
+        vb.setCornerRadius(10 * dp);
+        vb.setColor((0x26 << 24) | (accent & 0xffffff));
+        ver.setBackground(vb);
+        ver.setPadding((int) (8 * dp), (int) (2 * dp), (int) (8 * dp), (int) (2 * dp));
+        LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(WRAP, WRAP);
+        vlp.leftMargin = (int) (8 * dp);
+        titleRow.addView(ver, vlp);
+        names.addView(titleRow);
+        names.addView(label("Liquid glass and Honor haptics for Gboard", 14, sub, false));
+        row.addView(names, new LinearLayout.LayoutParams(0, WRAP, 1f));
+        list.addView(row);
+
+        LinearLayout st = glassCard();
+        LinearLayout sr = new LinearLayout(this);
+        sr.setGravity(Gravity.CENTER_VERTICAL);
+        sr.setPadding(0, (int) (10 * dp), 0, (int) (10 * dp));
+        statusText = label("", 15, fg, false);
+        sr.addView(statusText, new LinearLayout.LayoutParams(0, WRAP, 1f));
+        statusButton = pillButton("Switch");
+        statusButton.setBackground(pill(accent));
+        statusButton.setTextColor(Color.WHITE);
+        statusButton.setPadding((int) (16 * dp), 0, (int) (16 * dp), 0);
+        statusButton.setOnClickListener(v -> fixKeyboard());
+        sr.addView(statusButton, new LinearLayout.LayoutParams(WRAP, (int) (38 * dp)));
+        st.addView(sr);
+        addCard(st);
+        refreshStatus();
+    }
+
+    private boolean imeEnabled() {
+        try {
+            android.view.inputmethod.InputMethodManager imm = getSystemService(android.view.inputmethod.InputMethodManager.class);
+            for (android.view.inputmethod.InputMethodInfo i : imm.getEnabledInputMethodList())
+                if (getPackageName().equals(i.getPackageName())) return true;
+        } catch (Throwable ignored) {}
+        return false;
+    }
+
+    private boolean imeActive() {
+        try {
+            String cur = android.provider.Settings.Secure.getString(getContentResolver(), android.provider.Settings.Secure.DEFAULT_INPUT_METHOD);
+            return cur != null && cur.startsWith(getPackageName() + "/");
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private void refreshStatus() {
+        if (statusText == null) return;
+        boolean active = imeActive(), enabled = active || imeEnabled();
+        statusText.setText(active ? "✓  LiquidGboard is your keyboard"
+                : enabled ? "Another keyboard is in use" : "LiquidGboard isn't turned on yet");
+        statusText.setTextColor(active ? fg : sub);
+        statusButton.setVisibility(active ? View.GONE : View.VISIBLE);
+        statusButton.setText(enabled ? "Switch" : "Turn on");
+    }
+
+    private void fixKeyboard() {
+        try {
+            if (imeEnabled()) {
+                getSystemService(android.view.inputmethod.InputMethodManager.class).showInputMethodPicker();
+            } else {
+                startActivity(new android.content.Intent(android.provider.Settings.ACTION_INPUT_METHOD_SETTINGS));
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    /** Title text in the AI glow's colours (the same rainbow the keyboard wears while AI is on). */
+    private void rainbow(final TextView t) {
+        t.addOnLayoutChangeListener((v, l, tp, r, b, ol, ot, or, ob) -> {
+            float w = t.getPaint().measureText(t.getText().toString());
+            if (w <= 0) return;
+            t.getPaint().setShader(new android.graphics.LinearGradient(t.getPaddingLeft(), 0, t.getPaddingLeft() + w, 0,
+                    new int[]{0xff4f8bff, 0xffa66bff, 0xffff6fae, 0xffffa64d}, null, Shader.TileMode.CLAMP));
+            t.invalidate();
+        });
+    }
+
+    /** Sub-pages: a quiet "‹ LiquidGboard" link back to the main page. */
+    private void backLink() {
+        TextView b = label("‹  LiquidGboard", 16, accent, false);
+        b.setPadding((int) (4 * dp), (int) (20 * dp), (int) (12 * dp), (int) (6 * dp));
+        b.setOnClickListener(v -> finish());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(WRAP, WRAP);
+        list.addView(b, lp);
+    }
+
+    // ------------------------------------------------------------------ fine tuning
+
+    private static final String[] GLASS_SLIDERS = {Prefs.REFRACTION, Prefs.THICKNESS, Prefs.DEPTH, Prefs.DISPERSION,
+            Prefs.FROST, Prefs.TINT, Prefs.EDGE, Prefs.JELLY};
+
+    /** The material sliders, folded away until asked for, with a reset. */
+    private void fineTune(final LinearLayout card) {
+        final LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setVisibility(View.GONE);
+        final TextView[] chev = new TextView[1];
+        LinearLayout row = actionRow(card, "Fine-tune glass", "Refraction, thickness, frost, tint and more", "⌄");
+        chev[0] = (TextView) row.getTag();
+        row.setOnClickListener(v -> {
+            boolean open = box.getVisibility() != View.VISIBLE;
+            box.setVisibility(open ? View.VISIBLE : View.GONE);
+            chev[0].animate().rotation(open ? 180f : 0f).setDuration(200).start();
+        });
+        slider(box, Prefs.REFRACTION, "Refraction", "How strongly the keys bend what's behind them");
+        slider(box, Prefs.THICKNESS, "Thickness", null);
+        slider(box, Prefs.DEPTH, "Depth", null);
+        slider(box, Prefs.DISPERSION, "Dispersion", "Rainbow fringe at the edges");
+        slider(box, Prefs.FROST, "Frost", "Blur of the app behind");
+        slider(box, Prefs.TINT, "Tint", "Darkens or whitens the glass so letters stay readable");
+        slider(box, Prefs.EDGE, "Edge light", null);
+        slider(box, Prefs.JELLY, "Press squish", "How much a key gives when you press it");
+        action(box, "Reset glass to defaults", null, v -> {
+            SharedPreferences.Editor ed = sp.edit();
+            for (String k : GLASS_SLIDERS) ed.remove(k);
+            ed.apply();
+            for (int i = 0; i < box.getChildCount(); i++) {
+                Object k = box.getChildAt(i).getTag();
+                if (k instanceof SeekBar) {
+                    SeekBar sb = (SeekBar) k;
+                    sb.setProgress(Prefs.defInt((String) sb.getTag()));
+                }
+            }
+            android.widget.Toast.makeText(this, "Glass reset", android.widget.Toast.LENGTH_SHORT).show();
+        });
+        card.addView(box);
+        card.setLayoutTransition(new android.animation.LayoutTransition());
+    }
+
+    /** "Restart keyboard" row: applies Gboard-side changes now (the keyboard comes back by itself). */
+    private void restartRow(LinearLayout parent, String summary) {
+        action(parent, "Restart keyboard", summary, v -> {
+            android.widget.Toast.makeText(this, "Restarting keyboard…", android.widget.Toast.LENGTH_SHORT).show();
+            v.postDelayed(() -> android.os.Process.killProcess(android.os.Process.myPid()), 400);
+        });
     }
 
     static final String VERSION = "0.87";
@@ -226,16 +375,16 @@ public class SettingsActivity extends Activity {
         });
         action(h, "Share glass log", "The keyboard's glass/haptics log (never contains what you type). You pick where it goes.", v -> shareLog());
         action(h, "Project page", "Source, releases and how to patch your own Gboard", v -> open(REPO));
-        action(h, "Buy me a coffee  ☕", "LiquidGboard is free. If it made your phone feel nicer, support it on Ko-fi", v -> open(KOFI));
+        action(h, "Buy me a coffee", "LiquidGboard is free. If it made your phone feel nicer, support it on Ko-fi", v -> open(KOFI));
         addCard(h);
 
         section("About");
         LinearLayout a = glassCard();
-        a.addView(label("LiquidGboard " + VERSION, 16, fg, true));
-        a.addView(label("Honor MagicOS liquid glass, Honor haptics, Rambler and AI Writing Tools for Gboard.\n\n"
+        a.addView(padded(label("LiquidGboard " + VERSION, 16, fg, true)));
+        a.addView(note(label("Honor MagicOS liquid glass, Honor haptics, Rambler and AI Writing Tools for Gboard.\n\n"
                 + "Unofficial project. Not affiliated with Google or Honor. Gboard is a trademark of Google LLC; "
                 + "MagicOS and Liquid Glass are Honor's.\n\n"
-                + "Made by Senthil & Miya.", 13, sub, false));
+                + "Made by Senthil & Miya.", 13, sub, false)));
         addCard(a);
     }
 
@@ -285,6 +434,7 @@ public class SettingsActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         blobs.setRunning(true);
+        refreshStatus();       // back from the keyboard picker / settings
     }
 
     @Override protected void onPause() {
@@ -306,26 +456,28 @@ public class SettingsActivity extends Activity {
         section("Voice typing");
         LinearLayout r = glassCard();
         toggle(r, Prefs.RAMBLER, "Rambler voice typing",
-                "Gboard's next-gen voice typing: automatic punctuation and spoken edits (\"make this more formal\", \"delete the last sentence\").");
+                "Automatic punctuation and spoken edits: \"make this more formal\", \"delete the last sentence\"");
         toggle(r, Prefs.RAMBLER_PRO, "Rambler Pro",
-                "Gboard's hidden Rambler extras: custom instructions, Rambler dictionary, saved-word biasing, stop on silence, floating Rambler toolbar at the cursor and the gradient listening animation. Find them in Gboard settings → Voice typing → Rambler.");
-        action(r, "Offline speech languages", "Download voice-typing languages so dictation also works without internet", v -> openSpeechLanguages());
-        action(r, "Open Gboard voice settings", "Rambler custom instructions and dictionary live here", v -> openGboardSettings());
+                "Custom instructions, Rambler dictionary, stop on silence, a floating toolbar at the cursor and the gradient listening animation");
+        action(r, "Rambler settings", "Custom instructions and dictionary, in Gboard › Voice typing", v -> openGboardSettings());
+        action(r, "Offline speech languages", "Dictation without internet", v -> openSpeechLanguages());
         addCard(r);
 
         section("AI Writing Tools");
         LinearLayout a = glassCard();
         toggle(a, Prefs.AI_TOOLS, "AI Writing Tools",
-                "Proofread, rewrite and change tone from the toolbar (✨). Selected text is processed by Google's AI.");
-        toggle(a, Prefs.AI_ALL_LANGS, "Writing Tools in every language", "Don't limit AI Writing Tools to Google's supported languages");
-        a.addView(label("AI engine", 16, fg, false));
-        choice(a, Prefs.AI_BACKEND, new String[]{"On-device (AICore)", "Google cloud"});
-        a.addView(label(aiStatus(), 13, sub, false));
-        action(a, "Restart keyboard", "Apply Rambler / AI changes now", v -> {
-            android.widget.Toast.makeText(this, "Restarting keyboard…", android.widget.Toast.LENGTH_SHORT).show();
-            v.postDelayed(() -> android.os.Process.killProcess(android.os.Process.myPid()), 400); // IME restarts by itself
-        });
+                "Proofread, rewrite and change tone from the ✨ button. Selected text is processed by Google's AI");
+        toggle(a, Prefs.AI_ALL_LANGS, "Every language", "Don't limit Writing Tools to Google's supported languages");
+        divider(a);
+        a.addView(padded(label("Engine", 16, fg, false)));
+        choice(a, Prefs.AI_BACKEND, new String[]{"On-device", "Google cloud"});
+        note(a, aiStatus());
         addCard(a);
+
+        section("Apply");
+        LinearLayout ap = glassCard();
+        restartRow(ap, "Rambler and AI changes take effect after a restart");
+        addCard(ap);
     }
 
     private void openGboardSettings() {
@@ -338,9 +490,9 @@ public class SettingsActivity extends Activity {
     private String aiStatus() {
         try {
             getPackageManager().getPackageInfo("com.google.android.aicore", 0);
-            return "Google AICore is installed: on-device AI available (first use may download the model).";
+            return "On-device AI is available on this phone (Google AICore). The first use may download the model.";
         } catch (Throwable t) {
-            return "Google AICore is not installed: on-device AI is unavailable, use Google cloud.";
+            return "This phone has no Google AICore, so on-device AI isn't available: use Google cloud.";
         }
     }
 
@@ -357,17 +509,48 @@ public class SettingsActivity extends Activity {
         }
     }
 
-    /** A tappable row: title + summary. */
+    /** A tappable row: title + summary + chevron. */
     private void action(LinearLayout parent, String title, String summary, View.OnClickListener l) {
+        actionRow(parent, title, summary, "›").setOnClickListener(l);
+    }
+
+    /** Builds the row; its tag is the trailing glyph (so it can be animated). */
+    private LinearLayout actionRow(LinearLayout parent, String title, String summary, String glyph) {
+        divider(parent);
         LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.VERTICAL);
-        row.setPadding(0, (int) (12 * dp), 0, (int) (12 * dp));
-        row.addView(label(title, 16, accent, false));
-        if (summary != null) row.addView(label(summary, 13, sub, false));
-        row.setOnClickListener(l);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, (int) (14 * dp), 0, (int) (14 * dp));
+        LinearLayout labels = new LinearLayout(this);
+        labels.setOrientation(LinearLayout.VERTICAL);
+        labels.addView(label(title, 16, fg, false));
+        if (summary != null) labels.addView(label(summary, 13, sub, false));
+        row.addView(labels, new LinearLayout.LayoutParams(0, WRAP, 1f));
+        TextView g = label(glyph, 22, sub, false);
+        g.setPadding((int) (12 * dp), 0, (int) (4 * dp), 0);
+        row.addView(g);
+        row.setTag(g);
         android.util.TypedValue tv = new android.util.TypedValue();
         if (getTheme().resolveAttribute(android.R.attr.selectableItemBackground, tv, true)) row.setBackgroundResource(tv.resourceId);
         parent.addView(row);
+        return row;
+    }
+
+    /** Hairline between rows of a card (not before the first). */
+    private void divider(LinearLayout parent) {
+        if (parent.getChildCount() == 0) return;
+        View d = new View(this);
+        d.setBackgroundColor(dark ? 0x1fffffff : 0x1a000000);
+        parent.addView(d, new LinearLayout.LayoutParams(MATCH, Math.max(1, (int) (0.6f * dp))));
+    }
+
+    private void note(LinearLayout parent, String s) {
+        parent.addView(note(label(s, 13, sub, false)));
+    }
+
+    private View note(TextView t) {
+        t.setPadding(0, (int) (4 * dp), 0, (int) (12 * dp));
+        return t;
     }
 
     /** Segmented choice stored as an int pref. */
@@ -403,9 +586,9 @@ public class SettingsActivity extends Activity {
     }
 
     private void section(String s) {
-        TextView t = label(s.toUpperCase(), 13, accent, true);
-        t.setLetterSpacing(0.08f);
-        t.setPadding((int) (8 * dp), (int) (22 * dp), 0, (int) (8 * dp));
+        TextView t = label(s, 14, sub, true);
+        t.setLetterSpacing(0.02f);
+        t.setPadding((int) (12 * dp), (int) (22 * dp), 0, (int) (8 * dp));
         list.addView(t);
     }
 
@@ -439,14 +622,16 @@ public class SettingsActivity extends Activity {
     }
 
     private void toggle(LinearLayout parent, final String key, String title, String summary) {
+        divider(parent);
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0, (int) (12 * dp), 0, (int) (12 * dp));
+        row.setPadding(0, (int) (14 * dp), 0, (int) (14 * dp));
         LinearLayout labels = new LinearLayout(this);
         labels.setOrientation(LinearLayout.VERTICAL);
         labels.addView(label(title, 16, fg, false));
         if (summary != null) labels.addView(label(summary, 13, sub, false));
+        labels.setPadding(0, 0, (int) (12 * dp), 0);
         row.addView(labels, new LinearLayout.LayoutParams(0, WRAP, 1f));
         final Switch sw = new Switch(this);
         sw.setChecked(sp.getBoolean(key, Prefs.defBool(key)));
@@ -469,17 +654,27 @@ public class SettingsActivity extends Activity {
     }
 
     private void slider(LinearLayout parent, final String key, String title, String summary) {
+        divider(parent);
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(0, (int) (10 * dp), 0, (int) (6 * dp));
+        box.setPadding(0, (int) (12 * dp), 0, (int) (6 * dp));
         LinearLayout top = new LinearLayout(this);
         top.setOrientation(LinearLayout.HORIZONTAL);
         top.addView(label(title, 16, fg, false), new LinearLayout.LayoutParams(0, WRAP, 1f));
-        final TextView val = label("", 14, sub, false);
+        final TextView val = label("", 13, fg, true);
+        GradientDrawable vb = new GradientDrawable();
+        vb.setCornerRadius(10 * dp);
+        vb.setColor(fill);
+        val.setBackground(vb);
+        val.setMinWidth((int) (36 * dp));
+        val.setGravity(Gravity.CENTER);
+        val.setPadding((int) (8 * dp), (int) (2 * dp), (int) (8 * dp), (int) (2 * dp));
         top.addView(val);
         box.addView(top);
         if (summary != null) box.addView(label(summary, 13, sub, false));
         SeekBar s = new SeekBar(this);
+        s.setTag(key);
+        box.setTag(s);
         s.setMax(100);
         int v0 = sp.getInt(key, Prefs.defInt(key));
         s.setProgress(v0);
@@ -506,6 +701,7 @@ public class SettingsActivity extends Activity {
 
     /** The five Honor haptic "Feel" presets; each writes Prefs.STYLE 0..4. */
     private void styles(LinearLayout parent) {
+        divider(parent);
         parent.addView(padded(label("Feel", 16, fg, false)));
         final String[] names = {"Honor", "Crisp", "Soft", "Deep", "Light"};
         final LinearLayout row = new LinearLayout(this);
@@ -538,6 +734,7 @@ public class SettingsActivity extends Activity {
 
     /** Test pads: "press" on touch down, "out" on lift when the release click is enabled. */
     private void tests(LinearLayout parent) {
+        divider(parent);
         parent.addView(padded(label("Test", 16, fg, false)));
         LinearLayout row = new LinearLayout(this);
         row.setPadding(0, (int) (4 * dp), 0, (int) (12 * dp));

@@ -12,6 +12,14 @@ public final class Main {
         long t0 = System.currentTimeMillis();
         String pkg = a.length > 3 ? a[3] : "com.liquidgboard.keyboard";
         Patcher p = new Patcher(pkg, System.out::println);
+        // LiquidGboard's launcher icon layers (installer/app/assets/icon), when given
+        String iconDir = System.getenv("LGB_ICON_DIR");
+        if (iconDir != null && new File(iconDir, "fg.png").exists()) {
+            File mono = new File(iconDir, "mono.png");
+            File kbBg = new File(iconDir, "kb_bg.png");     // the keyboard: clear background, the launcher's surface shows
+            p.setIcon(Files.readAllBytes((kbBg.exists() ? kbBg : new File(iconDir, "bg.png")).toPath()), Files.readAllBytes(new File(iconDir, "fg.png").toPath()),
+                    mono.exists() ? Files.readAllBytes(mono.toPath()) : null);
+        }
         java.util.Map<String, File> code = p.patchCode(new File(a[0], "base.apk"), Files.readAllBytes(new File(a[1]).toPath()),
                 new File(a[2] + ".code"));
         ApkBundle bundle = new ApkBundle();
