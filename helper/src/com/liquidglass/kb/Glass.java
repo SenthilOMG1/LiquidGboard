@@ -663,11 +663,16 @@ public final class Glass {
         if (HonorGlass.available() && f.getWidth() > 0 && f.getHeight() > 0) {
             boolean dark = dark(f.getContext());
             String sig = generation + ":" + dark + ":" + f.getWidth() + "x" + f.getHeight() + ":" + HonorGlass.aiEdgeOn();
-            boolean okNav = false;
-            if (!sig.equals(f.getTag(TAG_HOLD + 1))) { HonorGlass.clear(f); okNav = true; }   // the body glass covers the strip
-            if (okNav) {
+            // Honor's material can't draw in this strip (the IME window's nav-bar inset): a drawn layer
+            // continues the glass there instead: matching tint over the window blur, and the keyboard's
+            // rim running down the sides and round the bottom (the AI rainbow too)
+            if (!sig.equals(f.getTag(TAG_HOLD + 1))) {
+                HonorGlass.clear(f);
+                f.setBackground(new StripDrawable(f, dark));
                 f.setTag(TAG_HOLD + 1, sig);
-                L.d("ime nav frame glass " + f.getWidth() + "x" + f.getHeight());
+                L.d("ime nav strip drawn " + f.getWidth() + "x" + f.getHeight());
+            } else if (!(f.getBackground() instanceof StripDrawable)) {
+                f.setBackground(new StripDrawable(f, dark));
             }
         }
     }
@@ -721,7 +726,7 @@ public final class Glass {
     private static void clearFills(View v, int depth) {
         Drawable bg = v.getBackground();
         String cls = v.getClass().getSimpleName();
-        if (bg != null && !(bg instanceof BodyDrawable) && !cls.equals("KeyButtonView")) {      // buttons keep their ripple
+        if (bg != null && !(bg instanceof BodyDrawable) && !(bg instanceof StripDrawable) && !cls.equals("KeyButtonView")) {      // buttons keep their ripple
             String what = cls + " " + bg.getClass().getSimpleName()
                     + (bg instanceof ColorDrawable ? String.format("#%08x", ((ColorDrawable) bg).getColor()) : "");
             if (navLogged.add(what)) L.d("ime nav fill cleared: " + what);
@@ -1031,6 +1036,8 @@ public final class Glass {
             float dp = root.getResources().getDisplayMetrics().density;
             boolean dark = dark(root.getContext());
             applyBody(root, lastPanel, new RectF((Rect) r), dark, dp);
+            View f = imeNavFrame != null ? imeNavFrame.get() : null;
+            if (f != null && f.getBackground() instanceof StripDrawable) f.invalidate();
         } catch (Throwable t) {
             L.e("tint refresh", t);
         }
@@ -2129,6 +2136,72 @@ public final class Glass {
         } catch (Throwable t) {
             L.e("field outline", t);
         }
+    }
+
+    /**
+     * The strip behind the nav buttons, drawn (no system material there): the keyboard glass's tint
+     * over the window blur, and its rim continued down both sides and round the bottom corners. While
+     * AI / Rambler is active the rim takes the same colour and pulse as the glass's AI edge light.
+     */
+    static final class StripDrawable extends Drawable {
+        private final View host;
+        private final boolean dark;
+        private final float dp;
+        private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG), rim = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.Path path = new android.graphics.Path();
+
+        StripDrawable(View host, boolean dark) {
+            this.host = host;
+            this.dark = dark;
+            this.dp = host.getResources().getDisplayMetrics().density;
+            fill.setColor(dark ? 0x3a101217 : 0x55e9ecf2);
+            rim.setStyle(Paint.Style.STROKE);
+            rim.setStrokeCap(Paint.Cap.ROUND);
+        }
+
+        @Override public void draw(Canvas c) {
+            Rect b = getBounds();
+            if (b.isEmpty()) return;
+            float R = Math.min(28 * dp, b.height());
+            // fill: the strip, bottom corners rounded like the screen
+            path.reset();
+            path.moveTo(b.left, b.top);
+            path.lineTo(b.left, b.bottom - R);
+            path.quadTo(b.left, b.bottom, b.left + R, b.bottom);
+            path.lineTo(b.right - R, b.bottom);
+            path.quadTo(b.right, b.bottom, b.right, b.bottom - R);
+            path.lineTo(b.right, b.top);
+            path.close();
+            c.drawPath(path, fill);
+            // rim: down the left, round the bottom, up the right (no top edge: no seam)
+            int ai = HonorGlass.aiEdgeColor;
+            float in = 1.2f * dp;
+            path.reset();
+            path.moveTo(b.left + in, b.top);
+            path.lineTo(b.left + in, b.bottom - R);
+            path.quadTo(b.left + in, b.bottom - in, b.left + R, b.bottom - in);
+            path.lineTo(b.right - R, b.bottom - in);
+            path.quadTo(b.right - in, b.bottom - in, b.right - in, b.bottom - R);
+            path.lineTo(b.right - in, b.top);
+            if (ai != 0) {
+                float th = Math.max(2f, HonorGlass.aiEdgeThickness) * dp * 0.55f;
+                rim.setColor(ai);
+                rim.setAlpha((int) (Color.alpha(ai) * 0.35f));
+                rim.setStrokeWidth(th * 2.2f);                       // soft glow
+                c.drawPath(path, rim);
+                rim.setColor(ai);
+                rim.setStrokeWidth(th);                              // bright core
+                c.drawPath(path, rim);
+            } else {
+                rim.setColor(dark ? 0x40ffffff : 0x66ffffff);        // the glass's own quiet edge light
+                rim.setStrokeWidth(1.2f * dp);
+                c.drawPath(path, rim);
+            }
+        }
+
+        @Override public void setAlpha(int a) {}
+        @Override public void setColorFilter(android.graphics.ColorFilter cf) {}
+        @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
     }
 
     static final class RainbowStroke extends Drawable {
