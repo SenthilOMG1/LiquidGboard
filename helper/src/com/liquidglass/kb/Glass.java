@@ -351,13 +351,54 @@ public final class Glass {
         return r;
     }
 
+    /** A header key much wider than tall that isn't a suggestion: a row of chips, not an icon button. */
+    static boolean wideHeaderKey(View k) {
+        return k.getWidth() > k.getHeight() * 1.4f && !isCandidate(k);
+    }
+
+    private static long headerTickAt;
+    private static String headerShape;
+    private static int headerDumps;
+
+    /** Every ~150 ms while drawing: Gboard swaps header chips in without a layout pass we hear about. */
+    private static void headerTick(View root) {
+        long now = android.os.SystemClock.uptimeMillis();
+        if (now - headerTickAt < 150 || !HonorGlass.available()) return;
+        headerTickAt = now;
+        View hdr = headerView();
+        if (hdr == null || !hdr.isAttachedToWindow() || hdr.getRootView() != root.getRootView()) return;
+        float dp = root.getResources().getDisplayMetrics().density;
+        headerPills(hdr, root.getWidth(), dark(root.getContext()), dp, false);
+        if (headerDumps < 8) {
+            StringBuilder b = new StringBuilder();
+            shapeOf(hdr, b, 0);
+            String s = b.toString();
+            if (!s.equals(headerShape)) {
+                boolean first = headerShape == null;
+                headerShape = s;
+                if (!first) { headerDumps++; L.d("---- header changed ----"); dump(hdr, 0); }
+            }
+        }
+    }
+
+    private static void shapeOf(View v, StringBuilder b, int depth) {
+        if (v.getVisibility() != View.VISIBLE || depth > 8) return;
+        b.append(v.getClass().getSimpleName()).append(v.getWidth() / 20).append(',');
+        if (v instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) v).getChildCount(); i++) shapeOf(((ViewGroup) v).getChildAt(i), b, depth + 1);
+    }
+
     private static void headerPills(View v, int rootW, boolean dark, float dp, boolean insideGlass) {
         if (v.getVisibility() != View.VISIBLE || v.getWidth() == 0 || v.getHeight() == 0) return;
         String cls = v.getClass().getName();
         if (cls.contains("AccessPoint")) return;                 // toolbar icons: glassed elsewhere
         if (cls.endsWith("CardView") || v instanceof android.widget.ImageView) return; // thumbnails clip to their card
         Drawable bg = v.getBackground();
-        if (bg instanceof Probe || bg instanceof KeyDrawable || accentKeys.containsKey(v) || cls.endsWith("SoftKeyView")) {
+        boolean softKey = cls.endsWith("SoftKeyView");
+        boolean chipRow = softKey && wideHeaderKey(v);
+        if (chipRow) {
+            // container of chips: its own paint goes, the chips inside become glass pills
+            if (bg != null && !(bg instanceof Probe)) v.setBackground(null);
+        } else if (bg instanceof Probe && (v.getTag(TAG_CAP) != null || !softKey) || bg instanceof KeyDrawable || accentKeys.containsKey(v) || softKey) {
             // already glass, or a key that styleKey glasses right after this pass: never a second
             // glass inside it (was: circle glass inside the ✨ / mic key's square on the first pass)
             insideGlass = true;
@@ -392,6 +433,41 @@ public final class Glass {
             ViewGroup g = (ViewGroup) v;
             for (int i = 0; i < g.getChildCount(); i++) headerPills(g.getChildAt(i), rootW, dark, dp, insideGlass);
         }
+    }
+
+    private static final java.util.HashMap<Class<?>, Boolean> effectCls = new java.util.HashMap<>();
+
+    /**
+     * A background that animates itself (runs a frame callback, an animator or a RuntimeShader), as
+     * opposed to a skin fill. Gboard's Rambler dot band is one: stripping it as a "skin" killed it.
+     */
+    static boolean isEffect(Drawable d) {
+        if (d == null) return false;
+        if (d instanceof android.graphics.drawable.Animatable) return true;
+        if (d instanceof android.graphics.drawable.DrawableWrapper)
+            return isEffect(((android.graphics.drawable.DrawableWrapper) d).getDrawable()) || effectFields(d.getClass());
+        if (d instanceof android.graphics.drawable.LayerDrawable) {
+            android.graphics.drawable.LayerDrawable l = (android.graphics.drawable.LayerDrawable) d;
+            for (int i = 0; i < l.getNumberOfLayers(); i++) if (isEffect(l.getDrawable(i))) return true;
+            return false;
+        }
+        return effectFields(d.getClass());
+    }
+
+    private static boolean effectFields(Class<?> k0) {
+        Boolean b = effectCls.get(k0);
+        if (b != null) return b;
+        boolean fx = false;
+        try {
+            for (Class<?> k = k0; k != null && !k.getName().startsWith("android.") && !fx; k = k.getSuperclass())
+                for (java.lang.reflect.Field f : k.getDeclaredFields()) {
+                    Class<?> t = f.getType();
+                    if (t == android.view.Choreographer.FrameCallback.class || t == android.graphics.RuntimeShader.class
+                            || android.animation.Animator.class.isAssignableFrom(t)) { fx = true; break; }
+                }
+        } catch (Throwable ignored) {}
+        effectCls.put(k0, fx);
+        return fx;
     }
 
     private static String dn(Drawable d) {
@@ -493,6 +569,9 @@ public final class Glass {
                 if (nw.getNavigationBarColor() != Color.TRANSPARENT) navBar(root);
                 else if (nf != null && nf.getBackground() != null) navBarViews(root);
             }
+        }
+        if (root.getTag(TAG_POPUP_ROOT) == null) {
+            try { headerTick(root); } catch (Throwable t) { L.e("header tick", t); }
         }
         Drawable rb = root.getBackground();
         if (rb != null && !(rb instanceof BodyDrawable) && !(rb instanceof HonorBodyDrawable) && HonorGlass.available()) root.setBackground(null);
@@ -1443,7 +1522,8 @@ public final class Glass {
         boolean panel = keys.size() < 14 || panelShowing;
         if (root.getTag(TAG_POPUP_ROOT) == null) lastPanel = panel;
         if (root.getTag(TAG_POPUP_ROOT) == null) {     // adaptive tint follows the main keyboard only
-            Tint.start(root, panel ? null : sampleKey(root, keys, slab));
+            if (!panel) Tint.start(root, sampleKey(root, keys, slab));
+            else if (!Tint.running()) Tint.start(root, null);    // keep the key's last reading while a panel covers the keys
 
         }
         boolean ai = aiSeen || ramblerShowing() || Mic.listening();
@@ -1913,6 +1993,15 @@ public final class Glass {
                 return;
             }
             candidatePill(k, label, word, dark, dp);
+            return;
+        }
+        if (honor && inHeader(k) && wideHeaderKey(k)) {
+            // a chip row inside a header key (clipboard "Screenshot", proactive chips): no round cap
+            // at one end; each chip inside gets its own glass pill (headerPills)
+            HonorGlass.clear(k);
+            k.setTag(TAG_CAP, null);
+            k.setTag(TAG_CAP_R, null);
+            k.setBackground(new Probe(k, null, 0));
             return;
         }
         if (honor && inHeader(k)) {
@@ -2687,7 +2776,11 @@ public final class Glass {
                 v.getDrawingRect(r);
                 ((ViewGroup) root).offsetDescendantRectToMyCoords(v, r);
                 slab.union(r);
-                if (bg != null) {
+                if (bg != null && isEffect(bg)) {
+                    // Google's own animation (Rambler's dot band is a shader drawable): it stays
+                    if (loggedFills.add("effect " + cls + " " + bg.getClass().getName()))
+                        L.d("kept animated effect: " + cls + " " + v.getWidth() + "x" + v.getHeight() + " bg=" + bg.getClass().getName());
+                } else if (bg != null) {
                     if (loggedFills.add("skin " + cls + " " + bg.getClass().getName()))
                         L.d("skin stripped: " + cls + " id=" + idName(v) + " " + v.getWidth() + "x" + v.getHeight() + " bg=" + bg.getClass().getName());
                     v.setBackground(null);
@@ -2717,7 +2810,12 @@ public final class Glass {
         boolean dark = dark(c);
         float dp = c.getResources().getDisplayMetrics().density;
         String sig = generation + ":" + dark + ":" + v.getWidth() + "x" + v.getHeight();
-        if (sig.equals(styled.get(v))) return;
+        boolean isPicker = v.getClass().getName().contains("Rectangular");
+        if (sig.equals(styled.get(v))) {
+            // Gboard reuses the picker window: its blur is re-asserted on every show
+            if (isPicker && HonorGlass.available()) pickerWindow(v, c, dark);
+            return;
+        }
         styled.put(v, sig);
         if (dumpedRoots.add("popup:" + v.getClass().getName())) {
             L.d("---- popup " + v.getClass().getName() + " ----");
@@ -2743,7 +2841,8 @@ public final class Glass {
         if (bubble == null) stripPopup(v);
         if (HonorGlass.available()) {
             boolean picker = v.getClass().getName().contains("Rectangular"); // long-press accent / alternates picker
-            HonorGlass.window(v, c, dark, lastPanel, picker);
+            if (picker) pickerWindow(v, c, dark);
+            else HonorGlass.window(v, c, dark, lastPanel, false);
             float radius = Math.min(18 * dp, Math.min(target.getWidth(), target.getHeight()) / 2.4f);
             HonorGlass.apply(target, picker ? HonorGlass.Kind.PICKER : HonorGlass.Kind.POPUP, null, radius, dark, 0, 0, -1);
             L.d("popup glass on " + target.getClass().getSimpleName() + " " + target.getWidth() + "x" + target.getHeight());
@@ -2757,6 +2856,57 @@ public final class Glass {
             if (target instanceof ViewGroup) universalHighlights((ViewGroup) target, dark, dp);
             L.d("popup universal glass on " + target.getClass().getSimpleName());
         }
+    }
+
+    private static int pickerLogs;
+
+    /**
+     * The picker floats over the keys in its own window: only a window blur hides them. Its surface
+     * may not exist yet when the popup is styled (the call failed silently and was never retried,
+     * so the keys read straight through): retry for a few frames until it lands.
+     */
+    private static void pickerWindow(final View v, final Context c, final boolean dark) {
+        boolean ok = HonorGlass.window(v, c, dark, lastPanel, true);
+        if (pickerLogs < 8) { pickerLogs++; L.d("picker window blur " + (ok ? "set" : "not ready")); }
+        if (ok) { v.setTag(0x6c6b0024, null); return; }
+        Object n = v.getTag(0x6c6b0024);
+        int tries = n instanceof Integer ? (Integer) n : 0;
+        if (tries >= 8) return;
+        v.setTag(0x6c6b0024, tries + 1);
+        v.postDelayed(new Runnable() { @Override public void run() { if (v.isAttachedToWindow()) pickerWindow(v, c, dark); } }, 24);
+    }
+
+    /**
+     * The picker's selection marker: a solid accent dot (the selected letter is white on it). The
+     * glass lens version came out white under a white letter. Gboard re-sets the marker's own
+     * drawable as you slide, so a pre-draw check puts the dot back before each frame.
+     */
+    static final class AccentDot extends Drawable {
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        AccentDot(int color) { p.setColor(color); }
+        @Override public void draw(Canvas c) {
+            Rect b = getBounds();
+            float r = Math.min(b.width(), b.height()) / 2f;
+            c.drawCircle(b.exactCenterX(), b.exactCenterY(), r, p);
+        }
+        @Override public void setAlpha(int a) { p.setAlpha(a); }
+        @Override public void setColorFilter(android.graphics.ColorFilter cf) { p.setColorFilter(cf); }
+        @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
+    }
+
+    private static void markerDot(final View ch) {
+        final int col = (0xf0 << 24) | (HonorGlass.accent(ch.getContext()) & 0xffffff);
+        if (HonorGlass.available()) HonorGlass.clear(ch);
+        if (!(ch.getBackground() instanceof AccentDot)) ch.setBackground(new AccentDot(col));
+        if (ch.getTag(0x6c6b0025) != null) return;
+        ch.setTag(0x6c6b0025, Boolean.TRUE);
+        ch.getViewTreeObserver().addOnPreDrawListener(new android.view.ViewTreeObserver.OnPreDrawListener() {
+            @Override public boolean onPreDraw() {
+                Drawable b = ch.getBackground();
+                if (b != null && !(b instanceof AccentDot)) ch.setBackground(new AccentDot(col));
+                return true;
+            }
+        });
     }
 
     /** Universal path: the accent picker's selection marker becomes a round glass lens. */
@@ -2789,12 +2939,11 @@ public final class Glass {
             if (ch instanceof TextView || ch instanceof ImageView || ch instanceof ViewGroup && ((ViewGroup) ch).getChildCount() > 0) continue;
             if (ch.getVisibility() != View.VISIBLE || ch.getWidth() == 0) continue;
             if (ch.getBackground() == null && ch.getTag(TAG_DONE + 3) == null) continue;
-            ch.setBackground(null);
+            if (!(ch.getBackground() instanceof AccentDot)) ch.setBackground(null);
             ch.setTag(TAG_DONE + 3, Boolean.TRUE);
             if (!picker) { if (HonorGlass.available()) HonorGlass.clear(ch); continue; }
-            float r = Math.min(ch.getWidth(), ch.getHeight()) / 2f;
-            HonorGlass.apply(ch, HonorGlass.Kind.HIGHLIGHT, null, r, dark, 0, 0, -1);
-            L.d("highlight lens " + ch.getWidth() + "x" + ch.getHeight());
+            markerDot(ch);
+            L.d("picker marker dot " + ch.getWidth() + "x" + ch.getHeight());
         }
     }
 

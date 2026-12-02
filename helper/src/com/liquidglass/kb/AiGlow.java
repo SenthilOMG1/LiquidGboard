@@ -24,14 +24,17 @@ final class AiGlow extends View {
             "uniform float t;\n" +
             "uniform float dp;\n" +
             "uniform float radius;\n" +
+            "uniform float rbot;\n" +
             "uniform float alpha;\n" +
             "half3 hue(float h) {\n" +
             "  return half3(0.5 + 0.5 * cos(6.28318 * (h + float3(0.0, 0.33, 0.67))));\n" +
             "}\n" +
             "half4 main(float2 p) {\n" +
             "  float2 c = size * 0.5;\n" +
-            "  float2 q = abs(p - c) - (c - radius);\n" +
-            "  float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;\n" +
+            // keyboard corners on top, the screen's own corners at the bottom
+            "  float r = p.y < c.y ? radius : rbot;\n" +
+            "  float2 q = abs(p - c) - (c - r);\n" +
+            "  float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;\n" +
             "  float inside = max(0.0, -d);\n" +
             "  float ang = atan(p.y - c.y, p.x - c.x);\n" +
             // a bright rim plus a wide soft bloom inward; breathing + travelling shimmer
@@ -75,28 +78,41 @@ final class AiGlow extends View {
     static void update(View root, Rect slab, boolean aiActive) {
         try {
             if (!(root instanceof FrameLayout)) return;
+            // drawn in the window's decor, not inside the keyboard view: the keyboard view ends above
+            // the nav buttons, so the glow was a closed box round the keys ("a square")
+            View rv = root.getRootView();
+            final FrameLayout host = rv instanceof FrameLayout ? (FrameLayout) rv : (FrameLayout) root;
             if (instance == null) {
                 if (!aiActive || failed || android.os.Build.VERSION.SDK_INT < 33) return;   // RuntimeShader: API 33+
                 Glass.aiDiag(root);
                 instance = new AiGlow(root.getContext());
                 FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1, Gravity.TOP);
-                ((FrameLayout) root).addView(instance, lp);
+                host.addView(instance, lp);
                 L.d("ai glow created");
             }
             AiGlow g = instance;
-            if (g.getParent() != root) { // keyboard view recreated: move the glow over
+            g.kbRoot = new java.lang.ref.WeakReference<>(root);
+            if (g.getParent() != host) { // keyboard view recreated: move the glow over
                 if (g.getParent() instanceof ViewGroup) ((ViewGroup) g.getParent()).removeView(g);
-                ((FrameLayout) root).addView(g, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1, Gravity.TOP));
+                host.addView(g, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1, Gravity.TOP));
             }
             if (slab != null && !slab.isEmpty()) {
+                int top = slab.top, h = slab.height();
+                if (host != root && host.getHeight() > 0) {
+                    int[] a = new int[2], b = new int[2];
+                    root.getLocationInWindow(a);
+                    host.getLocationInWindow(b);
+                    top = slab.top + a[1] - b[1];
+                    h = host.getHeight() - top;      // down to the bottom of the screen
+                }
                 FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) g.getLayoutParams();
-                if (lp.topMargin != slab.top || lp.height != slab.height()) {
-                    lp.topMargin = slab.top;
-                    lp.height = slab.height();
+                if (h > 0 && (lp.topMargin != top || lp.height != h)) {
+                    lp.topMargin = top;
+                    lp.height = h;
                     g.setLayoutParams(lp);
                 }
             }
-            if (root instanceof ViewGroup && ((ViewGroup) root).indexOfChild(g) != ((ViewGroup) root).getChildCount() - 1) g.bringToFront();
+            if (host.indexOfChild(g) != host.getChildCount() - 1) g.bringToFront();
             float want = aiActive ? 1f : 0f;
             if (want != g.target) {
                 g.target = want;
@@ -119,6 +135,23 @@ final class AiGlow extends View {
     }
 
     private float prog;   // linear fade progress; alpha is its eased value
+    private java.lang.ref.WeakReference<View> kbRoot;
+
+    private View kb() {
+        View r = kbRoot != null ? kbRoot.get() : null;
+        return r != null ? r : getParent() instanceof View ? (View) getParent() : null;
+    }
+
+    /** The screen's bottom corner radius (the glow follows the glass down into it). */
+    private float bottomRadius(float dp) {
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 31 && getDisplay() != null) {
+                android.view.RoundedCorner rc = getDisplay().getRoundedCorner(android.view.RoundedCorner.POSITION_BOTTOM_LEFT);
+                if (rc != null && rc.getRadius() > 0) return rc.getRadius();
+            }
+        } catch (Throwable ignored) {}
+        return 28 * dp;
+    }
 
     private void start() {
         if (ticking) return;
@@ -149,7 +182,8 @@ final class AiGlow extends View {
                 ticking = false;
                 if (honor) {
                     HonorGlass.aiEdgeColor = 0;
-                    if (getParent() instanceof View) Glass.refreshBody((View) getParent());
+                    View kr = kb();
+                    if (kr != null) Glass.refreshBody(kr);
                 }
                 invalidate();
                 return;
@@ -175,7 +209,8 @@ final class AiGlow extends View {
         HonorGlass.aiEdgeColor = a <= 2 ? 0 : (a << 24) | rgb;
         HonorGlass.aiEdgeAngle = (t * 70f) % 360f;            // the light travels around the rim
         HonorGlass.aiEdgeThickness = 6f + 3f * (float) Math.sin(t * 2.6f);
-        if (getParent() instanceof View) Glass.refreshBody((View) getParent());
+        View kr = kb();
+        if (kr != null) Glass.refreshBody(kr);
     }
 
     @Override protected void onDraw(Canvas c) {
@@ -186,6 +221,7 @@ final class AiGlow extends View {
         shader.setFloatUniform("t", t);
         shader.setFloatUniform("dp", dp);
         shader.setFloatUniform("radius", 28 * dp);
+        shader.setFloatUniform("rbot", Math.min(bottomRadius(dp), Math.min(getWidth(), getHeight()) / 2f));
         shader.setFloatUniform("alpha", alpha);
         c.drawRect(0, 0, getWidth(), getHeight(), paint);
     }
