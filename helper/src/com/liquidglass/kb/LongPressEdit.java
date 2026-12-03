@@ -210,7 +210,7 @@ final class LongPressEdit {
     }
 
     /** The shortcut bubble: glass circle, the action's icon; selected = solid accent, white icon. */
-    static final class Bubble extends View {
+    static final class Bubble extends FrameLayout {
         private final int action;
         private final Paint ink = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -218,6 +218,8 @@ final class LongPressEdit {
         private final RectF r = new RectF();
         private boolean honor;
         boolean card;
+        /** The selection: a liquid accent lens (its own glass view, under the icon). */
+        private final View lens;
 
         Bubble(Context c, int action) {
             super(c);
@@ -226,6 +228,9 @@ final class LongPressEdit {
             ink.setStrokeCap(Paint.Cap.ROUND);
             ink.setStrokeJoin(Paint.Join.ROUND);
             setElevation(0f);
+            lens = new View(c);
+            lens.setVisibility(INVISIBLE);
+            addView(lens, new FrameLayout.LayoutParams(1, 1, Gravity.CENTER));
             setClickable(false);
             setFocusable(false);
         }
@@ -235,9 +240,31 @@ final class LongPressEdit {
             float rr = card ? Math.min(18 * getResources().getDisplayMetrics().density, d / 2.4f) : d / 2f;
             honor = HonorGlass.available()
                     && HonorGlass.apply(this, HonorGlass.Kind.PICKER, new RectF(0, 0, d, d), rr, dark, 0, 0, -1);
+            int ls = card ? Math.round(d * 0.78f) : d - Math.round(2 * getResources().getDisplayMetrics().density);
+            lens.setLayoutParams(new FrameLayout.LayoutParams(ls, ls, Gravity.CENTER));
+            boolean glassLens = HonorGlass.available()
+                    && HonorGlass.apply(lens, HonorGlass.Kind.SELECT, new RectF(0, 0, ls, ls), ls / 2f, dark, 0, 0, -1);
+            if (!glassLens) {
+                android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
+                g.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+                g.setColor((0x88 << 24) | (HonorGlass.accent(getContext()) & 0xffffff));
+                g.setStroke(Math.max(1, Math.round(getResources().getDisplayMetrics().density)), 0x80ffffff);
+                lens.setBackground(g);
+            }
         }
 
-        @Override protected void onDraw(Canvas c) {
+        @Override public void setSelected(boolean s) {
+            super.setSelected(s);
+            if (lens == null) return;
+            lens.setVisibility(s ? VISIBLE : INVISIBLE);
+            if (s) {
+                lens.setScaleX(0.7f); lens.setScaleY(0.7f);
+                lens.animate().scaleX(1f).scaleY(1f).setDuration(180)
+                        .setInterpolator(new android.view.animation.PathInterpolator(0.34f, 1.56f, 0.64f, 1f)).start();
+            }
+        }
+
+        @Override protected void dispatchDraw(Canvas c) {
             float w = getWidth(), h = getHeight(), dp = getResources().getDisplayMetrics().density;
             boolean dark = Glass.dark(getContext());
             float cx = w / 2f, cy = h / 2f, rad = Math.min(w, h) / 2f;
@@ -246,10 +273,7 @@ final class LongPressEdit {
                 if (card) { float rr = Math.min(18 * dp, rad / 1.2f); r.set(1 * dp, 1 * dp, w - 1 * dp, h - 1 * dp); c.drawRoundRect(r, rr, rr, fill); }
                 else c.drawCircle(cx, cy, rad - 1 * dp, fill);
             }
-            if (isSelected()) {                                      // the picker's own selection dot
-                fill.setColor((HonorGlass.accent(getContext()) & 0x00ffffff) | 0xf0000000);
-                c.drawCircle(cx, cy, card ? rad * 0.78f : rad - 1 * dp, fill);
-            }
+            super.dispatchDraw(c);                                   // the selection lens, under the icon
             int col = isSelected() ? 0xffffffff : dark ? 0xffffffff : 0xff111111;
             ink.setColor(col);
             ink.setStrokeWidth(1.8f * dp);

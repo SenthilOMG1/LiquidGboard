@@ -3092,6 +3092,7 @@ public final class Glass {
 
     private static final int TAG_PREVIEW_SHAPE = 0x6c6b0029;
     private static final int TAG_PICKER_SEEN = 0x6c6b002a;
+    private static final int TAG_MARKER_LENS = 0x6c6b002b;
 
     /**
      * Gboard reuses one preview window and moves the bubble inside it from key to key: the window
@@ -3156,16 +3157,24 @@ public final class Glass {
         @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
     }
 
+    /** The picker's selection marker: an accent-tinted liquid lens (Honor glass); a solid dot only if that fails. */
     private static void markerDot(final View ch) {
         final int col = (0xf0 << 24) | (HonorGlass.accent(ch.getContext()) & 0xffffff);
-        if (HonorGlass.available()) HonorGlass.clear(ch);
-        if (!(ch.getBackground() instanceof AccentDot)) ch.setBackground(new AccentDot(col));
+        boolean lens = HonorGlass.available() && HonorGlass.apply(ch, HonorGlass.Kind.SELECT, null,
+                Math.min(ch.getWidth(), ch.getHeight()) / 2f, dark(ch.getContext()), 0, 0, -1);
+        ch.setTag(TAG_MARKER_LENS, lens);
+        if (lens) ch.setBackground(null);
+        else {
+            if (HonorGlass.available()) HonorGlass.clear(ch);
+            if (!(ch.getBackground() instanceof AccentDot)) ch.setBackground(new AccentDot(col));
+        }
         if (ch.getTag(0x6c6b0025) != null) return;
         ch.setTag(0x6c6b0025, Boolean.TRUE);
         ch.getViewTreeObserver().addOnPreDrawListener(new android.view.ViewTreeObserver.OnPreDrawListener() {
             @Override public boolean onPreDraw() {
                 Drawable b = ch.getBackground();
-                if (b != null && !(b instanceof AccentDot)) ch.setBackground(new AccentDot(col));
+                if (Boolean.TRUE.equals(ch.getTag(TAG_MARKER_LENS))) { if (b != null) ch.setBackground(null); }   // Gboard's solid dot under the lens
+                else if (b != null && !(b instanceof AccentDot)) ch.setBackground(new AccentDot(col));
                 return true;
             }
         });
