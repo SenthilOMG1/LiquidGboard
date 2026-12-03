@@ -56,7 +56,7 @@ final class HonorGlass {
         return available;
     }
 
-    enum Kind { BODY, PANEL, KEY, ACCENT, POPUP, PICKER, HIGHLIGHT, SELECT }
+    enum Kind { BODY, PANEL, KEY, ACCENT, POPUP, PICKER, HIGHLIGHT, SELECT, CHOSEN }
 
     /** @param panel emoji grid / toolbar panel showing: heavier backdrop so nothing reads through */
     static boolean window(View anyView, Context c, boolean dark, boolean panel) {
@@ -260,6 +260,7 @@ final class HonorGlass {
                     tintScale = 0f;
                     break;
                 case HIGHLIGHT:
+                case CHOSEN:
                     blur.setRadius(0f);
                     tintScale = 0f;
                     break;
@@ -309,6 +310,8 @@ final class HonorGlass {
             // selection lens: a dark smoky lens on dark glass, so the white letter on it stays
             // readable even when it magnifies a white app behind
             if (kind == Kind.HIGHLIGHT) maskColor = dark ? 0x58101318 : 0x24000000;
+            // selected tab / emoji category: a dark grey tint on clear glass, no white ring
+            else if (kind == Kind.CHOSEN) maskColor = dark ? 0x8c3c3f47 : 0x6e3c3f47;
             else if (kind == Kind.PICKER) maskColor = dark ? 0xcc1a1d24 : 0xdcf6f7f9; // frosted: nothing behind reads through
             else if (kind == Kind.POPUP) maskColor = dark ? 0xbc101318 : 0xccf4f5f8;  // key preview: no letters read through
             // selection: accent-tinted liquid lens (magnifies what it sits on), not a solid dot
@@ -317,14 +320,15 @@ final class HonorGlass {
             else if (kind == Kind.KEY && dark) maskColor = (Tint.keyLift() << 24) | 0xffffff; // lifted dark key: a step above the slab
             g.setMaskColor(maskColor);
             // the slab refracts gently, keys are lenses, the selection lens magnifies hardest
-            float boost = kind == Kind.BODY || kind == Kind.PANEL ? 0.35f : kind == Kind.HIGHLIGHT || kind == Kind.SELECT ? 2.2f : 1f;
+            float boost = kind == Kind.BODY || kind == Kind.PANEL ? 0.35f : kind == Kind.HIGHLIGHT || kind == Kind.SELECT || kind == Kind.CHOSEN ? 2.2f : 1f;
             g.setRefraction(Math.min(1f, refraction * boost));
             g.setThickness(thickness);
             g.setDepth(depth);
             g.setDispersion(Math.min(1f, dispersion * boost));
             m.setGlassParamEx(g);
 
-            if (suppressEdge) {
+            if (suppressEdge || kind == Kind.CHOSEN) {
+                // CHOSEN: the tint marks the selection; a rim read as a border round it
                 // seamless pieces (the strip under the keyboard): no rim, or it reads as a line
             } else if ((kind == Kind.BODY || kind == Kind.PANEL) && aiEdgeColor != 0) {
                 // Rambler / AI active: Honor's renderer draws a rainbow rim around the glass
