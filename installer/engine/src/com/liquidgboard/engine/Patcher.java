@@ -462,7 +462,17 @@ public final class Patcher {
             s = get(ims);
             Matcher us = methodHeader(s, "onUpdateSelection\\(IIIIII\\)V", null);
             if (us == null) die("onUpdateSelection");
-            put(ims, insertAt(s, us.end(), "\n    invoke-static {p1, p3}, " + H + "->selection(II)V\n"));
+            s = insertAt(s, us.end(), "\n    invoke-static {p1, p3}, " + H + "->selection(II)V\n");
+            // the keyboard always in night mode (dark theme layers under the glass), set before Gboard
+            // reads the configuration to pick its theme
+            String dm = "Lcom/liquidglass/kb/DarkMode;";
+            Matcher oc = methodHeader(s, "onCreate\\(\\)V", null);
+            if (oc != null) s = insertAt(s, oc.end(), "\n    invoke-static/range {p0 .. p0}, " + dm + "->force(Landroid/content/Context;)V\n");
+            else log.line("    (no onCreate on the keyboard service: night mode from config changes only)");
+            Matcher cc = methodHeader(s, "onConfigurationChanged\\(Landroid/content/res/Configuration;\\)V", null);
+            if (cc != null) s = insertAt(s, cc.end(), "\n    invoke-static/range {p0 .. p1}, " + dm + "->force(Landroid/content/Context;Landroid/content/res/Configuration;)V\n");
+            else log.line("    (no onConfigurationChanged on the keyboard service)");
+            put(ims, s);
 
         }
         if (once("flag", owner.get(FP_FLAG))) {

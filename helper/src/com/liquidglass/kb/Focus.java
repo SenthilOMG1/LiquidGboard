@@ -17,8 +17,9 @@ import android.widget.FrameLayout;
 final class Focus {
     private Focus() {}
 
-    private static final int SHADE = 0x73000000;   // ~45 % black at full fade
+    private static final int SHADE = 0x33000000;   // 20 % black at full fade
     private static Shade shade;
+    private static final long FADE_IN = 160, FADE_OUT = 140;
     private static boolean on;
 
     private static java.lang.ref.WeakReference<View> popupRef, keyRef;
@@ -31,12 +32,14 @@ final class Focus {
     /** A long-press popup is showing. Idempotent: Glass calls it every time it sees the picker. */
     static void on(View popup) {
         View kr = keyRef != null ? keyRef.get() : null;
+        View live = Haptics.pressedKey();
+        if (live != null && live != kr) { keyRef = new java.lang.ref.WeakReference<>(live); kr = live; }   // the key held NOW
         if (popup != null && (popupRef == null || popupRef.get() != popup || kr == null || !kr.isShown())) {
             popupRef = new java.lang.ref.WeakReference<>(popup);
             View k = Haptics.pressedKey();
             keyRef = k != null ? new java.lang.ref.WeakReference<>(k) : null;
         }
-        if (on && (shade == null || !shade.isAttachedToWindow())) { on = false; shade = null; }   // window torn down under us
+        if (on && (shade == null || !shade.isAttachedToWindow())) { on = false; shade = null; NavDim.off(0); }   // window torn down under us
         if (on) return;
         try {
             View root = Glass.bodyRoot();
@@ -57,8 +60,19 @@ final class Focus {
             root.getLocationOnScreen(r);
             rv.getLocationOnScreen(o);
             int left = r[0] - o[0] + body.left, top = r[1] - o[1] + body.top;
+            // the shade stops at the nav-button strip: that strip is its own glass layer the shade
+            // can't darken, so it gets the same black itself (NavDim), fading in step
+            int height = body.height();
+            View nav = Glass.navFrame();
+            if (nav != null && nav.isShown() && nav.getRootView() == rv && nav.getHeight() > 0) {
+                int[] n = new int[2];
+                nav.getLocationOnScreen(n);
+                int navTop = n[1] - o[1];
+                if (navTop > top && navTop < top + height) height = navTop - top;
+                else nav = null;                               // not under this keyboard: leave it
+            } else nav = null;
             Shade s = new Shade(root.getContext(), 28 * dp);
-            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(body.width(), body.height(), Gravity.TOP | Gravity.LEFT);
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(body.width(), height, Gravity.TOP | Gravity.LEFT);
             lp.leftMargin = left;
             lp.topMargin = top;
             // under our shortcut bubble if it is already up
@@ -68,11 +82,13 @@ final class Focus {
             }
             ((FrameLayout) rv).addView(s, at, lp);
             s.setAlpha(0f);
-            s.animate().alpha(1f).setDuration(160).start();
+            s.animate().alpha(1f).setDuration(FADE_IN).start();
             shade = s;
             on = true;
+            if (nav != null) NavDim.on(nav, SHADE, FADE_IN);   // only once the shade is really up
             s.postDelayed(WATCH, 60);
         } catch (Throwable t) {
+            NavDim.off(0);
             L.e("focus on", t);
         }
     }
@@ -105,6 +121,7 @@ final class Focus {
 
     static void off() {
         if (shade != null) shade.removeCallbacks(WATCH);
+        NavDim.off(FADE_OUT);
         on = false;
         popupRef = null;
         keyRef = null;
@@ -113,7 +130,7 @@ final class Focus {
         if (s == null) return;
         try {
             s.animate().cancel();
-            s.animate().alpha(0f).setDuration(140).withEndAction(new Runnable() {
+            s.animate().alpha(0f).setDuration(FADE_OUT).withEndAction(new Runnable() {
                 @Override public void run() { if (s.getParent() instanceof ViewGroup) ((ViewGroup) s.getParent()).removeView(s); }
             }).start();
         } catch (Throwable t) {
@@ -125,6 +142,7 @@ final class Focus {
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final float radius;
         private final RectF r = new RectF();
+        private final android.graphics.Path outline = new android.graphics.Path();
 
         Shade(android.content.Context c, float radius) {
             super(c);
@@ -152,9 +170,13 @@ final class Focus {
                     RectF tab = new RectF();
                     View pk = Glass.pickerKey(pop);
                     RectF pn = Glass.pickerPanel(b, tab, pk != null ? pk : keyRef != null ? keyRef.get() : null);
-                    float rr = Math.min(18 * dp, Math.min(pn.width(), pn.height()) / 2.4f);
+                    float rr = Glass.pickerRadius(b, pn);                   // the frost's own corners
                     cut(c, pn.left - at[0], pn.top - at[1], pn.right - at[0], pn.bottom - at[1], rr);
-                    if (!tab.isEmpty()) cut(c, tab.left - at[0], tab.top - at[1], tab.right - at[0], tab.bottom - at[1], Math.min(14 * dp, tab.width() / 3f));
+                    View key = pk != null ? pk : keyRef != null ? keyRef.get() : null;
+                    if (!tab.isEmpty() && key != null) {
+                        float kr = Glass.keyCapScreen(key, tab);           // the held key's own cap, its own corners
+                        cut(c, tab.left - at[0], tab.top - at[1], tab.right - at[0], tab.bottom - at[1], kr);
+                    }
                 }
             }
             RectF lb = LongPressEdit.bubbleRect();
@@ -162,8 +184,11 @@ final class Focus {
                 float rr = LongPressEdit.bubbleRadius();
                 cut(c, lb.left - at[0], lb.top - at[1], lb.right - at[0], lb.bottom - at[1], rr);
             }
+            // rounded top corners like the slab; square bottom where it meets the nav strip's dim
             r.set(0, 0, getWidth(), getHeight());
-            c.drawRoundRect(r, radius, radius, p);
+            outline.reset();
+            outline.addRoundRect(r, new float[]{radius, radius, radius, radius, 0, 0, 0, 0}, android.graphics.Path.Direction.CW);
+            c.drawPath(outline, p);
             c.restoreToCount(saved);
             if (on && isAttachedToWindow()) postInvalidateOnAnimation();       // popups appear / move under the finger
         }

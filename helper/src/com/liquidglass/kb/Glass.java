@@ -822,6 +822,11 @@ public final class Glass {
      * and give the buttons the same colour as the key labels. Cheap: field reads unless changed.
      */
     private static WeakReference<View> imeNavFrame;
+
+    /** The IME's nav-button strip (hide-keyboard chevron), if seen. */
+    static View navFrame() {
+        return imeNavFrame != null ? imeNavFrame.get() : null;
+    }
     private static long navBarAt;
     private static final java.util.HashSet<String> navLogged = new java.util.HashSet<>();
 
@@ -1115,7 +1120,7 @@ public final class Glass {
                 @Override public boolean onPreDraw() {
                     try {
                         View b = bubbleOf(v);
-                        if (b != null && b.getBackground() != null && !(b.getBackground() instanceof KeyDrawable)) { styled.remove(v); stylePopup(v); }
+                        if (b != null && b.getBackground() != null && !ours(b.getBackground())) { styled.remove(v); stylePopup(v); }
                         else stylePopup(v);   // no-op unless the backdrop flipped light/dark (sig check)
                         // the preview letter sits on a lens that shows the app behind: same black /
                         // white rule as the keys (white letter vanished on the lens over white apps)
@@ -1204,13 +1209,28 @@ public final class Glass {
 
     static boolean navStripGlass(View f, boolean dark) {
         float dp = f.getResources().getDisplayMetrics().density;
-        RectF shape = new RectF(0, -4000, f.getWidth(), f.getHeight() + 600);   // no corners of its own: the screen's cut it
+        // its top sits on the keyboard's top with the body's own rounded corners (reaching -4000 left
+        // square grey corners beside the body's round ones); clipped to the strip, no top rim shows
+        RectF shape = new RectF(0, navTop(f), f.getWidth(), f.getHeight() + 600);
         f.setTag(TAG_HOLD + 1, navSig(f, dark));
         return HonorGlass.apply(f, lastPanel ? HonorGlass.Kind.PANEL : HonorGlass.Kind.BODY, shape, 28 * dp, dark, 0, 0, -1);
     }
 
     private static String navSig(View f, boolean dark) {
-        return generation + ":" + dark + ":" + lastPanel + ":" + f.getWidth() + "x" + f.getHeight();
+        return generation + ":" + dark + ":" + lastPanel + ":" + f.getWidth() + "x" + f.getHeight() + ":" + Math.round(navTop(f));
+    }
+
+    /** The keyboard slab's top in the strip's coordinates (far above it when unknown). */
+    private static float navTop(View f) {
+        View root = bodyRoot();
+        if (root == null || root.getRootView() != f.getRootView()) return -4000;
+        Object o = root.getTag(TAG_SIG + 1);
+        if (!(o instanceof Rect) || ((Rect) o).isEmpty()) return -4000;
+        int[] a = new int[2], b = new int[2];
+        root.getLocationInWindow(a);
+        f.getLocationInWindow(b);
+        float top = a[1] + ((Rect) o).top - b[1];
+        return top < 0 ? top : -4000;
     }
 
     static View bodyHost(View root) {
@@ -2003,6 +2023,11 @@ public final class Glass {
                 }
                 killFieldOutline(v);
                 if (!(v.getForeground() instanceof RainbowStroke)) v.setForeground(new RainbowStroke(v, dp));
+                styled.put(v, s2);
+                continue;
+            }
+            if (EmojiSearch.is(v)) {                                 // follows Gboard's width animation
+                EmojiSearch.glass(v, dark);
                 styled.put(v, s2);
                 continue;
             }
@@ -3188,7 +3213,7 @@ public final class Glass {
             if (t instanceof View) {
                 View tv = (View) t;
                 if (HonorGlass.available()) { HonorGlass.clear(tv); HonorGlass.windowOff(v); }
-                if (tv.getBackground() instanceof KeyDrawable) tv.setBackground(null);
+                if (ours(tv.getBackground())) tv.setBackground(null);
                 Object ob = tv.getTag(TAG_POPUP_ORIG_BG);
                 if (ob instanceof Drawable && tv.getBackground() == null) tv.setBackground((Drawable) ob);   // Gboard's own bubble back
                 tv.setTag(TAG_POPUP_ORIG_BG, null);
@@ -3256,7 +3281,7 @@ public final class Glass {
             makeWindowTranslucent(root);
         }
         if (bubble != null) {
-            if (bubble.getBackground() != null && !(bubble.getBackground() instanceof KeyDrawable) && bubble.getTag(TAG_POPUP_ORIG_BG) == null)
+            if (bubble.getBackground() != null && !ours(bubble.getBackground()) && bubble.getTag(TAG_POPUP_ORIG_BG) == null)
                 bubble.setTag(TAG_POPUP_ORIG_BG, bubble.getBackground());   // restored if popup glass is turned off
             bubble.setBackground(null);
         }
@@ -3305,8 +3330,33 @@ public final class Glass {
 
     /** The key this picker show belongs to (captured when it opened), or null. */
     static View pickerKey(View popup) {
+        // the finger is still on the long-pressed key while the picker is up: that key, live. The
+        // tag from the show can be stale on Gboard's reused picker window (a cut-out over the
+        // right-hand column while E was held)
+        View live = Haptics.pressedKey();
+        if (live != null && live.isShown()) return live;
         Object k = popup.getTag(TAG_PICKER_KEY);
         return k instanceof View ? (View) k : null;
+    }
+
+    /** Corner radius of the picker panel in SCREEN pixels: the frost, the blur and the dim's
+     *  cut-out all use it, so their corners sit exactly on each other (Gboard draws the picker scaled). */
+    static float pickerRadius(View target, RectF scaledPanel) {
+        float sc = 1f;
+        for (View x = target; x != null; x = x.getParent() instanceof View ? (View) x.getParent() : null) sc *= x.getScaleX();
+        float dp = target.getResources().getDisplayMetrics().density;
+        return Math.min(18 * dp * sc, Math.min(scaledPanel.width(), scaledPanel.height()) / 2.4f);
+    }
+
+    /** The key's glass cap on screen ({@code out}); returns its corner radius. */
+    static float keyCapScreen(View k, RectF out) {
+        float dp = k.getResources().getDisplayMetrics().density;
+        RectF cap = capRect(k, dp);
+        int[] q = new int[2];
+        k.getLocationOnScreen(q);
+        cap.offset(q[0], q[1]);
+        out.set(cap);
+        return capRadius(k, cap, dp);
     }
 
     private static final int TAG_PICKER_WIN = 0x6c6b0038;
@@ -3349,11 +3399,19 @@ public final class Glass {
         target.getLocationOnScreen(sp);
         RectF scr = pickerPanel(target, null, pickerKey(v));
         RectF local = new RectF((scr.left - sp[0]) / sx, (scr.top - sp[1]) / sy, (scr.right - sp[0]) / sx, (scr.bottom - sp[1]) / sy);
-        String s = Math.round(local.left) + "," + Math.round(local.top) + "," + Math.round(local.right) + "," + Math.round(local.bottom);
-        if (s.equals(v.getTag(TAG_PICKER_SHAPE))) return;          // same shape as this window already wears
+        String s = Math.round(local.left) + "," + Math.round(local.top) + "," + Math.round(local.right) + "," + Math.round(local.bottom) + (dark ? "d" : "l");
+        if (s.equals(v.getTag(TAG_PICKER_SHAPE)) && target.getBackground() instanceof PickerFrost) return;   // already dressed
         v.setTag(TAG_PICKER_SHAPE, s);
         float radius = Math.min(18 * dp, Math.min(local.width(), local.height()) / 2.4f);
-        HonorGlass.apply(target, HonorGlass.Kind.PICKER, local, radius, dark, 0, 0, -1);
+        if (!HonorGlass.apply(target, HonorGlass.Kind.PICKER, local, radius, dark, 0, 0, -1)) return;
+        // 70 % frost on the glass: the picker is the keyboard's own sub-window, so the system blur
+        // behind it only reaches the app, never the keys under it (the number row read through sharp)
+        target.setBackground(new PickerFrost(local, radius, dark ? 0xb31a1d24 : 0xb3f6f7f9));
+    }
+
+    /** A background we put there ourselves (never stripped or saved as Gboard's). */
+    private static boolean ours(Drawable d) {
+        return d instanceof KeyDrawable || d instanceof PickerFrost;
     }
 
     private static boolean isInside(View child, View ancestor) {
@@ -3421,7 +3479,7 @@ public final class Glass {
         float kTop = q[1], kL = q[0], kR = q[0] + k.getWidth();
         if (!fromCells && (kTop < t.top + 24 * dp || kTop >= t.bottom - 4 * dp || kR <= t.left || kL >= t.right)) return t;
         if (fromCells) {
-            if (tab != null && kTop >= t.bottom - 4 * dp) tab.set(kL, Math.max(t.bottom - 2 * dp, p[1]), kR, Math.max(kTop + k.getHeight(), t.bottom));
+            if (tab != null && kTop >= t.bottom - 4 * dp) keyCapScreen(k, tab);
             return t;
         }
         if (tab != null) tab.set(Math.max(kL, t.left), kTop, Math.min(kR, t.right), t.bottom);
@@ -3475,7 +3533,7 @@ public final class Glass {
         target.getLocationOnScreen(sp);
         target.getLocationInWindow(wp);
         panel.offset(wp[0] - sp[0], wp[1] - sp[1]);                // screen -> window
-        radius = Math.min(18 * dp, Math.min(panel.width(), panel.height()) / 2.4f);
+        radius = pickerRadius(target, panel);
         boolean ok = HonorGlass.window(v, c, dark, lastPanel, true, panel, radius);
         if (pickerLogs < 8) { pickerLogs++; L.d("picker window blur " + (ok ? "set" : "not ready")); }
         if (ok) { v.setTag(0x6c6b0024, null); return; }
@@ -3606,7 +3664,7 @@ public final class Glass {
 
     private static void stripPopup(View v) {
         Drawable bg = v.getBackground();
-        if (bg != null && !(bg instanceof KeyDrawable)) v.setBackground(null);
+        if (bg != null && !ours(bg)) v.setBackground(null);
         if (v instanceof ViewGroup) {
             ViewGroup g = (ViewGroup) v;
             for (int i = 0; i < g.getChildCount(); i++) {

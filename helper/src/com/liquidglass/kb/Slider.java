@@ -132,6 +132,6 @@ final class Slider {
         float sw = w * (1f + 0.55f * speed);
         float sh = h * (1f - 0.12f * speed);
         RectF r = new RectF(cx - sw / 2f, cy - sh / 2f, cx + sw / 2f, cy + sh / 2f);
-        HonorGlass.apply(track, HonorGlass.Kind.HIGHLIGHT, r, sh / 2f, Glass.dark(track.getContext()), 0, 0, -1);
+        HonorGlass.apply(track, HonorGlass.Kind.CHOSEN, r, sh / 2f, Glass.dark(track.getContext()), 0, 0, -1);   // dark grey tint, no ring
     }
 }
