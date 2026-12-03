@@ -3064,10 +3064,13 @@ public final class Glass {
                 Object seen = v.getTag(TAG_PICKER_SEEN);
                 if (!(seen instanceof Long) || now - (Long) seen > 250) {
                     v.setTag(TAG_PICKER_KEY, Haptics.pressedKey());   // this show's key (the finger then slides)
-                    pickerWindow(v, c, dark);
+                    v.setTag(TAG_PICKER_WIN, null);
                     pickerMaterial(v, dark, dp);
                 }
                 v.setTag(TAG_PICKER_SEEN, now);
+                // Gboard pops the picker in with a scale animation: the window blur's shape (window
+                // coordinates) follows it until it settles, or it froze offset and too small
+                pickerWindowIfMoved(v, c, dark);
             } else if (HonorGlass.available()) reshapePreview(v, c, dark, dp);
             if (isPicker) { if (v.isShown()) Focus.on(v); LongPressEdit.onPicker(v); } else LongPressEdit.onPreview(v);
             return;
@@ -3111,7 +3114,7 @@ public final class Glass {
             // the popup window's own glass takes the bubble's exact shape: unshaped, it drew a
             // second, bigger box with its own rim round the bubble (the "double" preview)
             v.setTag(0x6c6b0026, target);
-            if (picker) { pickerWindow(v, c, dark); if (v.isShown()) Focus.on(v); LongPressEdit.onPicker(v); }
+            if (picker) { v.setTag(TAG_PICKER_WIN, null); pickerWindowIfMoved(v, c, dark); if (v.isShown()) Focus.on(v); LongPressEdit.onPicker(v); }
             else {
                 if (previewVisible(target)) {
                     RectF shape = bubbleShape(target);
@@ -3156,6 +3159,19 @@ public final class Glass {
         return k instanceof View ? (View) k : null;
     }
 
+    private static final int TAG_PICKER_WIN = 0x6c6b0030;
+
+    private static void pickerWindowIfMoved(View v, Context c, boolean dark) {
+        Object tg = v.getTag(0x6c6b0026);
+        View target = tg instanceof View ? (View) tg : v;
+        if (target.getWidth() == 0) return;
+        RectF panel = pickerPanel(target, null, pickerKey(v));
+        String s = Math.round(panel.left) + "," + Math.round(panel.top) + "," + Math.round(panel.right) + "," + Math.round(panel.bottom);
+        if (s.equals(v.getTag(TAG_PICKER_WIN))) return;
+        v.setTag(TAG_PICKER_WIN, s);
+        pickerWindow(v, c, dark);
+    }
+
     /** The picker's view glass on the accents panel only (not the key tab its view also spans). */
     private static void pickerMaterial(View v, boolean dark, float dp) {
         Object tg = v.getTag(0x6c6b0026);
@@ -3163,12 +3179,17 @@ public final class Glass {
         if (target.getWidth() == 0) return;
         int[] sp = new int[2];
         target.getLocationOnScreen(sp);
-        RectF local = pickerPanel(target, null, pickerKey(v));
-        local.offset(-sp[0], -sp[1]);
-        String s = local.toShortString();
+        RectF scr = pickerPanel(target, null, pickerKey(v));
+        // screen -> view-local, undoing any scale the pop-in animation still has
+        float sx = 1f, sy = 1f;
+        for (View x = target; x != null; x = x.getParent() instanceof View ? (View) x.getParent() : null) { sx *= x.getScaleX(); sy *= x.getScaleY(); }
+        float cutLocal = (scr.bottom - sp[1]) / (sy == 0 ? 1f : sy);
+        RectF local = cutLocal >= target.getHeight() - 2 ? null : new RectF(0, 0, target.getWidth(), cutLocal);
+        String s = local == null ? "full" : local.toShortString();
         if (s.equals(v.getTag(TAG_PICKER_SHAPE))) return;      // same shape as this window already wears
         v.setTag(TAG_PICKER_SHAPE, s);
-        float radius = Math.min(18 * dp, Math.min(local.width(), local.height()) / 2.4f);
+        float h = local == null ? target.getHeight() : local.height();
+        float radius = Math.min(18 * dp, Math.min(target.getWidth(), h) / 2.4f);
         HonorGlass.apply(target, HonorGlass.Kind.PICKER, local, radius, dark, 0, 0, -1);
     }
 
