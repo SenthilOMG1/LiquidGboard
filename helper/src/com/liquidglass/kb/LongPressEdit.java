@@ -49,7 +49,7 @@ final class LongPressEdit {
                 reset();
                 if (!Prefs.b(r.getContext(), Prefs.LONG_EDIT)) return false;
                 View k = Haptics.keyAt(r, ev.getX(), ev.getY());
-                int ac = k != null ? Shortcuts.letterAction(k, true) : 0;
+                int ac = k != null && !Glass.isCandidate(k) ? Shortcuts.letterAction(k, true) : 0;
                 if (ac == 0) return false;
                 root = r; key = k; act = ac;
                 int[] p = new int[2];
@@ -121,11 +121,17 @@ final class LongPressEdit {
             Object tg = v.getTag(0x6c6b0026);
             View b = tg instanceof View ? (View) tg : v;
             if (b.getWidth() == 0 || !b.isShown()) return;
-            int[] p = new int[2];
+            int[] p = new int[2], kp = new int[2];
             b.getLocationOnScreen(p);
             RectF r = new RectF(p[0], p[1], p[0] + b.getWidth(), p[1] + b.getHeight());
             if (r.equals(picker)) return;
+            // a picker still up from the previous key is not ours
+            key.getLocationOnScreen(kp);
+            float kc = kp[0] + key.getWidth() / 2f, kw = key.getWidth();
+            if (kc < r.left - kw || kc > r.right + kw || r.top > keyBottom) return;
+            boolean wasCard = picker.isEmpty();
             picker.set(r);
+            if (shown && wasCard && selected) { selected = false; bubble.setSelected(false); }
             if (shown) place(); else { root.removeCallbacks(SHOW); show(); }
         } catch (Throwable t) {
             L.e("long edit picker", t);
@@ -182,9 +188,10 @@ final class LongPressEdit {
                               : sx >= hit.left - 4 * dp && sx > picker.right - 10 * dp;
             return x && sy > picker.top - 40 * dp && sy < keyBottom + (keyBottom - keyTop);
         }
-        // no picker: a one-item popup above the key, chosen unless the finger wanders well away
+        // no picker: the card sits above the key; chosen only once the finger slides up past the
+        // key's top edge onto it (a slow tap / resting finger must still type the letter)
         float kh = keyBottom - keyTop;
-        return Math.abs(sx - hit.centerX()) < Math.max(hit.width(), kh) * 1.2f && sy < keyBottom + kh * 0.8f && sy > hit.top - kh;
+        return sy < keyTop - kh * 0.15f && sy > hit.top - kh && Math.abs(sx - hit.centerX()) < Math.max(hit.width(), kh);
     }
 
     private static void show() {
@@ -197,8 +204,8 @@ final class LongPressEdit {
         shown = true;
         Focus.on();
         place();
-        selected = picker.isEmpty();                 // alone above the key: chosen already, like a single alternate
-        bubble.setSelected(selected);
+        selected = false;                            // never chosen by a resting finger: slide onto it
+        bubble.setSelected(false);
         bubble.setAlpha(0f);
         bubble.setScaleX(0.6f);
         bubble.setScaleY(0.6f);

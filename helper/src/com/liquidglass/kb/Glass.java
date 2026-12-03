@@ -3035,20 +3035,38 @@ public final class Glass {
     private static void stylePopup(View v) {
         if (v.getWidth() == 0) return;
         Context c = v.getContext();
-        if (!Prefs.b(c, Prefs.GLASS_ON) || !Prefs.b(c, Prefs.POPUP_GLASS)) return;
+        if (!Prefs.b(c, Prefs.GLASS_ON) || !Prefs.b(c, Prefs.POPUP_GLASS)) {
+            Object t = v.getTag(0x6c6b0026);
+            if (t instanceof View && HonorGlass.available()) {
+                HonorGlass.clear((View) t);
+                HonorGlass.windowOff(v);
+            }
+            v.setTag(0x6c6b0026, null);
+            v.setTag(TAG_PREVIEW_SHAPE, null);
+            styled.remove(v);
+            return;
+        }
         // popups wear the keyboard's own clear glass (smoky tint, white letters) whatever is
         // behind: the light recipe over bright apps came out milky, not liquid
         boolean dark = dark(c);
         float dp = c.getResources().getDisplayMetrics().density;
         String sig = generation + ":" + dark + ":" + v.getWidth() + "x" + v.getHeight();
         boolean isPicker = v.getClass().getName().contains("Rectangular");
+        Object curT = v.getTag(0x6c6b0026);
+        if (sig.equals(styled.get(v)) && curT instanceof View && !String.valueOf(((View) curT).getWidth() + "x" + ((View) curT).getHeight()).equals(v.getTag(TAG_TARGET_SIZE))) {
+            styled.remove(v);                       // the bubble was resized (or laid out late): reshape everything
+        }
         if (sig.equals(styled.get(v))) {
             // Gboard reuses the picker window: its blur is re-asserted on every show
             if (isPicker && HonorGlass.available()) {
                 // once per show (a frame after a gap), not on every frame it is up
                 long now = android.os.SystemClock.uptimeMillis();
                 Object seen = v.getTag(TAG_PICKER_SEEN);
-                if (!(seen instanceof Long) || now - (Long) seen > 250) pickerWindow(v, c, dark);
+                if (!(seen instanceof Long) || now - (Long) seen > 250) {
+                    v.setTag(TAG_PICKER_KEY, Haptics.pressedKey());   // this show's key (the finger then slides)
+                    pickerWindow(v, c, dark);
+                    pickerMaterial(v, dark, dp);
+                }
                 v.setTag(TAG_PICKER_SEEN, now);
             } else if (HonorGlass.available()) reshapePreview(v, c, dark, dp);
             if (isPicker) { if (v.isShown()) Focus.on(v); LongPressEdit.onPicker(v); } else LongPressEdit.onPreview(v);
@@ -3061,7 +3079,14 @@ public final class Glass {
         }
         // The visible bubble is the largest child carrying Gboard's frame drawable; the outer
         // view is padded for the shadow. Glass the bubble only.
-        View bubble = bubbleOf(v);
+        // the bubble found at the first style: its frame drawable is stripped then, so bubbleOf()
+        // can't find it again and a restyle (theme / lift flip) glassed the whole padded window
+        // round it: the "double" preview and the oversized picker box
+        View bubble = null;
+        Object prevT = v.getTag(0x6c6b0026);
+        if (prevT instanceof View && prevT != v && isInside((View) prevT, v) && ((View) prevT).getWidth() > 0) bubble = (View) prevT;
+        if (bubble == null) bubble = bubbleOf(v);
+        if (prevT instanceof View && prevT != bubble && HonorGlass.available()) HonorGlass.clear((View) prevT);
         int screenArea = c.getResources().getDisplayMetrics().widthPixels * c.getResources().getDisplayMetrics().heightPixels;
         if (bubble == null && v.getWidth() * v.getHeight() > screenArea * 0.4f) {
             // full-screen overlay (toolbar tile drag): glass only the item being dragged
@@ -3078,6 +3103,8 @@ public final class Glass {
         View target = bubble != null ? bubble : v;
         if (bubble == null) stripPopup(v);
         v.setTag(0x6c6b0026, target);                 // the visible bubble (long-press editing anchors to it too)
+        v.setTag(TAG_TARGET_SIZE, target.getWidth() + "x" + target.getHeight());
+        if (isPicker) { v.setTag(TAG_PICKER_KEY, Haptics.pressedKey()); v.setTag(TAG_PICKER_SEEN, android.os.SystemClock.uptimeMillis()); }
         if (HonorGlass.available()) {
             boolean picker = v.getClass().getName().contains("Rectangular"); // long-press accent / alternates picker
             float radius = Math.min(18 * dp, Math.min(target.getWidth(), target.getHeight()) / 2.4f);
@@ -3086,20 +3113,19 @@ public final class Glass {
             v.setTag(0x6c6b0026, target);
             if (picker) { pickerWindow(v, c, dark); if (v.isShown()) Focus.on(v); LongPressEdit.onPicker(v); }
             else {
-                RectF shape = bubbleShape(target);
-                if (HonorGlass.window(v, c, dark, lastPanel, false, shape, radius)) v.setTag(TAG_PREVIEW_SHAPE, shape);
+                if (previewVisible(target)) {
+                    RectF shape = bubbleShape(target);
+                    if (HonorGlass.window(v, c, dark, lastPanel, false, shape, radius)) v.setTag(TAG_PREVIEW_SHAPE, shape);
+                    v.setTag(TAG_WIN_OFF, null);
+                } else {
+                    HonorGlass.windowOff(v);                // restyled while hidden (theme / lift change): no ghost
+                    v.setTag(TAG_WIN_OFF, Boolean.TRUE);
+                    v.setTag(TAG_PREVIEW_SHAPE, null);
+                }
                 LongPressEdit.onPreview(v);
             }
-            RectF local = null;
-            if (picker) {
-                // the accents panel only, not the key tab Gboard's view also spans
-                int[] sp = new int[2];
-                target.getLocationOnScreen(sp);
-                local = pickerPanel(target, null);
-                local.offset(-sp[0], -sp[1]);
-                radius = Math.min(18 * dp, Math.min(local.width(), local.height()) / 2.4f);
-            }
-            HonorGlass.apply(target, picker ? HonorGlass.Kind.PICKER : HonorGlass.Kind.POPUP, local, radius, dark, 0, 0, -1);
+            if (picker) pickerMaterial(v, dark, dp);
+            else HonorGlass.apply(target, HonorGlass.Kind.POPUP, null, radius, dark, 0, 0, -1);
             L.d("popup glass on " + target.getClass().getSimpleName() + " " + target.getWidth() + "x" + target.getHeight());
             if (target instanceof ViewGroup) glassHighlights((ViewGroup) target, dark, dp, picker);
         } else {
@@ -3119,6 +3145,48 @@ public final class Glass {
     private static final int TAG_PREVIEW_SHAPE = 0x6c6b0029;
     private static final int TAG_PICKER_SEEN = 0x6c6b002a;
     private static final int TAG_MARKER_LENS = 0x6c6b002b;
+    private static final int TAG_WIN_OFF = 0x6c6b002c;
+    private static final int TAG_PICKER_KEY = 0x6c6b002d;
+    private static final int TAG_TARGET_SIZE = 0x6c6b002e;
+    private static final int TAG_PICKER_SHAPE = 0x6c6b002f;
+
+    /** The key this picker show belongs to (captured when it opened), or null. */
+    static View pickerKey(View popup) {
+        Object k = popup.getTag(TAG_PICKER_KEY);
+        return k instanceof View ? (View) k : null;
+    }
+
+    /** The picker's view glass on the accents panel only (not the key tab its view also spans). */
+    private static void pickerMaterial(View v, boolean dark, float dp) {
+        Object tg = v.getTag(0x6c6b0026);
+        View target = tg instanceof View ? (View) tg : v;
+        if (target.getWidth() == 0) return;
+        int[] sp = new int[2];
+        target.getLocationOnScreen(sp);
+        RectF local = pickerPanel(target, null, pickerKey(v));
+        local.offset(-sp[0], -sp[1]);
+        String s = local.toShortString();
+        if (s.equals(v.getTag(TAG_PICKER_SHAPE))) return;      // same shape as this window already wears
+        v.setTag(TAG_PICKER_SHAPE, s);
+        float radius = Math.min(18 * dp, Math.min(local.width(), local.height()) / 2.4f);
+        HonorGlass.apply(target, HonorGlass.Kind.PICKER, local, radius, dark, 0, 0, -1);
+    }
+
+    private static boolean isInside(View child, View ancestor) {
+        for (View x = child; x != null; x = x.getParent() instanceof View ? (View) x.getParent() : null) if (x == ancestor) return true;
+        return false;
+    }
+
+    /** The preview bubble is really on screen (shown, not fading out, not shrunk away). */
+    private static boolean previewVisible(View target) {
+        if (!target.isShown()) return false;
+        float a = 1f, s = 1f;
+        for (View x = target; x != null; x = x.getParent() instanceof View ? (View) x.getParent() : null) {
+            a *= x.getAlpha();
+            s *= Math.min(Math.abs(x.getScaleX()), Math.abs(x.getScaleY()));
+        }
+        return a > 0.55f && s > 0.5f;
+    }
 
     /**
      * Gboard reuses one preview window and moves the bubble inside it from key to key: the window
@@ -3130,6 +3198,18 @@ public final class Glass {
         if (!(tg instanceof View)) return;
         View target = (View) tg;
         if (target.getWidth() == 0 || target.getHeight() == 0 || !target.isAttachedToWindow()) return;
+        // Gboard fades previews out (a pool of preview windows): the window blur ignores alpha
+        // and stayed behind as a second, empty glass square. Off while the bubble is fading/hidden.
+        if (!previewVisible(target)) {
+            if (!Boolean.TRUE.equals(v.getTag(TAG_WIN_OFF))) {
+                HonorGlass.windowOff(v);
+                v.setTag(TAG_WIN_OFF, Boolean.TRUE);
+                v.setTag(TAG_PREVIEW_SHAPE, null);
+            }
+            return;
+        }
+        v.setTag(TAG_WIN_OFF, null);
+        if ((target.getScaleX() != 1f || target.getScaleY() != 1f) && v.getTag(TAG_PREVIEW_SHAPE) != null) return;   // mid pop-in
         RectF shape = bubbleShape(target);
         Object had = v.getTag(TAG_PREVIEW_SHAPE);
         if (had instanceof RectF && Math.abs(((RectF) had).left - shape.left) < 1f && Math.abs(((RectF) had).top - shape.top) < 1f
@@ -3181,7 +3261,7 @@ public final class Glass {
         View target = tg instanceof View ? (View) tg : v;
         float dp = v.getResources().getDisplayMetrics().density;
         float radius = Math.min(18 * dp, Math.min(target.getWidth(), target.getHeight()) / 2.4f);
-        RectF panel = pickerPanel(target, null);
+        RectF panel = pickerPanel(target, null, pickerKey(v));
         int[] sp = new int[2], wp = new int[2];
         target.getLocationOnScreen(sp);
         target.getLocationInWindow(wp);
