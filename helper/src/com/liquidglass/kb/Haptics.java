@@ -198,10 +198,12 @@ public final class Haptics {
     // ---- swipe down on the suggestion bar: dismiss the keyboard
     private static boolean swipeArmed;
     private static float swipeX, swipeY;
+    private static long swipeAt;
 
     private static void dismissStart(View root, float x, float y) {
         swipeArmed = false;
         if (!Prefs.b(root.getContext(), Prefs.SWIPE_DISMISS)) return;
+        if (Glass.toolbarEditing()) return;      // rearranging tools: dragging one down must not close the keyboard
         View hdr = Glass.headerView();
         if (hdr == null || !hdr.isShown() || !(root instanceof android.view.ViewGroup)) return;
         android.graphics.Rect r = new android.graphics.Rect();
@@ -211,11 +213,14 @@ public final class Haptics {
         swipeArmed = true;
         swipeX = x;
         swipeY = y;
+        swipeAt = android.os.SystemClock.uptimeMillis();
     }
 
     private static void dismissMove(View root, float x, float y) {
         float dp = root.getResources().getDisplayMetrics().density;
         float dy = y - swipeY, dx = Math.abs(x - swipeX);
+        // a dismiss is a quick flick; a press held first is a long-press / drag (moving a toolbar item)
+        if (dy < 12 * dp && android.os.SystemClock.uptimeMillis() - swipeAt > 300) { swipeArmed = false; return; }
         if (dy > 48 * dp && dx < dy * 0.6f) {
             swipeArmed = false;
             android.inputmethodservice.InputMethodService ims = Glass.ims(root.getContext());

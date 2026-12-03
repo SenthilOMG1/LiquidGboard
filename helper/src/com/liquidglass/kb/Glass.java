@@ -1531,6 +1531,11 @@ public final class Glass {
 
     private static final WeakHashMap<View, String> styled = new WeakHashMap<>();
     private static boolean panelShowing, aiSeen;
+
+    /** Gboard's toolbar customise panel is open (tools are being rearranged by dragging). */
+    static boolean toolbarEditing() {
+        return panelShowing;
+    }
     private static int treeSig;
     private static final ArrayList<WeakReference<View>> tabs = new ArrayList<>();
     private static final ArrayList<View> pills = new ArrayList<>();
