@@ -3029,8 +3029,13 @@ public final class Glass {
         boolean isPicker = v.getClass().getName().contains("Rectangular");
         if (sig.equals(styled.get(v))) {
             // Gboard reuses the picker window: its blur is re-asserted on every show
-            if (isPicker && HonorGlass.available()) pickerWindow(v, c, dark);
-            else if (HonorGlass.available()) reshapePreview(v, c, dark, dp);
+            if (isPicker && HonorGlass.available()) {
+                // once per show (a frame after a gap), not on every frame it is up
+                long now = android.os.SystemClock.uptimeMillis();
+                Object seen = v.getTag(TAG_PICKER_SEEN);
+                if (!(seen instanceof Long) || now - (Long) seen > 250) pickerWindow(v, c, dark);
+                v.setTag(TAG_PICKER_SEEN, now);
+            } else if (HonorGlass.available()) reshapePreview(v, c, dark, dp);
             if (isPicker) LongPressEdit.onPicker(v);
             return;
         }
@@ -3086,6 +3091,7 @@ public final class Glass {
     private static int pickerLogs;
 
     private static final int TAG_PREVIEW_SHAPE = 0x6c6b0029;
+    private static final int TAG_PICKER_SEEN = 0x6c6b002a;
 
     /**
      * Gboard reuses one preview window and moves the bubble inside it from key to key: the window
