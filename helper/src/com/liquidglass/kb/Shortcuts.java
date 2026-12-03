@@ -1,139 +1,64 @@
 package com.liquidglass.kb;
 
+import android.content.Context;
 import android.inputmethodservice.InputMethodService;
 import android.os.SystemClock;
 import android.view.KeyEvent;
-import android.view.MotionEvent;
 import android.view.View;
 import android.view.inputmethod.InputConnection;
 import android.widget.TextView;
 
 /**
- * Editing shortcuts: press the language (globe) key and slide onto A, Z, X, C or V, then let go:
- * select all, undo, cut, copy, paste. Once the finger leaves the globe key Gboard gets a cancel, so
- * it neither switches language nor types a letter; a plain tap on the globe key is untouched.
+ * Editing actions and the letter -> action mapping used by long-press editing ({@link LongPressEdit}).
+ * The mapping is user-editable (Settings › Long-press editing), stored as "a=1,z=2,...".
+ * (The old "hold the globe key and slide" gesture was removed: long-press is the one way now.)
  */
 final class Shortcuts {
     private Shortcuts() {}
 
-    private static boolean tracking, armed, injecting;
-    private static View start, target;
-    private static float sx, sy;
+    static final int SELECT_ALL = 1, UNDO = 2, CUT = 3, COPY = 4, PASTE = 5, REDO = 6;
+    /** Index = action id. */
+    static final String[] NAMES = {"None", "Select all", "Undo", "Cut", "Copy", "Paste", "Redo"};
+    static final String DEFAULT_MAP = "a=1,c=4,x=3,v=5,z=2,y=6";
 
-    /** Called for every touch on the keyboard view before Gboard sees it. true = consumed. */
-    static boolean onTouch(View root, MotionEvent ev) {
-        if (injecting) return false;
-        int a = ev.getActionMasked();
-        try {
-            if (a == MotionEvent.ACTION_DOWN) {
-                reset();
-                if (!Prefs.b(root.getContext(), Prefs.EDIT_SHORTCUTS)) return false;
-                View k = Haptics.keyAt(root, ev.getX(), ev.getY());
-                if (k != null && isGlobe(k)) { tracking = true; start = k; sx = ev.getX(); sy = ev.getY(); }
-                return false;
-            }
-            if (!tracking) return false;
-            if (a == MotionEvent.ACTION_POINTER_DOWN || a == MotionEvent.ACTION_POINTER_UP) {
-                if (armed) { cancelTarget(); return true; }        // Gboard already got its CANCEL: keep the gesture ours to the end
-                reset();
-                return false;
-            }
-            float dp = root.getResources().getDisplayMetrics().density;
-            if (a == MotionEvent.ACTION_MOVE) {
-                if (!armed) {
-                    if (Math.hypot(ev.getX() - sx, ev.getY() - sy) < 28 * dp || inside(root, start, ev.getX(), ev.getY())) return false;
-                    armed = true;
-                    // Gboard lets go of the globe key: no language switch, no letter typed
-                    MotionEvent c = MotionEvent.obtain(ev);
-                    c.setAction(MotionEvent.ACTION_CANCEL);
-                    injecting = true;
-                    try { root.dispatchTouchEvent(c); } finally { injecting = false; c.recycle(); }
-                }
-                View k = Haptics.keyAt(root, ev.getX(), ev.getY());
-                View t = k != null && action(k) != 0 ? k : null;
-                if (t != null && t == target) Goo.move(root, t, ev.getX(), ev.getY());   // the press follows the finger
-                if (t != target) {
-                    cancelTarget();
-                    target = t;
-                    if (t != null) {
-                        Goo.down(root, t, ev.getX(), ev.getY());            // the target key presses in, liquid
-                        Haptics.fx(root.getContext(), "camera.click_up", true);
-                    }
-                }
-                return true;
-            }
-            if (a == MotionEvent.ACTION_UP) {
-                if (!armed) { reset(); return false; }
-                View k = Haptics.keyAt(root, ev.getX(), ev.getY());
-                int act = k != null ? action(k) : 0;
-                cancelTarget();
-                if (act != 0) perform(root, act);
-                reset();
-                return true;
-            }
-            if (a == MotionEvent.ACTION_CANCEL) {
-                boolean was = armed;
-                cancelTarget();
-                reset();
-                return was;
-            }
-            return armed;
-        } catch (Throwable t) {
-            L.e("shortcuts", t);
-            reset();
-            return false;
-        }
-    }
-
-    /** The shortcut's target key is being held (Goo's watchdog must not release it). */
+    /** A key held by a shortcut gesture (Goo's watchdog must not release it). None any more. */
     static boolean holds(View k) {
-        return k != null && k == target;
+        return false;
     }
 
-    private static void cancelTarget() {
-        if (target != null) { try { Goo.up(target); } catch (Throwable ignored) {} }
-        target = null;
+    /** Letter -> action, in the user's order. */
+    static java.util.LinkedHashMap<Character, Integer> map(Context c) {
+        java.util.LinkedHashMap<Character, Integer> m = new java.util.LinkedHashMap<>();
+        String s = Prefs.s(c, Prefs.LONG_EDIT_MAP, DEFAULT_MAP);
+        for (String part : s.split(",")) {
+            int eq = part.indexOf('=');
+            if (eq != 1) continue;
+            char ch = Character.toLowerCase(part.charAt(0));
+            try {
+                int a = Integer.parseInt(part.substring(2).trim());
+                if (a > 0 && a < NAMES.length && Character.isLetter(ch)) m.put(ch, a);
+            } catch (NumberFormatException ignored) {}
+        }
+        return m;
     }
 
-    private static void reset() {
-        cancelTarget();                                      // never leave a key pressed
-        tracking = false;
-        armed = false;
-        start = null;
-        target = null;
+    static String encode(java.util.Map<Character, Integer> m) {
+        StringBuilder b = new StringBuilder();
+        for (java.util.Map.Entry<Character, Integer> e : m.entrySet()) {
+            if (b.length() > 0) b.append(',');
+            b.append(e.getKey()).append('=').append(e.getValue());
+        }
+        return b.toString();
     }
 
-    private static boolean inside(View root, View k, float x, float y) {
-        if (k == null) return false;
-        int[] r = new int[2], kk = new int[2];
-        root.getLocationInWindow(r);
-        k.getLocationInWindow(kk);
-        float lx = x + r[0] - kk[0], ly = y + r[1] - kk[1];
-        return lx >= 0 && ly >= 0 && lx < k.getWidth() && ly < k.getHeight();
-    }
-
-    /** The language switch key (globe). */
-    private static boolean isGlobe(View k) {
-        String id = "";
-        try { if (k.getId() != View.NO_ID) id = k.getResources().getResourceEntryName(k.getId()).toLowerCase(java.util.Locale.ROOT); } catch (Throwable ignored) {}
-        CharSequence cd = k.getContentDescription();
-        String d = cd == null ? "" : cd.toString().toLowerCase(java.util.Locale.ROOT);
-        return id.contains("language") || id.contains("globe") || d.contains("language") || d.contains("globe");
-    }
-
-    private static final int SELECT_ALL = 1, UNDO = 2, CUT = 3, COPY = 4, PASTE = 5;
-
-    private static int action(View k) {
+    /** The action mapped to this key's letter, or 0. */
+    static int letterAction(View k, boolean useMap) {
         TextView t = mainLabel(k);
         if (t == null || t.getText() == null || t.getText().length() != 1) return 0;
-        switch (Character.toLowerCase(t.getText().charAt(0))) {
-            case 'a': return SELECT_ALL;
-            case 'z': return UNDO;
-            case 'x': return CUT;
-            case 'c': return COPY;
-            case 'v': return PASTE;
-            default: return 0;
-        }
+        char ch = Character.toLowerCase(t.getText().charAt(0));
+        if (!Character.isLetter(ch)) return 0;
+        Integer a = map(k.getContext()).get(ch);
+        return a != null ? a : 0;
     }
 
     private static TextView mainLabel(View v) {
@@ -148,7 +73,7 @@ final class Shortcuts {
         return best;
     }
 
-    private static void perform(View root, int act) {
+    static void perform(View root, int act) {
         InputMethodService ims = Glass.ims(root.getContext());
         InputConnection ic = ims != null ? ims.getCurrentInputConnection() : null;
         if (ic == null) return;
@@ -157,14 +82,17 @@ final class Shortcuts {
             case CUT: ic.performContextMenuAction(android.R.id.cut); break;
             case COPY: ic.performContextMenuAction(android.R.id.copy); break;
             case PASTE: ic.performContextMenuAction(android.R.id.paste); break;
-            case UNDO: {
-                long now = SystemClock.uptimeMillis();
-                ic.sendKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_Z, 0, KeyEvent.META_CTRL_ON | KeyEvent.META_CTRL_LEFT_ON));
-                ic.sendKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_Z, 0, KeyEvent.META_CTRL_ON | KeyEvent.META_CTRL_LEFT_ON));
-                break;
-            }
+            case UNDO: ctrlZ(ic, false); break;
+            case REDO: ctrlZ(ic, true); break;   // Ctrl+Shift+Z: the framework's redo
         }
         Haptics.fx(root.getContext(), "camera.click_up", true);
         L.d("editing shortcut " + act);
+    }
+
+    private static void ctrlZ(InputConnection ic, boolean shift) {
+        long now = SystemClock.uptimeMillis();
+        int meta = KeyEvent.META_CTRL_ON | KeyEvent.META_CTRL_LEFT_ON | (shift ? KeyEvent.META_SHIFT_ON | KeyEvent.META_SHIFT_LEFT_ON : 0);
+        ic.sendKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_Z, 0, meta));
+        ic.sendKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_Z, 0, meta));
     }
 }

@@ -96,7 +96,19 @@ public class SettingsActivity extends Activity {
 
         // dedicated "Rambler & AI" / "Support" pages when opened from their rows
         String page = getIntent() != null ? getIntent().getStringExtra("section") : null;
-        boolean aiPage = "ai".equals(page), supportPage = "support".equals(page);
+        boolean aiPage = "ai".equals(page), supportPage = "support".equals(page), editPage = "longedit".equals(page);
+        if (editPage) {
+            backLink();
+            TextView title = label("Long-press editing", 32, fg, true);
+            title.setPadding((int) (4 * dp), (int) (8 * dp), 0, 0);
+            list.addView(title);
+            TextView subtitle = label("Hold a letter: a glass shortcut appears next to its accents. Slide onto it and let go.", 15, sub, false);
+            subtitle.setPadding((int) (4 * dp), (int) (6 * dp), 0, (int) (4 * dp));
+            list.addView(subtitle);
+            buildLongEdit();
+            credits();
+            return;
+        }
         if (aiPage || supportPage) {
             backLink();
             TextView title = label(aiPage ? "Rambler & AI" : "Support & about", 32, fg, true);
@@ -152,7 +164,8 @@ public class SettingsActivity extends Activity {
         section("Typing");
         LinearLayout ty = glassCard();
         toggle(ty, Prefs.SWIPE_DISMISS, "Swipe down to hide", "Swipe down on the suggestion bar to put the keyboard away");
-        toggle(ty, Prefs.EDIT_SHORTCUTS, "Editing shortcuts", "Hold the globe key and slide to A select all · Z undo · X cut · C copy · V paste");
+        action(ty, "Long-press editing", "Hold A, C, X, V, Z or Y for select all, copy, cut, paste, undo, redo. Remap the letters", v ->
+                startActivity(new android.content.Intent(this, SettingsActivity.class).putExtra("section", "longedit")));
         toggle(ty, Prefs.HIDE_SPACE_LABEL, "Clean space bar", "Hide the language name on the space bar");
         toggle(ty, Prefs.SMART_CLIP, "Smart clipboard chips", "Copied codes, numbers and links float up as a glass chip to paste");
         addCard(ty);
@@ -551,6 +564,90 @@ public class SettingsActivity extends Activity {
     }
 
     /** A tappable row: title + summary + chevron. */
+    // ------------------------------------------------------------------ long-press editing
+
+    private LinearLayout mapCard;
+    private TextView positionValue;
+
+    private void buildLongEdit() {
+        LinearLayout on = glassCard();
+        toggle(on, Prefs.LONG_EDIT, "Long-press shortcuts", "The shortcut bubble on mapped letters");
+        LinearLayout pos = actionRow(on, "Shortcut position", "Where the shortcut sits next to the accents", "");
+        positionValue = (TextView) pos.getTag();
+        positionValue.setTextSize(16);
+        positionValue.setTextColor(accent);
+        positionValue.setText(sp.getBoolean(Prefs.LONG_EDIT_FIRST, false) ? "First  ›" : "Last  ›");
+        pos.setOnClickListener(v -> {
+            boolean f = !sp.getBoolean(Prefs.LONG_EDIT_FIRST, false);
+            sp.edit().putBoolean(Prefs.LONG_EDIT_FIRST, f).apply();
+            positionValue.setText(f ? "First  ›" : "Last  ›");
+        });
+        addCard(on);
+
+        section("Mappings");
+        mapCard = glassCard();
+        fillMappings();
+        addCard(mapCard);
+
+        LinearLayout more = glassCard();
+        action(more, "Add a letter", "Map another letter to an action", v -> pickLetter());
+        action(more, "Reset mappings", "A select all · C copy · X cut · V paste · Z undo · Y redo", v -> {
+            sp.edit().putString(Prefs.LONG_EDIT_MAP, Shortcuts.DEFAULT_MAP).apply();
+            fillMappings();
+        });
+        addCard(more);
+    }
+
+    private java.util.LinkedHashMap<Character, Integer> currentMap() {
+        return Shortcuts.map(this);   // Prefs cache is cleared by the change listener
+    }
+
+    private void fillMappings() {
+        mapCard.removeAllViews();
+        java.util.LinkedHashMap<Character, Integer> m = currentMap();
+        if (m.isEmpty()) note(mapCard, "No letters mapped. Add one below.");
+        for (final java.util.Map.Entry<Character, Integer> e : m.entrySet()) {
+            final char ch = e.getKey();
+            LinearLayout row = actionRow(mapCard, String.valueOf(Character.toUpperCase(ch)), Shortcuts.NAMES[e.getValue()], "›");
+            ((TextView) ((LinearLayout) row.getChildAt(0)).getChildAt(0)).setTextSize(20);
+            row.setOnClickListener(v -> pickAction(ch));
+        }
+    }
+
+    private void saveMap(java.util.LinkedHashMap<Character, Integer> m) {
+        sp.edit().putString(Prefs.LONG_EDIT_MAP, Shortcuts.encode(m)).apply();
+        fillMappings();
+    }
+
+    private void pickAction(final char ch) {
+        final String[] items = new String[Shortcuts.NAMES.length];
+        for (int i = 1; i < Shortcuts.NAMES.length; i++) items[i - 1] = Shortcuts.NAMES[i];
+        items[items.length - 1] = "Remove " + Character.toUpperCase(ch);
+        Integer cur = currentMap().get(ch);
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(String.valueOf(Character.toUpperCase(ch)))
+                .setSingleChoiceItems(items, cur != null ? cur - 1 : -1, (d, which) -> {
+                    java.util.LinkedHashMap<Character, Integer> m = currentMap();
+                    if (which == items.length - 1) m.remove(ch); else m.put(ch, which + 1);
+                    saveMap(m);
+                    d.dismiss();
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
+    private void pickLetter() {
+        java.util.LinkedHashMap<Character, Integer> m = currentMap();
+        final java.util.ArrayList<String> free = new java.util.ArrayList<>();
+        for (char ch = 'a'; ch <= 'z'; ch++) if (!m.containsKey(ch)) free.add(String.valueOf(Character.toUpperCase(ch)));
+        if (free.isEmpty()) return;
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Letter")
+                .setItems(free.toArray(new String[0]), (d, which) -> pickAction(Character.toLowerCase(free.get(which).charAt(0))))
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
     private void action(LinearLayout parent, String title, String summary, View.OnClickListener l) {
         actionRow(parent, title, summary, "›").setOnClickListener(l);
     }

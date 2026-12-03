@@ -37,6 +37,9 @@ public final class Prefs {
     public static final String CLOSE_PROACTIVE = "hid_close_proactive";
     public static final String SPLIT = "hid_split";
     public static final String HIDE_SPACE_LABEL = "hide_space_label";
+    public static final String LONG_EDIT = "long_edit";             // long-press A/C/X/V/Z/Y: editing shortcut bubble
+    public static final String LONG_EDIT_FIRST = "long_edit_first"; // bubble before (left of) the accents
+    public static final String LONG_EDIT_MAP = "long_edit_map";     // "a=1,c=4,..." letter -> Shortcuts action
     public static final String EDIT_SHORTCUTS = "edit_shortcuts";   // slide from the globe key to A/Z/X/C/V   // no "English" on the space bar
     public static final String CLIP_HISTORY = "hid_clip_history";   // Gboard's hidden "Keep clipboard history for" setting
 
@@ -105,6 +108,17 @@ public final class Prefs {
         return r;
     }
 
+    public static String s(Context c, String k, String def) {
+        Object v = cache.get(k);
+        if (v instanceof String) return (String) v;
+        listen(c);
+        int g = gen.get();
+        String r = get(c).getString(k, def);
+        if (r == null) r = def;
+        if (g == gen.get()) cache.put(k, r);
+        return r;
+    }
+
     public static boolean b(Context c, String k) {
         Object v = cache.get(k);
         if (v instanceof Boolean) return (Boolean) v;
@@ -143,7 +157,8 @@ public final class Prefs {
     }
 
     static boolean defBool(String k) {
-        if (AI_ALL_LANGS.equals(k) || SPLIT.equals(k) || UNIVERSAL.equals(k) || HIDE_SPACE_LABEL.equals(k) || EDIT_SHORTCUTS.equals(k)) return false;
+        if (AI_ALL_LANGS.equals(k) || SPLIT.equals(k) || UNIVERSAL.equals(k) || HIDE_SPACE_LABEL.equals(k) || EDIT_SHORTCUTS.equals(k)
+                || LONG_EDIT_FIRST.equals(k)) return false;
         return true;
     }
 }

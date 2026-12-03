@@ -56,7 +56,7 @@ public final class Haptics {
     /** Patched hook (new installs): Haptics first, then editing shortcuts may take the gesture. */
     public static boolean touchConsume(View root, android.view.MotionEvent ev) {
         boolean consumed = false;
-        try { consumed = Shortcuts.onTouch(root, ev); } catch (Throwable t) { L.e("shortcut touch", t); }
+        try { consumed = LongPressEdit.onTouch(root, ev); } catch (Throwable t) { L.e("long edit touch", t); }
         if (!consumed) touch(root, ev);
         return consumed;
     }

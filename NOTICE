@@ -22,3 +22,5 @@ sponsored by Google LLC or Honor Device Co., Ltd.
 - The universal glass shader (helper/src/com/liquidglass/kb/Universal.java) adapts maths from
   Liquid-Glass-Android (https://github.com/QWEA0/Liquid-Glass-Android), Copyright (c) 2025-2026 pandadog,
   MIT License. The MIT notice is in licenses/MIT-Liquid-Glass-Android.txt.
+- The universal glass edge lighting (fresnel rim, glare streaks, dark edge band in Universal.java) is adapted from
+  liquid-glass-studio (https://github.com/iyinchao/liquid-glass-studio), Copyright (c) iyinchao, MIT License.
