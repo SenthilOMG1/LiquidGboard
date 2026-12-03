@@ -89,6 +89,17 @@ final class Shortcuts {
         try { perform0(root, act); } catch (Throwable t) { L.e("editing shortcut " + act, t); }
     }
 
+    /** A password / PIN field. */
+    private static boolean secret(InputMethodService ims) {
+        android.view.inputmethod.EditorInfo ei = ims.getCurrentInputEditorInfo();
+        if (ei == null) return true;
+        int t = ei.inputType, cls = t & android.text.InputType.TYPE_MASK_CLASS, var = t & android.text.InputType.TYPE_MASK_VARIATION;
+        if (cls == android.text.InputType.TYPE_CLASS_TEXT)
+            return var == android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD || var == android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                    || var == android.text.InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD;
+        return cls == android.text.InputType.TYPE_CLASS_NUMBER && var == android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD;
+    }
+
     /** true / false, or null when the app can't tell us. */
     private static Boolean hasSelection(InputConnection ic) {
         CharSequence sel = ic.getSelectedText(0);
@@ -108,6 +119,7 @@ final class Shortcuts {
             case COPY: {
                 // nothing selected: the whole field (copying "nothing" looked like the shortcut did nothing)
                 Boolean has = hasSelection(ic);
+                if (has != null && !has && secret(ims)) break;   // never put a password on the clipboard
                 if (has == null) {
                     // unknown: the app's own action (never select-all + cut blind)
                     ic.performContextMenuAction(act == CUT ? android.R.id.cut : android.R.id.copy);

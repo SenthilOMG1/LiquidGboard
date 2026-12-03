@@ -33,15 +33,15 @@ melt into each other when you drag, and every touch is tuned on Honor's Magic Ha
 - **Labels that adapt to the app behind it.** HWUI colour picking on the window below flips key
   **labels black over bright apps and white over dark ones**. Only the labels change: the glass stays
   the same clear glass whatever is behind it (and whatever Gboard theme is set).
-- **Accent picker** (long press) gets a heavier frost with a light milky tint so it stays readable on
-  top of other keys; the selected accent is a magnifying lens.
+- **Accent picker** (long press) gets a heavier frost so it stays readable on top of other keys; the
+  selected accent is a magnifying lens, and the keyboard behind dims so the popup stands out.
 - **Enter key** is accent-tinted glass in your Material You colour. Toolbar buttons are round glass.
 - Emoji / GIF / sticker panels: glass tabs with a liquid selection lens that slides and stretches.
 
 ### On other phones (universal glass)
 Phones without MagicOS 11 get LiquidGboard's own glass automatically: the system's cross-window blur behind the
-keyboard (Android 12+) and every key drawn as a glass lens by a GPU shader (Android 13+), with a rim light that
-follows the phone's tilt, liquid merging, and a pressed key that magnifies its own letter. Real refraction of the
+keyboard (Android 12+) and every key drawn as a glass lens by a GPU shader (Android 13+), with a fresnel rim, glare streaks and a dark
+edge band (after liquid-glass-studio) lit by a light that follows the phone's tilt, liquid merging, and a pressed key that magnifies its own letter. Real refraction of the
 app behind is Honor-only: stock Android doesn't let a keyboard read another app's pixels.
 
 ### Liquid motion
@@ -52,6 +52,9 @@ app behind is Honor-only: stock Android doesn't let a keyboard read another app'
   into one body (signed-distance smooth-min, the same maths as Honor's `HnFusionView`), the neck
   stretches as you pull and pinches off when you let go.
 - **Swipe down on the suggestion bar** to put the keyboard away (setting, on by default).
+- **Long-press editing.** Hold A, C, X, V, Z or Y: a glass shortcut appears next to the accents (or above the
+  key). Slide onto it and let go for select all, copy, cut, paste, undo or redo. Remap the letters in
+  Settings > Typing > Long-press editing.
 - **Symbols on keys.** With Gboard's "Long press for symbols" hints on, each symbol sits neatly inside its
   keycap corner, the same size and spot on every key.
 - **Seamless navigation bar.** The glass continues under the hide-keyboard and switch-keyboard buttons.
@@ -224,6 +227,7 @@ Made by Senthil & Miya.
 - **PixelBoard** (Akshay Kadam): its work showed which Gboard flags unlock Rambler and AI Writing Tools, and how
   to get past Gboard's signature check. LiquidGboard is built from stock Gboard and contains no PixelBoard code.
 - **ARSCLib / APKEditor** (REAndroid): the APK, resource and dex engine behind the installer (Apache-2.0).
+- **liquid-glass-studio** (iyinchao): the edge-lighting model of the universal glass (MIT).
 - **apksig** (Android Open Source Project): signing and signature checks in the installer (Apache-2.0).
 - **Liquid-Glass-Android** (pandadog / QWEA0): the universal shader adapts its glass maths (MIT).
 
