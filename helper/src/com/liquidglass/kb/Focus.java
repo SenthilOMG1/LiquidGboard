@@ -104,9 +104,41 @@ final class Focus {
             setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         }
 
+        private final android.graphics.Path hole = new android.graphics.Path();
+        private final int[] at = new int[2];
+
         @Override protected void onDraw(Canvas c) {
+            // the popups are glass: they show what is behind them, so the keyboard right under
+            // them stays undimmed (a hole in the shade), or the popup itself reads dim
+            getLocationOnScreen(at);
+            int saved = c.save();
+            float dp = getResources().getDisplayMetrics().density;
+            View pop = popupRef != null ? popupRef.get() : null;
+            if (pop != null && pop.isShown()) {
+                Object tg = pop.getTag(0x6c6b0026);
+                View b = tg instanceof View ? (View) tg : pop;
+                if (b.getWidth() > 0) {
+                    int[] p2 = new int[2];
+                    b.getLocationOnScreen(p2);
+                    float rr = Math.min(18 * dp, Math.min(b.getWidth(), b.getHeight()) / 2.4f);
+                    cut(c, p2[0] - at[0], p2[1] - at[1], p2[0] - at[0] + b.getWidth(), p2[1] - at[1] + b.getHeight(), rr);
+                }
+            }
+            RectF lb = LongPressEdit.bubbleRect();
+            if (lb != null) {
+                float rr = LongPressEdit.bubbleRadius();
+                cut(c, lb.left - at[0], lb.top - at[1], lb.right - at[0], lb.bottom - at[1], rr);
+            }
             r.set(0, 0, getWidth(), getHeight());
             c.drawRoundRect(r, radius, radius, p);
+            c.restoreToCount(saved);
+            if (on) postInvalidateOnAnimation();       // popups appear / move under the finger
+        }
+
+        private void cut(Canvas c, float l, float t, float rt, float b, float rr) {
+            hole.reset();
+            hole.addRoundRect(new RectF(l, t, rt, b), rr, rr, android.graphics.Path.Direction.CW);
+            c.clipOutPath(hole);
         }
     }
 }
