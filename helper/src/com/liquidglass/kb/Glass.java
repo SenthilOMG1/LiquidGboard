@@ -2184,7 +2184,11 @@ public final class Glass {
         boolean cand = isCandidate(k);
         TextView label = cand ? firstText(k) : null;
         String word = label != null && label.getText() != null ? label.getText().toString() : "";
-        String ksig = sig + ":" + k.getWidth() + "x" + k.getHeight() + ":" + honor + (cand ? ":" + word : "");
+        float[] band = ROW_CY.get(k);
+        // the row band (mapped into this key) is part of the look: a language switch that reuses a key
+        // view at the same size but in a new row position re-measures its cap
+        String ksig = sig + ":" + k.getWidth() + "x" + k.getHeight() + ":" + honor + (cand ? ":" + word : "")
+                + (band != null ? ":r" + Math.round(band[0] - winTop(k)) + "/" + Math.round(band[1]) : "");
         if (ksig.equals(styled.get(k)) && (k.getBackground() instanceof Probe || k.getBackground() instanceof KeyDrawable)) return;
         styled.put(k, ksig);
         { TextView mt0 = mainText(k); k.setTag(TAG_LBLOBJ, mt0 != null && mt0.getText() != null ? mt0.getText().toString() : null); }
@@ -2800,34 +2804,81 @@ public final class Glass {
         return new RectF(pos.left + minX, pos.top + minY, pos.left + maxX + 1, pos.top + maxY + 1);
     }
 
-    /** Shared vertical label centre per keyboard row (median), so every cap in a row sits level. */
-    private static final WeakHashMap<View, Float> ROW_CY = new WeakHashMap<>();
+    /**
+     * One shared cap band per keyboard row, in WINDOW coordinates: {label-centre level, cap half-height}.
+     * Every cap in a row gets exactly the same top and bottom on screen, whatever the language puts
+     * in its keys (Urdu's comma with the emoji above it, a period with a hint, taller key views):
+     * labels only vote on where the row's level is (median), they never move one cap on its own.
+     */
+    private static final WeakHashMap<View, float[]> ROW_CY = new WeakHashMap<>();
+
+    /** A key's top in window coordinates without its own press/jelly translation. */
+    private static float winTop(View k) {
+        int[] p = new int[2];
+        Object par = k.getParent();
+        if (par instanceof View) { ((View) par).getLocationInWindow(p); return p[1] + k.getTop(); }
+        k.getLocationInWindow(p);
+        return p[1] - k.getTranslationY();
+    }
 
     private static void measureRows(View root, ArrayList<View> keys) {
         ROW_CY.clear();
-        java.util.HashMap<String, ArrayList<View>> rows = new java.util.HashMap<>();
-        int[] p = new int[2];
-        for (View k : keys) {
-            if (k.getHeight() == 0 || isCandidate(k)) continue;
-            k.getLocationInWindow(p);
-            String key = (p[1] / 12) + ":" + (k.getHeight() / 6);          // same top band, same height
-            ArrayList<View> l = rows.get(key);
-            if (l == null) rows.put(key, l = new ArrayList<>());
-            l.add(k);
+        ArrayList<View> list = new ArrayList<>();
+        for (View k : keys) if (k.getHeight() > 0 && k.getWidth() > 0 && !isCandidate(k) && k.isShown()) list.add(k);
+        final java.util.HashMap<View, Float> top = new java.util.HashMap<>();
+        for (View k : list) top.put(k, winTop(k));
+        java.util.Collections.sort(list, (a, b) -> Float.compare(top.get(a) + a.getHeight() / 2f, top.get(b) + b.getHeight() / 2f));
+        // rows = runs of keys that overlap vertically by at least half of the shorter one
+        ArrayList<ArrayList<View>> rows = new ArrayList<>();
+        ArrayList<View> cur = null;
+        float curTop = 0, curBottom = 0;
+        for (View k : list) {
+            float t = top.get(k), b = t + k.getHeight();
+            float overlap = cur == null ? 0 : Math.min(b, curBottom) - Math.max(t, curTop);
+            if (cur != null && overlap >= 0.5f * Math.min(k.getHeight(), curBottom - curTop)) {
+                cur.add(k);
+            } else {
+                rows.add(cur = new ArrayList<>());
+                cur.add(k);
+                curTop = t; curBottom = b;                 // the row's band is its first key's
+            }
         }
-        for (ArrayList<View> row : rows.values()) {
+        float dp = root.getResources().getDisplayMetrics().density;
+        for (ArrayList<View> row : rows) {
             if (row.size() < 2) continue;
-            ArrayList<Float> cys = new ArrayList<>();
+            ArrayList<Float> cys = new ArrayList<>(), halves = new ArrayList<>();
             for (View k : row) {
                 float[] c = labelCentre(k);
-                if (c != null && c[1] > 0 && c[1] < k.getHeight()) cys.add(c[1]);
+                if (c != null && c[1] > 0 && c[1] < k.getHeight()) cys.add(top.get(k) + c[1]);
+                float h = k.getHeight(), iy = Math.min(5 * dp, h * 0.1f);
+                halves.add((h - 2 * iy) / 2f);
             }
-            if (cys.size() < 2) continue;
+            if (cys.isEmpty()) continue;
             java.util.Collections.sort(cys);
-            float med = cys.get(cys.size() / 2);
-            for (View k : row) ROW_CY.put(k, med);
+            java.util.Collections.sort(halves);
+            float[] band = {cys.get((cys.size() - 1) / 2), halves.get((halves.size() - 1) / 2)};
+            for (View k : row) ROW_CY.put(k, band);
+        }
+        if (rowLogs < 12) {
+            // diagnostic: each row's keys (label, window top, height, label centre) and its level
+            StringBuilder b = new StringBuilder();
+            for (ArrayList<View> row : rows) {
+                b.append(" | n=").append(row.size());
+                if (row.size() > 7) { float[] bd = ROW_CY.get(row.get(0)); b.append(" lv=").append(bd != null ? Math.round(bd[0]) : -1); continue; }
+                for (View k : row) {
+                    TextView t = mainText(k);
+                    float[] c = labelCentre(k);
+                    float[] bd = ROW_CY.get(k);
+                    b.append(" [").append(t != null && t.getText() != null ? t.getText() : "-").append(" y=").append(Math.round(top.get(k))).append(" h=").append(k.getHeight())
+                            .append(" cy=").append(c != null ? Math.round(top.get(k) + c[1]) : -1).append(" lv=").append(bd != null ? Math.round(bd[0]) : -1).append(']');
+                }
+            }
+            String str = b.toString();
+            if (!str.equals(lastRowLog)) { rowLogs++; lastRowLog = str; L.d("rows" + str); }
         }
     }
+    private static int rowLogs;
+    private static String lastRowLog;
 
     /** Typical letter-key width of the current layout (median), 0 unknown: edge keys use it. */
     private static float stdKeyW;
@@ -2856,11 +2907,16 @@ public final class Glass {
         RectF r = new RectF(ix, iy, w - ix, h - iy);
         try {
             float[] c = labelCentre(k);
-            Float rowCy = ROW_CY.get(k);
-            if (rowCy != null) c = new float[]{c != null ? c[0] : w / 2f, rowCy};   // level with the rest of its row
+            float[] band = ROW_CY.get(k);
+            float half = r.height() / 2f;
+            if (band != null) {
+                // the row's shared band on screen, mapped into this key: same top and bottom as its neighbours
+                c = new float[]{c != null ? c[0] : w / 2f, band[0] - winTop(k)};
+                half = band[1];
+            }
             if (c == null) return r;
-            // vertical: same cap height, centred on the label, kept inside the key
-            float half = r.height() / 2f, cy = c[1];
+            // vertical: the cap height, centred on the label (or the row level), kept inside the key
+            float cy = c[1];
             float top = Math.max(0, cy - half), bottom = Math.min(h, cy + half);
             float half2 = Math.min(cy - top, bottom - cy);
             if (half2 > half * 0.7f) { r.top = cy - half2; r.bottom = cy + half2; }
