@@ -3090,7 +3090,16 @@ public final class Glass {
                 if (HonorGlass.window(v, c, dark, lastPanel, false, shape, radius)) v.setTag(TAG_PREVIEW_SHAPE, shape);
                 LongPressEdit.onPreview(v);
             }
-            HonorGlass.apply(target, picker ? HonorGlass.Kind.PICKER : HonorGlass.Kind.POPUP, null, radius, dark, 0, 0, -1);
+            RectF local = null;
+            if (picker) {
+                // the accents panel only, not the key tab Gboard's view also spans
+                int[] sp = new int[2];
+                target.getLocationOnScreen(sp);
+                local = pickerPanel(target, null);
+                local.offset(-sp[0], -sp[1]);
+                radius = Math.min(18 * dp, Math.min(local.width(), local.height()) / 2.4f);
+            }
+            HonorGlass.apply(target, picker ? HonorGlass.Kind.PICKER : HonorGlass.Kind.POPUP, local, radius, dark, 0, 0, -1);
             L.d("popup glass on " + target.getClass().getSimpleName() + " " + target.getWidth() + "x" + target.getHeight());
             if (target instanceof ViewGroup) glassHighlights((ViewGroup) target, dark, dp, picker);
         } else {
@@ -3130,6 +3139,32 @@ public final class Glass {
     }
 
     /** The bubble's rectangle in its window's coordinates (window glass shape). */
+    /**
+     * Gboard's accent picker view also spans the pressed key below the accents (it draws a tab
+     * down to the key there). Glass over the whole view made a second, bigger box round the
+     * bubble: this is the accents panel alone, in SCREEN coordinates (the whole view if the key
+     * isn't under it). {@code tab} receives the key tab (empty if none).
+     */
+    static RectF pickerPanel(View target, RectF tab) {
+        return pickerPanel(target, tab, Haptics.pressedKey());
+    }
+
+    /** @param k the long-pressed key (captured when the popup opened: the finger then slides over others) */
+    static RectF pickerPanel(View target, RectF tab, View k) {
+        int[] p = new int[2];
+        target.getLocationOnScreen(p);
+        RectF t = new RectF(p[0], p[1], p[0] + target.getWidth(), p[1] + target.getHeight());
+        if (tab != null) tab.setEmpty();
+        if (k == null || !k.isShown()) return t;
+        int[] q = new int[2];
+        k.getLocationOnScreen(q);
+        float dp = target.getResources().getDisplayMetrics().density;
+        float kTop = q[1], kL = q[0], kR = q[0] + k.getWidth();
+        if (kTop < t.top + 24 * dp || kTop >= t.bottom - 4 * dp || kR <= t.left || kL >= t.right) return t;
+        if (tab != null) tab.set(Math.max(kL, t.left), kTop, Math.min(kR, t.right), t.bottom);
+        return new RectF(t.left, t.top, t.right, kTop);
+    }
+
     private static RectF bubbleShape(View target) {
         int[] p = new int[2];
         target.getLocationInWindow(p);
@@ -3146,7 +3181,13 @@ public final class Glass {
         View target = tg instanceof View ? (View) tg : v;
         float dp = v.getResources().getDisplayMetrics().density;
         float radius = Math.min(18 * dp, Math.min(target.getWidth(), target.getHeight()) / 2.4f);
-        boolean ok = HonorGlass.window(v, c, dark, lastPanel, true, bubbleShape(target), radius);
+        RectF panel = pickerPanel(target, null);
+        int[] sp = new int[2], wp = new int[2];
+        target.getLocationOnScreen(sp);
+        target.getLocationInWindow(wp);
+        panel.offset(wp[0] - sp[0], wp[1] - sp[1]);                // screen -> window
+        radius = Math.min(18 * dp, Math.min(panel.width(), panel.height()) / 2.4f);
+        boolean ok = HonorGlass.window(v, c, dark, lastPanel, true, panel, radius);
         if (pickerLogs < 8) { pickerLogs++; L.d("picker window blur " + (ok ? "set" : "not ready")); }
         if (ok) { v.setTag(0x6c6b0024, null); return; }
         Object n = v.getTag(0x6c6b0024);

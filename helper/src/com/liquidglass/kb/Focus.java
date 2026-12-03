@@ -21,7 +21,7 @@ final class Focus {
     private static Shade shade;
     private static boolean on;
 
-    private static java.lang.ref.WeakReference<View> popupRef;
+    private static java.lang.ref.WeakReference<View> popupRef, keyRef;
 
     /** Our own shortcut card is up (no Gboard popup). */
     static void on() {
@@ -30,7 +30,11 @@ final class Focus {
 
     /** A long-press popup is showing. Idempotent: Glass calls it every time it sees the picker. */
     static void on(View popup) {
-        if (popup != null) popupRef = new java.lang.ref.WeakReference<>(popup);
+        if (popup != null && (popupRef == null || popupRef.get() != popup)) {
+            popupRef = new java.lang.ref.WeakReference<>(popup);
+            View k = Haptics.pressedKey();
+            keyRef = k != null ? new java.lang.ref.WeakReference<>(k) : null;
+        }
         if (on) return;
         try {
             View root = Glass.bodyRoot();
@@ -77,6 +81,7 @@ final class Focus {
     static void off() {
         on = false;
         popupRef = null;
+        keyRef = null;
         final Shade s = shade;
         shade = null;
         if (s == null) return;
@@ -118,10 +123,11 @@ final class Focus {
                 Object tg = pop.getTag(0x6c6b0026);
                 View b = tg instanceof View ? (View) tg : pop;
                 if (b.getWidth() > 0) {
-                    int[] p2 = new int[2];
-                    b.getLocationOnScreen(p2);
-                    float rr = Math.min(18 * dp, Math.min(b.getWidth(), b.getHeight()) / 2.4f);
-                    cut(c, p2[0] - at[0], p2[1] - at[1], p2[0] - at[0] + b.getWidth(), p2[1] - at[1] + b.getHeight(), rr);
+                    RectF tab = new RectF();
+                    RectF pn = Glass.pickerPanel(b, tab, keyRef != null ? keyRef.get() : null);
+                    float rr = Math.min(18 * dp, Math.min(pn.width(), pn.height()) / 2.4f);
+                    cut(c, pn.left - at[0], pn.top - at[1], pn.right - at[0], pn.bottom - at[1], rr);
+                    if (!tab.isEmpty()) cut(c, tab.left - at[0], tab.top - at[1], tab.right - at[0], tab.bottom - at[1], Math.min(14 * dp, tab.width() / 3f));
                 }
             }
             RectF lb = LongPressEdit.bubbleRect();
