@@ -103,6 +103,17 @@ final class LongPressEdit {
         return shown;
     }
 
+    /** Our bubble / card on screen (for the focus shade's hole), or null. */
+    static RectF bubbleRect() {
+        return shown && bubble != null && !hit.isEmpty() ? new RectF(hit) : null;
+    }
+
+    static float bubbleRadius() {
+        if (bubble == null || root == null) return 0f;
+        float d = Math.min(hit.width(), hit.height());
+        return bubble.card ? Math.min(18 * root.getResources().getDisplayMetrics().density, d / 2.4f) : d / 2f;
+    }
+
     /** Glass saw the accent picker (each show and each frame it is up): anchor the bubble to it. */
     static void onPicker(View v) {
         if (root == null || key == null) return;
