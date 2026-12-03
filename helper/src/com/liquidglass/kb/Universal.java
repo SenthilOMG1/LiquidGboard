@@ -23,7 +23,9 @@ import java.util.ArrayList;
  * lit by a light that follows the phone's tilt (gravity sensor). Where we do own the pixels, the
  * refraction is real: a pressed key bends and magnifies its own letter.
  *
- * Shader maths adapted from QWEA0/Liquid-Glass-Android (MIT) and Honor's HnFusionView approach.
+ * Shader maths adapted from QWEA0/Liquid-Glass-Android (MIT) and Honor's HnFusionView approach;
+ * the edge lighting (fresnel rim, angled glare + opposite glare, dark edge band) follows
+ * liquid-glass-studio by iyinchao (MIT), minus the background refraction.
  */
 final class Universal {
     private Universal() {}
@@ -72,25 +74,38 @@ final class Universal {
             + "  if (aa <= 0.0) return half4(0);\n"
             + "  float e = 0.5;\n"
             + "  float2 g = float2(field(xy + float2(e, 0)) - field(xy - float2(e, 0)), field(xy + float2(0, e)) - field(xy - float2(0, e)));\n"
-            + "  float rimW = 2.6 * dp;\n"
-            + "  float edge = 1.0 - clamp(-d / rimW, 0.0, 1.0);\n"
             + "  float2 n = normalize(g + 1e-5);\n"
             + "  float2 c = size * 0.5;\n"
             + "  float2 p = xy - c;\n"
             + "  float v = clamp(xy.y / size.y, 0.0, 1.0);\n"
+            + "  float depth = max(-d, 0.0);\n"
             + "  float body = (mix(0.15, 0.10, v) + 0.08 * press) * density;\n"
             + "  if (dark < 0.5) body = min(0.9, (mix(0.50, 0.40, v) + 0.10 * press) * mix(1.0, density, 0.5));\n"
-            + "  float facing = max(dot(n, -light), 0.0);\n"
-            + "  float rimLit = pow(edge, 2.0) * (0.10 + 0.75 * pow(facing, 2.0));\n"
-            + "  float bevel = smoothstep(0.0, 1.0, 1.0 - clamp(-d / (6.0 * dp), 0.0, 1.0)) * facing * 0.10;\n"
+            + "  float2 ld = -normalize(light + 1e-5);\n"
+            + "  float cs = dot(n, ld);\n"
+            + "  float facing = max(cs, 0.0);\n"
+            + "  // fresnel rim (liquid-glass-studio refFresnel): crisp thin edge, brighter on the lit side\n"
+            + "  float fres = pow(1.0 - clamp(depth / (1.3 * dp), 0.0, 1.0), 3.0);\n"
+            + "  float rimLit = fres * (0.16 + 0.34 * facing);\n"
+            + "  // glare (liquid-glass-studio glare): angled streak on the lit side + weaker opposite reflection\n"
+            + "  float lobe = pow(cs * cs, 1.4);\n"
+            + "  float side = mix(0.30, 1.0, smoothstep(-0.15, 0.15, cs));\n"
+            + "  float glareGeo = pow(1.0 - clamp(depth / (3.2 * dp), 0.0, 1.0), 2.2);\n"
+            + "  float glare = lobe * side * glareGeo * (0.62 - 0.14 * dark) * (1.0 - 0.35 * press);\n"
+            + "  // soft lit bevel under the rim\n"
+            + "  float bevel = smoothstep(0.0, 1.0, 1.0 - clamp(depth / (6.0 * dp), 0.0, 1.0)) * facing * 0.06;\n"
             + "  float ang = atan(n.y, n.x);\n"
             + "  float3 spectrum = 0.5 + 0.5 * cos(ang * 2.0 + float3(0.0, 2.094, 4.188));\n"
-            + "  float fringe = pow(edge, 3.0) * facing * 0.10;\n"
+            + "  float fringe = fres * facing * 0.07;\n"
             + "  float pool = press * exp(-dot(p / c, p / c) * 1.6) * 0.16;\n"
-            + "  float glow = body + rimLit + bevel + pool;\n"
+            + "  float glow = clamp(body + rimLit + glare + bevel + pool, 0.0, 1.0);\n"
+            + "  // dark inner edge band (liquid-glass-studio darkEdge): thin shade just inside the rim, softer on the lit side\n"
+            + "  float bandIn = smoothstep(0.6 * dp, 1.4 * dp, depth);\n"
+            + "  float bandOut = 1.0 - smoothstep(2.2 * dp, 4.2 * dp, depth);\n"
+            + "  float band = bandIn * bandOut * (0.07 + 0.07 * dark) * (1.0 - 0.6 * facing);\n"
             + "  float3 col = float3(1.0) * glow + (spectrum - 0.5) * fringe;\n"
-            + "  float a = clamp(glow + fringe * 0.5, 0.0, 1.0);\n"
-            + "  col = min(col, float3(a));\n"
+            + "  float a = clamp(glow + fringe * 0.5 + band * (1.0 - glow), 0.0, 1.0);\n"
+            + "  col = clamp(col, float3(0.0), float3(a));\n"
             + "  return half4(half3(col) * half(aa), half(a * aa));\n"
             + "}\n";
 

@@ -1,0 +1,304 @@
+package com.liquidglass.kb;
+
+import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.DashPathEffect;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+
+/**
+ * Long-press editing: hold A, C, X, V, Z or Y and a glass shortcut bubble appears next to the
+ * accent picker (or above the key when it has none): select all, copy, cut, paste, undo, redo.
+ * Slide onto it and let go; Gboard gets a cancel, so no accent or letter is typed. Letting go
+ * anywhere else is Gboard's own long-press, untouched.
+ */
+final class LongPressEdit {
+    private LongPressEdit() {}
+
+    private static final long LONG_MS = 330;          // Gboard's default long-press delay is 300 ms
+
+    private static boolean injecting, shown, selected;
+    private static int act;
+    private static View root, key;
+    private static Bubble bubble;
+    private static final RectF hit = new RectF();      // bubble, screen coordinates
+    private static final RectF picker = new RectF();   // picker bubble, screen coordinates (empty: none)
+    private static boolean first;                      // bubble on the picker's left
+    private static float keyTop, keyBottom;
+
+    private static final Runnable SHOW = new Runnable() {
+        @Override public void run() {
+            try { if (root != null && key != null && !shown) show(); } catch (Throwable t) { L.e("long edit show", t); }
+        }
+    };
+
+    /** Every keyboard touch, before Gboard. true = consumed. */
+    static boolean onTouch(View r, MotionEvent ev) {
+        if (injecting) return false;
+        int a = ev.getActionMasked();
+        try {
+            if (a == MotionEvent.ACTION_DOWN) {
+                reset();
+                if (!Prefs.b(r.getContext(), Prefs.LONG_EDIT)) return false;
+                View k = Haptics.keyAt(r, ev.getX(), ev.getY());
+                int ac = k != null ? Shortcuts.letterAction(k, true) : 0;
+                if (ac == 0) return false;
+                root = r; key = k; act = ac;
+                int[] p = new int[2];
+                k.getLocationOnScreen(p);
+                keyTop = p[1]; keyBottom = p[1] + k.getHeight();
+                r.postDelayed(SHOW, LONG_MS);
+                return false;
+            }
+            if (root == null) return false;
+            float sx = ev.getRawX(), sy = ev.getRawY();
+            if (a == MotionEvent.ACTION_POINTER_DOWN) { reset(); return false; }   // second finger: typing, not editing
+            if (a == MotionEvent.ACTION_MOVE) {
+                if (!shown) {
+                    if (!onKey(sx, sy)) reset();                                     // slid off before the long press
+                    return false;
+                }
+                boolean sel = wants(sx, sy);
+                if (sel != selected) {
+                    selected = sel;
+                    bubble.setSelected(sel);
+                    bubble.invalidate();
+                    if (sel) Haptics.fx(root.getContext(), "camera.click_up", true);
+                }
+                return false;                                                        // Gboard keeps tracking its picker
+            }
+            if (a == MotionEvent.ACTION_UP) {
+                boolean take = shown && selected;
+                int ac = act;
+                View r0 = root;
+                if (take) {
+                    // Gboard lets go of the key and its picker: no accent, no letter
+                    MotionEvent c = MotionEvent.obtain(ev);
+                    c.setAction(MotionEvent.ACTION_CANCEL);
+                    injecting = true;
+                    try { r0.dispatchTouchEvent(c); } finally { injecting = false; c.recycle(); }
+                }
+                reset();
+                if (take) Shortcuts.perform(r0, ac);
+                return take;
+            }
+            if (a == MotionEvent.ACTION_CANCEL) reset();
+            return false;
+        } catch (Throwable t) {
+            L.e("long edit", t);
+            reset();
+            return false;
+        }
+    }
+
+    /** Glass saw the accent picker (each show and each frame it is up): anchor the bubble to it. */
+    static void onPicker(View v) {
+        if (root == null || key == null) return;
+        try {
+            Object tg = v.getTag(0x6c6b0026);
+            View b = tg instanceof View ? (View) tg : v;
+            if (b.getWidth() == 0 || !b.isShown()) return;
+            int[] p = new int[2];
+            b.getLocationOnScreen(p);
+            RectF r = new RectF(p[0], p[1], p[0] + b.getWidth(), p[1] + b.getHeight());
+            if (r.equals(picker)) return;
+            picker.set(r);
+            if (shown) place(); else { root.removeCallbacks(SHOW); show(); }
+        } catch (Throwable t) {
+            L.e("long edit picker", t);
+        }
+    }
+
+    private static boolean onKey(float sx, float sy) {
+        int[] p = new int[2];
+        key.getLocationOnScreen(p);
+        float m = 6 * key.getResources().getDisplayMetrics().density;
+        return sx >= p[0] - m && sx <= p[0] + key.getWidth() + m && sy >= p[1] - m && sy <= p[1] + key.getHeight() + m;
+    }
+
+    private static boolean wants(float sx, float sy) {
+        float dp = root.getResources().getDisplayMetrics().density;
+        if (!picker.isEmpty()) {
+            // the finger stays on the key row and slides sideways, as it does for the accents
+            boolean x = first ? sx <= hit.right + 4 * dp && sx < picker.left + 10 * dp
+                              : sx >= hit.left - 4 * dp && sx > picker.right - 10 * dp;
+            return x && sy > picker.top - 40 * dp && sy < keyBottom + (keyBottom - keyTop);
+        }
+        // no picker: the bubble sits above the key; slide up onto it
+        return sy < keyTop + (keyBottom - keyTop) * 0.2f && Math.abs(sx - hit.centerX()) < hit.width();
+    }
+
+    private static void show() {
+        View rv = root.getRootView();
+        if (!(rv instanceof FrameLayout)) return;
+        Context c = root.getContext();
+        bubble = new Bubble(c, act);
+        int d = bubbleSize();
+        ((FrameLayout) rv).addView(bubble, new FrameLayout.LayoutParams(d, d, Gravity.TOP | Gravity.LEFT));
+        shown = true;
+        selected = false;
+        place();
+        bubble.setAlpha(0f);
+        bubble.setScaleX(0.6f);
+        bubble.setScaleY(0.6f);
+        bubble.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(220)
+                .setInterpolator(new android.view.animation.PathInterpolator(0.34f, 1.56f, 0.64f, 1f)).start();
+    }
+
+    private static int bubbleSize() {
+        float dp = root.getResources().getDisplayMetrics().density;
+        float h = keyBottom - keyTop;
+        return (int) Math.max(40 * dp, Math.min(52 * dp, h * 0.85f));
+    }
+
+    private static void place() {
+        if (bubble == null) return;
+        View rv = bubble.getParent() instanceof View ? (View) bubble.getParent() : null;
+        if (rv == null) return;
+        float dp = root.getResources().getDisplayMetrics().density;
+        int d = bubbleSize();
+        int[] o = new int[2];
+        rv.getLocationOnScreen(o);
+        int screenW = root.getResources().getDisplayMetrics().widthPixels;
+        float x, y;
+        if (!picker.isEmpty()) {
+            boolean wantFirst = Prefs.b(root.getContext(), Prefs.LONG_EDIT_FIRST);
+            float right = picker.right + 6 * dp, left = picker.left - 6 * dp - d;
+            first = wantFirst ? left >= 0 : right + d > screenW;                      // no room: the other side
+            x = first ? left : right;
+            float row = Math.min(picker.height(), d + 16 * dp);
+            y = picker.top + (row - d) / 2f;                                             // level with the first row
+        } else {
+            first = false;
+            int[] p = new int[2];
+            key.getLocationOnScreen(p);
+            x = p[0] + (key.getWidth() - d) / 2f;
+            y = keyTop - d - 10 * dp;
+        }
+        x = Math.max(4 * dp, Math.min(screenW - d - 4 * dp, x));
+        hit.set(x, y, x + d, y + d);
+        bubble.setX(x - o[0]);
+        bubble.setY(y - o[1]);
+        bubble.glass(d);
+    }
+
+    private static void reset() {
+        if (root != null) root.removeCallbacks(SHOW);
+        if (bubble != null) {
+            final Bubble b = bubble;
+            b.animate().cancel();
+            b.animate().alpha(0f).setDuration(120).withEndAction(new Runnable() {
+                @Override public void run() { if (b.getParent() instanceof ViewGroup) ((ViewGroup) b.getParent()).removeView(b); }
+            }).start();
+        }
+        bubble = null;
+        shown = false;
+        selected = false;
+        root = null;
+        key = null;
+        act = 0;
+        picker.setEmpty();
+    }
+
+    /** The shortcut bubble: glass circle, the action's icon; selected = solid accent, white icon. */
+    static final class Bubble extends View {
+        private final int action;
+        private final Paint ink = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path path = new Path();
+        private final RectF r = new RectF();
+        private boolean honor;
+
+        Bubble(Context c, int action) {
+            super(c);
+            this.action = action;
+            ink.setStyle(Paint.Style.STROKE);
+            ink.setStrokeCap(Paint.Cap.ROUND);
+            ink.setStrokeJoin(Paint.Join.ROUND);
+            setElevation(0f);
+            setClickable(false);
+            setFocusable(false);
+        }
+
+        void glass(int d) {
+            boolean dark = Glass.dark(getContext());
+            honor = HonorGlass.available()
+                    && HonorGlass.apply(this, HonorGlass.Kind.PICKER, new RectF(0, 0, d, d), d / 2f, dark, 0, 0, -1);
+        }
+
+        @Override protected void onDraw(Canvas c) {
+            float w = getWidth(), h = getHeight(), dp = getResources().getDisplayMetrics().density;
+            boolean dark = Glass.dark(getContext());
+            float cx = w / 2f, cy = h / 2f, rad = Math.min(w, h) / 2f;
+            if (isSelected()) {
+                fill.setColor((HonorGlass.accent(getContext()) & 0x00ffffff) | 0xf0000000);
+                c.drawCircle(cx, cy, rad - 1 * dp, fill);
+            } else if (!honor) {
+                fill.setColor(dark ? 0xe62a2d34 : 0xf2f6f7fa);
+                c.drawCircle(cx, cy, rad - 1 * dp, fill);
+            }
+            int col = isSelected() ? 0xffffffff : dark ? 0xffffffff : 0xff111111;
+            ink.setColor(col);
+            ink.setStrokeWidth(1.8f * dp);
+            ink.setPathEffect(null);
+            float s = rad * 0.42f;                                 // icon half-size
+            path.reset();
+            switch (action) {
+                case Shortcuts.SELECT_ALL:
+                    ink.setPathEffect(new DashPathEffect(new float[]{2.6f * dp, 2.2f * dp}, 0));
+                    r.set(cx - s, cy - s, cx + s, cy + s);
+                    c.drawRoundRect(r, 2.5f * dp, 2.5f * dp, ink);
+                    break;
+                case Shortcuts.COPY:
+                    r.set(cx - s * 0.55f, cy - s * 0.95f, cx + s * 0.95f, cy + s * 0.55f);
+                    c.drawRoundRect(r, 2.5f * dp, 2.5f * dp, ink);
+                    path.moveTo(cx - s * 0.95f, cy - s * 0.35f);
+                    path.lineTo(cx - s * 0.95f, cy + s * 0.95f);
+                    path.lineTo(cx + s * 0.35f, cy + s * 0.95f);
+                    c.drawPath(path, ink);
+                    break;
+                case Shortcuts.PASTE:
+                    r.set(cx - s * 0.8f, cy - s * 0.8f, cx + s * 0.8f, cy + s);
+                    c.drawRoundRect(r, 2.5f * dp, 2.5f * dp, ink);
+                    r.set(cx - s * 0.38f, cy - s * 1.05f, cx + s * 0.38f, cy - s * 0.6f);
+                    fill.setColor(col);
+                    c.drawRoundRect(r, 1.5f * dp, 1.5f * dp, fill);
+                    break;
+                case Shortcuts.CUT: {
+                    float cr = s * 0.32f;
+                    c.drawCircle(cx - s * 0.5f, cy + s * 0.62f, cr, ink);
+                    c.drawCircle(cx + s * 0.5f, cy + s * 0.62f, cr, ink);
+                    path.moveTo(cx - s * 0.32f, cy + s * 0.36f);
+                    path.lineTo(cx + s * 0.55f, cy - s * 0.95f);
+                    path.moveTo(cx + s * 0.32f, cy + s * 0.36f);
+                    path.lineTo(cx - s * 0.55f, cy - s * 0.95f);
+                    c.drawPath(path, ink);
+                    break;
+                }
+                case Shortcuts.UNDO:
+                case Shortcuts.REDO: {
+                    boolean redo = action == Shortcuts.REDO;
+                    c.save();
+                    if (redo) c.scale(-1f, 1f, cx, cy);
+                    r.set(cx - s * 0.75f, cy - s * 0.55f, cx + s * 0.95f, cy + s * 0.95f);
+                    path.addArc(r, 270f, 200f);                      // the turn back
+                    path.moveTo(cx + s * 0.1f, cy - s * 0.55f);
+                    path.lineTo(cx - s * 0.75f, cy - s * 0.55f);
+                    path.moveTo(cx - s * 0.75f, cy - s * 0.55f);   // arrow head
+                    path.lineTo(cx - s * 0.35f, cy - s * 0.95f);
+                    path.moveTo(cx - s * 0.75f, cy - s * 0.55f);
+                    path.lineTo(cx - s * 0.35f, cy - s * 0.15f);
+                    c.drawPath(path, ink);
+                    c.restore();
+                    break;
+                }
+            }
+        }
+    }
+}

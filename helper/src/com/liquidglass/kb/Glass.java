@@ -3031,6 +3031,7 @@ public final class Glass {
             // Gboard reuses the picker window: its blur is re-asserted on every show
             if (isPicker && HonorGlass.available()) pickerWindow(v, c, dark);
             else if (HonorGlass.available()) reshapePreview(v, c, dark, dp);
+            if (isPicker) LongPressEdit.onPicker(v);
             return;
         }
         styled.put(v, sig);
@@ -3056,13 +3057,14 @@ public final class Glass {
         if (bubble != null) bubble.setBackground(null);
         View target = bubble != null ? bubble : v;
         if (bubble == null) stripPopup(v);
+        v.setTag(0x6c6b0026, target);                 // the visible bubble (long-press editing anchors to it too)
         if (HonorGlass.available()) {
             boolean picker = v.getClass().getName().contains("Rectangular"); // long-press accent / alternates picker
             float radius = Math.min(18 * dp, Math.min(target.getWidth(), target.getHeight()) / 2.4f);
             // the popup window's own glass takes the bubble's exact shape: unshaped, it drew a
             // second, bigger box with its own rim round the bubble (the "double" preview)
             v.setTag(0x6c6b0026, target);
-            if (picker) pickerWindow(v, c, dark);
+            if (picker) { pickerWindow(v, c, dark); LongPressEdit.onPicker(v); }
             else {
                 RectF shape = bubbleShape(target);
                 if (HonorGlass.window(v, c, dark, lastPanel, false, shape, radius)) v.setTag(TAG_PREVIEW_SHAPE, shape);
