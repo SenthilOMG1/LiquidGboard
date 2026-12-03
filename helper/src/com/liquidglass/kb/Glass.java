@@ -1236,6 +1236,7 @@ public final class Glass {
         }
         if (root.getBackground() instanceof HonorBodyDrawable) root.setBackground(null);
         lastPanel = panel;
+        bodyRootRef = new java.lang.ref.WeakReference<>(root);
         boolean ok = HonorGlass.apply(root, panel ? HonorGlass.Kind.PANEL : HonorGlass.Kind.BODY, r, 28 * dp, dark, 0, 0, -1);
         View f = imeNavFrame != null ? imeNavFrame.get() : null;
         if (f != null && f.isAttachedToWindow() && f.getWidth() > 0 && f.getRootView() == root.getRootView()) navStripGlass(f, dark);
@@ -1256,6 +1257,20 @@ public final class Glass {
     }
 
     private static boolean lastPanel;
+    private static java.lang.ref.WeakReference<View> bodyRootRef;
+
+    /** The keyboard root that wears the body glass (for {@link Focus}), or null. */
+    static View bodyRoot() {
+        View r = bodyRootRef != null ? bodyRootRef.get() : null;
+        return r != null && r.isAttachedToWindow() ? r : null;
+    }
+
+    /** The glass slab in the root's own coordinates (the whole root when unknown). */
+    static Rect bodyRect(View root) {
+        Object r = root.getTag(TAG_SIG + 1);
+        if (r instanceof Rect && !((Rect) r).isEmpty()) return new Rect((Rect) r);
+        return new Rect(0, 0, root.getWidth(), root.getHeight());
+    }
 
     private static void listenPrefs(Context c) {
         if (prefListener != null) return;
@@ -3036,7 +3051,7 @@ public final class Glass {
                 if (!(seen instanceof Long) || now - (Long) seen > 250) pickerWindow(v, c, dark);
                 v.setTag(TAG_PICKER_SEEN, now);
             } else if (HonorGlass.available()) reshapePreview(v, c, dark, dp);
-            if (isPicker) LongPressEdit.onPicker(v); else LongPressEdit.onPreview(v);
+            if (isPicker) { if (v.isShown()) Focus.on(v); LongPressEdit.onPicker(v); } else LongPressEdit.onPreview(v);
             return;
         }
         styled.put(v, sig);
@@ -3069,7 +3084,7 @@ public final class Glass {
             // the popup window's own glass takes the bubble's exact shape: unshaped, it drew a
             // second, bigger box with its own rim round the bubble (the "double" preview)
             v.setTag(0x6c6b0026, target);
-            if (picker) { pickerWindow(v, c, dark); LongPressEdit.onPicker(v); }
+            if (picker) { pickerWindow(v, c, dark); if (v.isShown()) Focus.on(v); LongPressEdit.onPicker(v); }
             else {
                 RectF shape = bubbleShape(target);
                 if (HonorGlass.window(v, c, dark, lastPanel, false, shape, radius)) v.setTag(TAG_PREVIEW_SHAPE, shape);
@@ -3085,6 +3100,7 @@ public final class Glass {
             kd.panelRadius = Math.min(18 * dp, Math.min(target.getWidth(), target.getHeight()) / 2.4f);
             target.setBackground(kd);
             if (target instanceof ViewGroup) universalHighlights((ViewGroup) target, dark, dp);
+            if (isPicker && v.isShown()) Focus.on(v);
             L.d("popup universal glass on " + target.getClass().getSimpleName());
         }
     }

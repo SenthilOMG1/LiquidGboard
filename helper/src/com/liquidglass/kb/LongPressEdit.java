@@ -99,6 +99,10 @@ final class LongPressEdit {
         }
     }
 
+    static boolean showing() {
+        return shown;
+    }
+
     /** Glass saw the accent picker (each show and each frame it is up): anchor the bubble to it. */
     static void onPicker(View v) {
         if (root == null || key == null) return;
@@ -180,6 +184,7 @@ final class LongPressEdit {
         int d = bubbleSize();
         ((FrameLayout) rv).addView(bubble, new FrameLayout.LayoutParams(d, d, Gravity.TOP | Gravity.LEFT));
         shown = true;
+        Focus.on();
         place();
         selected = picker.isEmpty();                 // alone above the key: chosen already, like a single alternate
         bubble.setSelected(selected);
