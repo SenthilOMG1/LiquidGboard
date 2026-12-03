@@ -365,7 +365,7 @@ public class SettingsActivity extends Activity {
         });
     }
 
-    static final String VERSION = "0.93";
+    static final String VERSION = "0.94";
     private static final String REPO = "https://github.com/SenthilOMG1/LiquidGboard";
     private static final String KOFI = "https://ko-fi.com/senthil27";
 
