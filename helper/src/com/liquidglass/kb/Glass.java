@@ -3237,6 +3237,15 @@ public final class Glass {
         int[] p = new int[2];
         target.getLocationOnScreen(p);
         RectF t = new RectF(p[0], p[1], p[0] + target.getWidth(), p[1] + target.getHeight());
+        // Gboard draws the accents offset inside its frame view: the panel is where the accents
+        // really are (their cells' union, a little margin), not the frame's own bounds
+        RectF cells = new RectF();
+        accentCells(target, cells, 0);
+        if (cells.width() > target.getWidth() * 0.4f && cells.height() > 0) {
+            float m = 6 * target.getResources().getDisplayMetrics().density;
+            cells.inset(-m, -m);
+            t = cells;
+        }
         if (tab != null) tab.setEmpty();
         if (k == null || !k.isShown()) return t;
         int[] q = new int[2];
@@ -3246,6 +3255,24 @@ public final class Glass {
         if (kTop < t.top + 24 * dp || kTop >= t.bottom - 4 * dp || kR <= t.left || kL >= t.right) return t;
         if (tab != null) tab.set(Math.max(kL, t.left), kTop, Math.min(kR, t.right), t.bottom);
         return new RectF(t.left, t.top, t.right, kTop);
+    }
+
+    /** Union (screen) of the visible accent letters' views under {@code v}. */
+    private static void accentCells(View v, RectF out, int depth) {
+        if (v.getVisibility() != View.VISIBLE || depth > 8) return;
+        if (v instanceof TextView) {
+            CharSequence s = ((TextView) v).getText();
+            if (s == null || s.length() == 0 || v.getWidth() == 0) return;
+            int[] q = new int[2];
+            v.getLocationOnScreen(q);
+            RectF r = new RectF(q[0], q[1], q[0] + v.getWidth(), q[1] + v.getHeight());
+            if (out.isEmpty()) out.set(r); else out.union(r);
+            return;
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) accentCells(g.getChildAt(i), out, depth + 1);
+        }
     }
 
     private static RectF bubbleShape(View target) {

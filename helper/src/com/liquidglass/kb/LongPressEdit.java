@@ -121,9 +121,8 @@ final class LongPressEdit {
             Object tg = v.getTag(0x6c6b0026);
             View b = tg instanceof View ? (View) tg : v;
             if (b.getWidth() == 0 || !b.isShown()) return;
-            int[] p = new int[2], kp = new int[2];
-            b.getLocationOnScreen(p);
-            RectF r = new RectF(p[0], p[1], p[0] + b.getWidth(), p[1] + b.getHeight());
+            int[] kp = new int[2];
+            RectF r = Glass.pickerPanel(b, null, key);          // where the accents really are
             if (r.equals(picker)) return;
             // a picker still up from the previous key is not ours
             key.getLocationOnScreen(kp);
