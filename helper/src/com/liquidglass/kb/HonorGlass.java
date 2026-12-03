@@ -203,8 +203,12 @@ final class HonorGlass {
                     blur.setScale(0.25f);
                     tintScale = 2.2f;
                     break;
-                case HIGHLIGHT:
                 case SELECT:
+                    blur.setRadius(1f);
+                    blur.setScale(0.25f);
+                    tintScale = 0f;
+                    break;
+                case HIGHLIGHT:
                     blur.setRadius(0f);
                     tintScale = 0f;
                     break;
@@ -242,6 +246,13 @@ final class HonorGlass {
                 blur.setMultiMaskColors(new int[]{(a0 << 24) | milk, (a1 << 24) | 0xfcfcfc},
                         new BlendMode[]{BlendMode.SRC_OVER, BlendMode.LIGHTEN});
             }
+            if (kind == Kind.SELECT) {
+                // the glass mask colour came out near-black: the hue goes in the blur's tint layer
+                // (the one that makes light glass white), the glass on top stays clear
+                int acc = accent(c) & 0xffffff;
+                blur.setMultiMaskColors(new int[]{(0xc0 << 24) | acc, 0x2effffff},
+                        new BlendMode[]{BlendMode.SRC_OVER, BlendMode.SRC_OVER});
+            }
             m.setBlurParamEx(blur);
 
             GlassParamEx g = new GlassParamEx();
@@ -254,10 +265,11 @@ final class HonorGlass {
             if (kind == Kind.HIGHLIGHT) maskColor = dark ? 0x58101318 : 0x24000000;
             // popups: dense enough that the keys underneath dissolve, and LIGHTER than the keyboard
             // (a light grey glass over dark keys, near-white over light ones) so they pop out
-            else if (kind == Kind.PICKER) maskColor = dark ? 0xb84c505a : 0xd8ffffff;
-            else if (kind == Kind.POPUP) maskColor = dark ? 0xbc4c505a : 0xdcffffff;
+            // (a popup window has nothing of its own behind it to blur: only density hides the keys)
+            else if (kind == Kind.PICKER) maskColor = dark ? 0xe84c505a : 0xecffffff;
+            else if (kind == Kind.POPUP) maskColor = dark ? 0xea4c505a : 0xeeffffff;
             // selection: accent-tinted liquid lens (magnifies what it sits on), not a solid dot
-            else if (kind == Kind.SELECT) maskColor = (0x90 << 24) | (accent(c) & 0xffffff);
+            else if (kind == Kind.SELECT) maskColor = 0;
             else if (kind == Kind.ACCENT) maskColor = (0x50 << 24) | (accent(c) & 0xffffff); // lightly tinted glass, not a solid pill
             else if (kind == Kind.KEY && dark) maskColor = (Tint.keyLift() << 24) | 0xffffff; // lifted dark key: a step above the slab
             g.setMaskColor(maskColor);
