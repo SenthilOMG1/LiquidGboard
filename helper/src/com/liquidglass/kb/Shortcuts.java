@@ -27,9 +27,19 @@ final class Shortcuts {
     }
 
     /** Letter -> action, in the user's order. */
+    private static String lastStr;
+    private static java.util.LinkedHashMap<Character, Integer> lastMap;
+
+    /** Letter -> action (a fresh copy: callers may edit it). */
     static java.util.LinkedHashMap<Character, Integer> map(Context c) {
-        java.util.LinkedHashMap<Character, Integer> m = new java.util.LinkedHashMap<>();
+        return new java.util.LinkedHashMap<>(parsed(c));
+    }
+
+    /** Cached parse for the touch path (do not modify). */
+    private static java.util.LinkedHashMap<Character, Integer> parsed(Context c) {
         String s = Prefs.s(c, Prefs.LONG_EDIT_MAP, DEFAULT_MAP);
+        if (s.equals(lastStr) && lastMap != null) return lastMap;
+        java.util.LinkedHashMap<Character, Integer> m = new java.util.LinkedHashMap<>();
         for (String part : s.split(",")) {
             int eq = part.indexOf('=');
             if (eq != 1) continue;
@@ -39,6 +49,8 @@ final class Shortcuts {
                 if (a > 0 && a < NAMES.length && Character.isLetter(ch)) m.put(ch, a);
             } catch (NumberFormatException ignored) {}
         }
+        lastMap = m;
+        lastStr = s;
         return m;
     }
 
@@ -57,7 +69,7 @@ final class Shortcuts {
         if (t == null || t.getText() == null || t.getText().length() != 1) return 0;
         char ch = Character.toLowerCase(t.getText().charAt(0));
         if (!Character.isLetter(ch)) return 0;
-        Integer a = map(k.getContext()).get(ch);
+        Integer a = parsed(k.getContext()).get(ch);
         return a != null ? a : 0;
     }
 
@@ -74,6 +86,19 @@ final class Shortcuts {
     }
 
     static void perform(View root, int act) {
+        try { perform0(root, act); } catch (Throwable t) { L.e("editing shortcut " + act, t); }
+    }
+
+    /** true / false, or null when the app can't tell us. */
+    private static Boolean hasSelection(InputConnection ic) {
+        CharSequence sel = ic.getSelectedText(0);
+        if (sel != null) return sel.length() > 0;
+        android.view.inputmethod.ExtractedText et = ic.getExtractedText(new android.view.inputmethod.ExtractedTextRequest(), 0);
+        if (et != null) return et.selectionStart != et.selectionEnd;
+        return null;
+    }
+
+    private static void perform0(View root, int act) {
         InputMethodService ims = Glass.ims(root.getContext());
         InputConnection ic = ims != null ? ims.getCurrentInputConnection() : null;
         if (ic == null) return;
@@ -82,8 +107,11 @@ final class Shortcuts {
             case CUT:
             case COPY: {
                 // nothing selected: the whole field (copying "nothing" looked like the shortcut did nothing)
-                CharSequence sel = ic.getSelectedText(0);
-                if (sel == null || sel.length() == 0) {
+                Boolean has = hasSelection(ic);
+                if (has == null) {
+                    // unknown: the app's own action (never select-all + cut blind)
+                    ic.performContextMenuAction(act == CUT ? android.R.id.cut : android.R.id.copy);
+                } else if (!has) {
                     if (act == CUT) { ic.performContextMenuAction(android.R.id.selectAll); ic.performContextMenuAction(android.R.id.cut); }
                     else copyAll(root.getContext(), ic);
                 } else {
@@ -109,6 +137,7 @@ final class Shortcuts {
             all = (b != null ? b.toString() : "") + (a != null ? a.toString() : "");
         }
         if (all.length() == 0) return;
+        if (all.length() > 200000) all = all.subSequence(0, 200000);   // binder limit for the clipboard
         android.content.ClipboardManager cm = (android.content.ClipboardManager) c.getSystemService(Context.CLIPBOARD_SERVICE);
         if (cm != null) cm.setPrimaryClip(android.content.ClipData.newPlainText("text", all));
     }

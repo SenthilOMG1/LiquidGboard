@@ -59,7 +59,17 @@ public final class Haptics {
 
     /** Called first thing in InputView.dispatchTouchEvent, before Gboard plays its haptic. */
     /** Patched hook (new installs): Haptics first, then editing shortcuts may take the gesture. */
+    private static java.lang.ref.WeakReference<View> touchRoot;
+
+    /** The keyboard view that last got a touch (any phone), or null. */
+    static View touchRoot() {
+        View r = touchRoot != null ? touchRoot.get() : null;
+        return r != null && r.isAttachedToWindow() ? r : null;
+    }
+
     public static boolean touchConsume(View root, android.view.MotionEvent ev) {
+        if (ev.getActionMasked() == android.view.MotionEvent.ACTION_DOWN && (touchRoot == null || touchRoot.get() != root))
+            touchRoot = new java.lang.ref.WeakReference<>(root);
         boolean consumed = false;
         try { consumed = LongPressEdit.onTouch(root, ev); } catch (Throwable t) { L.e("long edit touch", t); }
         if (!consumed) touch(root, ev);

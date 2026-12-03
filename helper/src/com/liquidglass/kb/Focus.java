@@ -30,19 +30,29 @@ final class Focus {
 
     /** A long-press popup is showing. Idempotent: Glass calls it every time it sees the picker. */
     static void on(View popup) {
-        if (popup != null && (popupRef == null || popupRef.get() != popup)) {
+        View kr = keyRef != null ? keyRef.get() : null;
+        if (popup != null && (popupRef == null || popupRef.get() != popup || kr == null || !kr.isShown())) {
             popupRef = new java.lang.ref.WeakReference<>(popup);
             View k = Haptics.pressedKey();
             keyRef = k != null ? new java.lang.ref.WeakReference<>(k) : null;
         }
+        if (on && (shade == null || !shade.isAttachedToWindow())) { on = false; shade = null; }   // window torn down under us
         if (on) return;
         try {
             View root = Glass.bodyRoot();
-            if (root == null || !root.isShown()) return;
+            Rect body;
+            if (root != null) body = Glass.bodyRect(root);
+            else {
+                // no Honor body glass (other phones): the keyboard block holding the touched keys
+                root = Haptics.touchRoot();
+                if (root == null) return;
+                body = keyboardRect(root);
+                if (body == null) return;
+            }
+            if (!root.isShown()) return;
             View rv = root.getRootView();
             if (!(rv instanceof FrameLayout)) return;
             float dp = root.getResources().getDisplayMetrics().density;
-            Rect body = Glass.bodyRect(root);
             int[] r = new int[2], o = new int[2];
             root.getLocationOnScreen(r);
             rv.getLocationOnScreen(o);
@@ -78,7 +88,23 @@ final class Focus {
         }
     };
 
+    /** The tallest ancestor of the pressed key that is still keyboard-sized, in root coordinates. */
+    private static Rect keyboardRect(View root) {
+        View k = Haptics.pressedKey();
+        if (k == null || root.getHeight() == 0) return null;
+        View best = null;
+        for (View x = k; x != null && x != root; x = x.getParent() instanceof View ? (View) x.getParent() : null) {
+            if (x.getHeight() < root.getHeight() * 0.6f && x.getWidth() >= root.getWidth() * 0.8f) best = x;
+        }
+        if (best == null) return null;
+        int[] a = new int[2], b = new int[2];
+        best.getLocationOnScreen(a);
+        root.getLocationOnScreen(b);
+        return new Rect(a[0] - b[0], a[1] - b[1], a[0] - b[0] + best.getWidth(), a[1] - b[1] + best.getHeight());
+    }
+
     static void off() {
+        if (shade != null) shade.removeCallbacks(WATCH);
         on = false;
         popupRef = null;
         keyRef = null;
@@ -124,7 +150,8 @@ final class Focus {
                 View b = tg instanceof View ? (View) tg : pop;
                 if (b.getWidth() > 0) {
                     RectF tab = new RectF();
-                    RectF pn = Glass.pickerPanel(b, tab, keyRef != null ? keyRef.get() : null);
+                    View pk = Glass.pickerKey(pop);
+                    RectF pn = Glass.pickerPanel(b, tab, pk != null ? pk : keyRef != null ? keyRef.get() : null);
                     float rr = Math.min(18 * dp, Math.min(pn.width(), pn.height()) / 2.4f);
                     cut(c, pn.left - at[0], pn.top - at[1], pn.right - at[0], pn.bottom - at[1], rr);
                     if (!tab.isEmpty()) cut(c, tab.left - at[0], tab.top - at[1], tab.right - at[0], tab.bottom - at[1], Math.min(14 * dp, tab.width() / 3f));
@@ -138,7 +165,7 @@ final class Focus {
             r.set(0, 0, getWidth(), getHeight());
             c.drawRoundRect(r, radius, radius, p);
             c.restoreToCount(saved);
-            if (on) postInvalidateOnAnimation();       // popups appear / move under the finger
+            if (on && isAttachedToWindow()) postInvalidateOnAnimation();       // popups appear / move under the finger
         }
 
         private void cut(Canvas c, float l, float t, float rt, float b, float rr) {
