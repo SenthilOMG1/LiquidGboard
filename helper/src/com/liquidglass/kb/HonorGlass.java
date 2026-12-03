@@ -81,13 +81,13 @@ final class HonorGlass {
             HnLiquidGlassMaterial m = new HnLiquidGlassMaterial();
             BlurParamEx b = new BlurParamEx();
             // the views refract this layer, so its blur caps how frosted any slab can look
-            b.setRadius(bodyBlur(c) * 0.25f * (picker ? 2.2f : panel ? 1.7f : 1.4f));   // picker: a touch more, still liquid
+            b.setRadius(bodyBlur(c) * 0.25f * (picker ? 4.0f : panel ? 1.7f : 1.4f));   // picker: frosted
             b.setScale(0.25f);
             if (picker) {
                 // the picker has no view glass of its own: its window blur carries the smoky tint
                 // (the keys underneath dissolve, the accents stay readable)
-                if (dark) b.setMultiMaskColors(new int[]{0xb4141720, 0x334d4d4d}, new BlendMode[]{BlendMode.SRC_OVER, BlendMode.LUMINOSITY});
-                else b.setMultiMaskColors(new int[]{0xc8f4f5f8, 0x40fcfcfc}, new BlendMode[]{BlendMode.SRC_OVER, BlendMode.LIGHTEN});
+                if (dark) b.setMultiMaskColors(new int[]{0xcc1a1d24, 0x404d4d4d}, new BlendMode[]{BlendMode.SRC_OVER, BlendMode.LUMINOSITY});
+                else b.setMultiMaskColors(new int[]{0xdcf6f7f9, 0x50fcfcfc}, new BlendMode[]{BlendMode.SRC_OVER, BlendMode.LIGHTEN});
             }
             m.setBlurParamEx(b);
             if (shape != null) {
@@ -249,9 +249,10 @@ final class HonorGlass {
                     // tint (it floats over other letters), not a milky frost
                     // blur hard enough that the letters underneath dissolve (readable accents),
                     // still clear glass: blur, not a milky tint
-                    blur.setRadius(Math.max(50f, bodyBlur(c)) * 0.25f * 4.0f);   // floor: a low blur setting left the keys sharp under the symbols
+                    // frosted: heavy blur so whatever sits behind (keys, app text) turns to soft colour
+                    blur.setRadius(Math.max(120f, bodyBlur(c) * 2.4f));
                     blur.setScale(0.25f);
-                    tintScale = 2.2f;
+                    tintScale = 2.6f;
                     break;
                 case SELECT:
                     blur.setRadius(1f);
@@ -308,7 +309,7 @@ final class HonorGlass {
             // selection lens: a dark smoky lens on dark glass, so the white letter on it stays
             // readable even when it magnifies a white app behind
             if (kind == Kind.HIGHLIGHT) maskColor = dark ? 0x58101318 : 0x24000000;
-            else if (kind == Kind.PICKER) maskColor = dark ? 0xb4101318 : 0xc8f4f5f8; // dense smoke: the keys underneath dissolve
+            else if (kind == Kind.PICKER) maskColor = dark ? 0xcc1a1d24 : 0xdcf6f7f9; // frosted: nothing behind reads through
             else if (kind == Kind.POPUP) maskColor = dark ? 0xbc101318 : 0xccf4f5f8;  // key preview: no letters read through
             // selection: accent-tinted liquid lens (magnifies what it sits on), not a solid dot
             else if (kind == Kind.SELECT) maskColor = 0;
