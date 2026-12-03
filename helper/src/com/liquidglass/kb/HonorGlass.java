@@ -55,7 +55,7 @@ final class HonorGlass {
         return available;
     }
 
-    enum Kind { BODY, PANEL, KEY, ACCENT, POPUP, PICKER, HIGHLIGHT }
+    enum Kind { BODY, PANEL, KEY, ACCENT, POPUP, PICKER, HIGHLIGHT, SELECT }
 
     /** @param panel emoji grid / toolbar panel showing: heavier backdrop so nothing reads through */
     static boolean window(View anyView, Context c, boolean dark, boolean panel) {
@@ -204,6 +204,7 @@ final class HonorGlass {
                     tintScale = 2.2f;
                     break;
                 case HIGHLIGHT:
+                case SELECT:
                     blur.setRadius(0f);
                     tintScale = 0f;
                     break;
@@ -223,6 +224,11 @@ final class HonorGlass {
                 // smoky blue-grey instead of pure black, so dark glass still reads as glass
                 int smoke = 0x14161c;
                 int a0d = a0 * 3 / 4;
+                if (kind == Kind.POPUP || kind == Kind.PICKER) {
+                    // popups float a step ABOVE the dark keys (iOS): lighter grey glass, so they stand out
+                    smoke = 0x4a4e58;
+                    a0d = Math.min(235, a0 * 9 / 10);
+                }
                 if ((kind == Kind.BODY || kind == Kind.PANEL) && Tint.lifted()) {
                     // over near-black (Chrome's strip under the page) dark smoke reads as a hole:
                     // a lighter grey-blue frost makes the slab look like glass again
@@ -246,13 +252,17 @@ final class HonorGlass {
             // selection lens: a dark smoky lens on dark glass, so the white letter on it stays
             // readable even when it magnifies a white app behind
             if (kind == Kind.HIGHLIGHT) maskColor = dark ? 0x58101318 : 0x24000000;
-            else if (kind == Kind.PICKER) maskColor = dark ? 0xb4101318 : 0xc8f4f5f8; // dense smoke: the keys underneath dissolve
-            else if (kind == Kind.POPUP) maskColor = dark ? 0xbc101318 : 0xccf4f5f8;  // neighbours don't read through  // key preview: no letters read through
+            // popups: dense enough that the keys underneath dissolve, and LIGHTER than the keyboard
+            // (a light grey glass over dark keys, near-white over light ones) so they pop out
+            else if (kind == Kind.PICKER) maskColor = dark ? 0xb84c505a : 0xd8ffffff;
+            else if (kind == Kind.POPUP) maskColor = dark ? 0xbc4c505a : 0xdcffffff;
+            // selection: accent-tinted liquid lens (magnifies what it sits on), not a solid dot
+            else if (kind == Kind.SELECT) maskColor = (0x90 << 24) | (accent(c) & 0xffffff);
             else if (kind == Kind.ACCENT) maskColor = (0x50 << 24) | (accent(c) & 0xffffff); // lightly tinted glass, not a solid pill
             else if (kind == Kind.KEY && dark) maskColor = (Tint.keyLift() << 24) | 0xffffff; // lifted dark key: a step above the slab
             g.setMaskColor(maskColor);
             // the slab refracts gently, keys are lenses, the selection lens magnifies hardest
-            float boost = kind == Kind.BODY || kind == Kind.PANEL ? 0.35f : kind == Kind.HIGHLIGHT ? 2.2f : 1f;
+            float boost = kind == Kind.BODY || kind == Kind.PANEL ? 0.35f : kind == Kind.HIGHLIGHT || kind == Kind.SELECT ? 2.2f : 1f;
             g.setRefraction(Math.min(1f, refraction * boost));
             g.setThickness(thickness);
             g.setDepth(depth);
@@ -270,6 +280,7 @@ final class HonorGlass {
                 EdgeLightParamEx e = new EdgeLightParamEx(235, 5f * edge / 0.7f);
                 // dark glass needs a brighter rim to read as glass at all
                 int ea = (int) Math.min(255, (dark ? 160 : 230) * edge / 0.7f);
+                if (kind == Kind.POPUP || kind == Kind.PICKER || kind == Kind.SELECT) ea = Math.min(255, ea + 60);   // popups: a crisper rim
                 e.setColor((ea << 24) | 0xffffff);
                 m.setEdgeLightParamEx(e);
             }
