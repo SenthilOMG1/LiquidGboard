@@ -3159,7 +3159,7 @@ public final class Glass {
         return k instanceof View ? (View) k : null;
     }
 
-    private static final int TAG_PICKER_WIN = 0x6c6b0030;
+    private static final int TAG_PICKER_WIN = 0x6c6b0038;
 
     private static void pickerWindowIfMoved(View v, Context c, boolean dark) {
         Object tg = v.getTag(0x6c6b0026);
