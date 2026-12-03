@@ -30,6 +30,8 @@ final class LongPressEdit {
     private static final RectF hit = new RectF();      // bubble, screen coordinates
     private static final RectF picker = new RectF();   // picker bubble, screen coordinates (empty: none)
     private static boolean first;                      // bubble on the picker's left
+    private static View preview;                       // Gboard's key preview (popup) for this key
+    private static final java.util.ArrayList<View> hiddenLabels = new java.util.ArrayList<>();
     private static float keyTop, keyBottom;
 
     private static final Runnable SHOW = new Runnable() {
@@ -115,6 +117,41 @@ final class LongPressEdit {
         }
     }
 
+    /** Glass saw a key preview while a long press may be building: our card takes its place. */
+    static void onPreview(View v) {
+        if (root == null || key == null) return;
+        preview = v;
+        if (shown && picker.isEmpty()) place();
+    }
+
+    /** The preview bubble of OUR key, in screen coordinates, or null. */
+    private static RectF previewRect() {
+        if (preview == null) return null;
+        Object tg = preview.getTag(0x6c6b0026);
+        View b = tg instanceof View ? (View) tg : preview;
+        if (b.getWidth() == 0 || !b.isShown()) return null;
+        int[] p = new int[2], k = new int[2];
+        b.getLocationOnScreen(p);
+        key.getLocationOnScreen(k);
+        float cx = p[0] + b.getWidth() / 2f;
+        if (Math.abs(cx - (k[0] + key.getWidth() / 2f)) > key.getWidth()) return null;   // another key's preview
+        if (p[1] > keyBottom) return null;
+        return new RectF(p[0], p[1], p[0] + b.getWidth(), p[1] + b.getHeight());
+    }
+
+    /** Gboard's letter inside its preview would show through our card: hide it while we are up. */
+    private static void hidePreviewLabel() {
+        if (preview == null) return;
+        Object tg = preview.getTag(0x6c6b0026);
+        View b = tg instanceof View ? (View) tg : preview;
+        if (!(b instanceof ViewGroup)) return;
+        ViewGroup g = (ViewGroup) b;
+        for (int i = 0; i < g.getChildCount(); i++) {
+            View ch = g.getChildAt(i);
+            if (ch.getAlpha() > 0f && !hiddenLabels.contains(ch)) { ch.setAlpha(0f); hiddenLabels.add(ch); }
+        }
+    }
+
     private static boolean onKey(float sx, float sy) {
         int[] p = new int[2];
         key.getLocationOnScreen(p);
@@ -169,7 +206,13 @@ final class LongPressEdit {
         rv.getLocationOnScreen(o);
         int screenW = root.getResources().getDisplayMetrics().widthPixels;
         float x, y;
-        if (!picker.isEmpty()) {
+        int w = d, h = d;
+        RectF pv = picker.isEmpty() ? previewRect() : null;
+        if (pv != null) {
+            // exactly where Gboard's own preview is: our card replaces it
+            x = pv.left; y = pv.top; w = Math.round(pv.width()); h = Math.round(pv.height());
+            hidePreviewLabel();
+        } else if (!picker.isEmpty()) {
             boolean wantFirst = Prefs.b(root.getContext(), Prefs.LONG_EDIT_FIRST);
             float right = picker.right + 6 * dp, left = picker.left - 6 * dp - d;
             first = wantFirst ? left >= 0 : right + d > screenW;                      // no room: the other side
@@ -184,11 +227,13 @@ final class LongPressEdit {
             y = keyTop - d - 6 * dp;                // where Gboard puts its own popup
         }
         bubble.card = picker.isEmpty();
-        x = Math.max(4 * dp, Math.min(screenW - d - 4 * dp, x));
-        hit.set(x, y, x + d, y + d);
+        if (pv == null) x = Math.max(4 * dp, Math.min(screenW - w - 4 * dp, x));
+        hit.set(x, y, x + w, y + h);
+        ViewGroup.LayoutParams lp = bubble.getLayoutParams();
+        if (lp != null && (lp.width != w || lp.height != h)) { lp.width = w; lp.height = h; bubble.setLayoutParams(lp); }
         bubble.setX(x - o[0]);
         bubble.setY(y - o[1]);
-        bubble.glass(d);
+        bubble.glass(w, h);
     }
 
     private static void reset() {
@@ -207,6 +252,9 @@ final class LongPressEdit {
         key = null;
         act = 0;
         picker.setEmpty();
+        for (View v : hiddenLabels) v.setAlpha(1f);
+        hiddenLabels.clear();
+        preview = null;
     }
 
     /** The shortcut bubble: glass circle, the action's icon; selected = solid accent, white icon. */
@@ -235,11 +283,17 @@ final class LongPressEdit {
             setFocusable(false);
         }
 
-        void glass(int d) {
+        private String glassSig;
+
+        void glass(int w, int h) {
             boolean dark = Glass.dark(getContext());
+            String sig = w + "x" + h + card + dark;
+            if (sig.equals(glassSig)) return;
+            glassSig = sig;
+            int d = Math.min(w, h);
             float rr = card ? Math.min(18 * getResources().getDisplayMetrics().density, d / 2.4f) : d / 2f;
             honor = HonorGlass.available()
-                    && HonorGlass.apply(this, HonorGlass.Kind.PICKER, new RectF(0, 0, d, d), rr, dark, 0, 0, -1);
+                    && HonorGlass.apply(this, HonorGlass.Kind.PICKER, new RectF(0, 0, w, h), rr, dark, 0, 0, -1);
             int ls = card ? Math.round(d * 0.78f) : d - Math.round(2 * getResources().getDisplayMetrics().density);
             lens.setLayoutParams(new FrameLayout.LayoutParams(ls, ls, Gravity.CENTER));
             boolean glassLens = HonorGlass.available()

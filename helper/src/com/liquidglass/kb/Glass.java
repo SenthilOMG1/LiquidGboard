@@ -3036,7 +3036,7 @@ public final class Glass {
                 if (!(seen instanceof Long) || now - (Long) seen > 250) pickerWindow(v, c, dark);
                 v.setTag(TAG_PICKER_SEEN, now);
             } else if (HonorGlass.available()) reshapePreview(v, c, dark, dp);
-            if (isPicker) LongPressEdit.onPicker(v);
+            if (isPicker) LongPressEdit.onPicker(v); else LongPressEdit.onPreview(v);
             return;
         }
         styled.put(v, sig);
@@ -3073,6 +3073,7 @@ public final class Glass {
             else {
                 RectF shape = bubbleShape(target);
                 if (HonorGlass.window(v, c, dark, lastPanel, false, shape, radius)) v.setTag(TAG_PREVIEW_SHAPE, shape);
+                LongPressEdit.onPreview(v);
             }
             HonorGlass.apply(target, picker ? HonorGlass.Kind.PICKER : HonorGlass.Kind.POPUP, null, radius, dark, 0, 0, -1);
             L.d("popup glass on " + target.getClass().getSimpleName() + " " + target.getWidth() + "x" + target.getHeight());
