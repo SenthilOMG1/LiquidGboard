@@ -3065,7 +3065,6 @@ public final class Glass {
                 if (!(seen instanceof Long) || now - (Long) seen > 250) {
                     v.setTag(TAG_PICKER_KEY, Haptics.pressedKey());   // this show's key (the finger then slides)
                     v.setTag(TAG_PICKER_WIN, null);
-                    unfreezePanel(v);
                     pickerMaterial(v, dark, dp);
                 }
                 v.setTag(TAG_PICKER_SEEN, now);
@@ -3108,7 +3107,7 @@ public final class Glass {
         if (bubble == null) stripPopup(v);
         v.setTag(0x6c6b0026, target);                 // the visible bubble (long-press editing anchors to it too)
         v.setTag(TAG_TARGET_SIZE, target.getWidth() + "x" + target.getHeight());
-        if (isPicker) { v.setTag(TAG_PICKER_KEY, Haptics.pressedKey()); v.setTag(TAG_PICKER_SEEN, android.os.SystemClock.uptimeMillis()); target.setTag(TAG_PANEL_LOCAL, null); }
+        if (isPicker) { v.setTag(TAG_PICKER_KEY, Haptics.pressedKey()); v.setTag(TAG_PICKER_SEEN, android.os.SystemClock.uptimeMillis()); }
         if (HonorGlass.available()) {
             boolean picker = v.getClass().getName().contains("Rectangular"); // long-press accent / alternates picker
             float radius = Math.min(18 * dp, Math.min(target.getWidth(), target.getHeight()) / 2.4f);
@@ -3164,6 +3163,14 @@ public final class Glass {
         if (s.equals(v.getTag(TAG_PICKER_WIN))) return;
         v.setTag(TAG_PICKER_WIN, s);
         pickerWindow(v, c, dark);
+        if (pickerLogs < 16) {
+            pickerLogs++;
+            int[] sp = new int[2];
+            target.getLocationOnScreen(sp);
+            float sx = 1f;
+            for (View x = target; x != null; x = x.getParent() instanceof View ? (View) x.getParent() : null) sx *= x.getScaleX();
+            L.d("picker panel " + s + " frame=" + sp[0] + "," + sp[1] + " " + target.getWidth() + "x" + target.getHeight() + " scale=" + sx);
+        }
     }
 
     /** The picker's view glass on the accents panel only (not the key tab its view also spans). */
@@ -3242,22 +3249,16 @@ public final class Glass {
         // really are (their cells' union, a little margin), not the frame's own bounds
         // Layout positions only (no translation / scale): the selected accent animates as the
         // finger slides, and a panel built from drawn positions followed it around
-        // Frozen once the picker has settled (per show): the panel never moves while you slide.
-        RectF cells;
-        Object fz = target.getTag(TAG_PANEL_LOCAL);
-        if (fz instanceof RectF) cells = new RectF((RectF) fz);
-        else {
-            cells = new RectF();
-            accentCells(target, cells, 0, 0f, 0f);
-            if (cells.width() > target.getWidth() * 0.4f && cells.height() > 0) {
-                float m = 10 * target.getResources().getDisplayMetrics().density;
-                cells.inset(-m, -m);
-                if (settled(target)) target.setTag(TAG_PANEL_LOCAL, new RectF(cells));
-            }
-        }
-        boolean fromCells = cells.width() > target.getWidth() * 0.4f && cells.height() > 0;
+        // Screen-space boxes of the accent cells: each cell's layout box mapped through its
+        // parents' real transform (Gboard draws the picker scaled up), but never the cell's own
+        // transform, which the selection animates: the panel stays put while you slide.
+        RectF cells = new RectF();
+        float[] sc = new float[1];
+        accentCells(target, cells, 0, sc);
+        boolean fromCells = cells.width() > 0 && cells.height() > 0;
         if (fromCells) {
-            cells.offset(p[0], p[1]);
+            float m = 10 * target.getResources().getDisplayMetrics().density * (sc[0] > 0 ? sc[0] : 1f);
+            cells.inset(-m, -m);
             t = cells;
             if (tab != null) tab.setEmpty();
         }
@@ -3277,38 +3278,26 @@ public final class Glass {
     }
 
     /** Union of the visible accent letters' LAYOUT boxes under {@code v}, in v-root-local coordinates. */
-    private static final int TAG_PANEL_LOCAL = 0x6c6b0039;
-
-    /** No scale animation running on the view or its parents. */
-    private static boolean settled(View v) {
-        for (View x = v; x != null; x = x.getParent() instanceof View ? (View) x.getParent() : null)
-            if (Math.abs(x.getScaleX() - 1f) > 0.001f || Math.abs(x.getScaleY() - 1f) > 0.001f) return false;
-        return true;
-    }
-
-    /** A new picker show: the panel is measured again. */
-    static void unfreezePanel(View popup) {
-        Object tg = popup.getTag(0x6c6b0026);
-        if (tg instanceof View) ((View) tg).setTag(TAG_PANEL_LOCAL, null);
-        popup.setTag(TAG_PANEL_LOCAL, null);
-    }
-
-    private static void accentCells(View v, RectF out, int depth, float ox, float oy) {
+    /** @param scale receives the parents' cumulative scale (for margins) */
+    private static void accentCells(View v, RectF out, int depth, float[] scale) {
         if (v.getVisibility() != View.VISIBLE || depth > 8) return;
         if (v instanceof TextView) {
             CharSequence s = ((TextView) v).getText();
-            if (s == null || s.length() == 0 || v.getWidth() == 0) return;
-            RectF r = new RectF(ox, oy, ox + v.getWidth(), oy + v.getHeight());
+            if (s == null || s.length() == 0 || v.getWidth() == 0 || !(v.getParent() instanceof View)) return;
+            View p = (View) v.getParent();
+            int[] pp = new int[2];
+            p.getLocationOnScreen(pp);                 // the parent's origin, all real transforms applied
+            float sx = 1f, sy = 1f;
+            for (View x = p; x != null; x = x.getParent() instanceof View ? (View) x.getParent() : null) { sx *= x.getScaleX(); sy *= x.getScaleY(); }
+            float l = pp[0] + (v.getLeft() - p.getScrollX()) * sx, t = pp[1] + (v.getTop() - p.getScrollY()) * sy;
+            RectF r = new RectF(l, t, l + v.getWidth() * sx, t + v.getHeight() * sy);
             if (out.isEmpty()) out.set(r); else out.union(r);
+            scale[0] = Math.max(scale[0], Math.min(sx, sy));
             return;
         }
         if (v instanceof ViewGroup) {
             ViewGroup g = (ViewGroup) v;
-            for (int i = 0; i < g.getChildCount(); i++) {
-                View ch = g.getChildAt(i);
-                // layout + Gboard's static placement offset (translation); never the selection's scale
-                accentCells(ch, out, depth + 1, ox + ch.getLeft() + ch.getTranslationX() - g.getScrollX(), oy + ch.getTop() + ch.getTranslationY() - g.getScrollY());
-            }
+            for (int i = 0; i < g.getChildCount(); i++) accentCells(g.getChildAt(i), out, depth + 1, scale);
         }
     }
 
