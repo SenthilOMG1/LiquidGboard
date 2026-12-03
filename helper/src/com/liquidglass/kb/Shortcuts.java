@@ -79,14 +79,38 @@ final class Shortcuts {
         if (ic == null) return;
         switch (act) {
             case SELECT_ALL: ic.performContextMenuAction(android.R.id.selectAll); break;
-            case CUT: ic.performContextMenuAction(android.R.id.cut); break;
-            case COPY: ic.performContextMenuAction(android.R.id.copy); break;
+            case CUT:
+            case COPY: {
+                // nothing selected: the whole field (copying "nothing" looked like the shortcut did nothing)
+                CharSequence sel = ic.getSelectedText(0);
+                if (sel == null || sel.length() == 0) {
+                    if (act == CUT) { ic.performContextMenuAction(android.R.id.selectAll); ic.performContextMenuAction(android.R.id.cut); }
+                    else copyAll(root.getContext(), ic);
+                } else {
+                    ic.performContextMenuAction(act == CUT ? android.R.id.cut : android.R.id.copy);
+                }
+                break;
+            }
             case PASTE: ic.performContextMenuAction(android.R.id.paste); break;
             case UNDO: ctrlZ(ic, false); break;
             case REDO: ctrlZ(ic, true); break;   // Ctrl+Shift+Z: the framework's redo
         }
         Haptics.fx(root.getContext(), "camera.click_up", true);
         L.d("editing shortcut " + act);
+    }
+
+    /** Copy the field's whole text without moving the cursor or the selection. */
+    private static void copyAll(Context c, InputConnection ic) {
+        CharSequence all = null;
+        android.view.inputmethod.ExtractedText et = ic.getExtractedText(new android.view.inputmethod.ExtractedTextRequest(), 0);
+        if (et != null && et.text != null) all = et.text;
+        if (all == null) {
+            CharSequence b = ic.getTextBeforeCursor(100000, 0), a = ic.getTextAfterCursor(100000, 0);
+            all = (b != null ? b.toString() : "") + (a != null ? a.toString() : "");
+        }
+        if (all.length() == 0) return;
+        android.content.ClipboardManager cm = (android.content.ClipboardManager) c.getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm != null) cm.setPrimaryClip(android.content.ClipData.newPlainText("text", all));
     }
 
     private static void ctrlZ(InputConnection ic, boolean shift) {
