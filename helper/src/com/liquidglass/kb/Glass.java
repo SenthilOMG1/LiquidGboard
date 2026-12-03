@@ -2202,6 +2202,7 @@ public final class Glass {
             // a pill hugging the word, centred: wide single suggestions and long words included
             if (word.trim().isEmpty()) {
                 HonorGlass.clear(k);
+                shiftContent(k, 0f);
                 k.setTag(TAG_CAP, null);
                 k.setBackground(new Probe(k, null, 0));
                 return;
@@ -2215,6 +2216,7 @@ public final class Glass {
             HonorGlass.clear(k);
             k.setTag(TAG_CAP, null);
             k.setTag(TAG_CAP_R, null);
+            shiftContent(k, 0f);
             k.setBackground(new Probe(k, null, 0));
             return;
         }
@@ -2746,6 +2748,7 @@ public final class Glass {
             if (v.getTranslationX() != 0 || v.getTranslationY() != 0) { v.setTranslationX(0); v.setTranslationY(0); }
             if (v.getScaleX() != 1f) { v.setScaleX(1f); v.setScaleY(1f); }
         }
+        shiftContent(k, 0f);                      // the header drop goes with the glass
         k.setTag(TAG_HINT, null);
     }
 
@@ -3003,6 +3006,7 @@ public final class Glass {
 
     private static void hideShapes(Drawable d, int depth) {
         if (d == null || depth > 6) return;
+        if (d instanceof android.graphics.drawable.RippleDrawable || d.getClass().getName().endsWith("FocusRingDrawable")) return;
         if (isShape(d)) { d.setAlpha(0); return; }
         if (d instanceof android.graphics.drawable.DrawableWrapper) { hideShapes(((android.graphics.drawable.DrawableWrapper) d).getDrawable(), depth + 1); return; }
         if (d instanceof android.graphics.drawable.LayerDrawable) {
@@ -3015,6 +3019,7 @@ public final class Glass {
 
     private static boolean paintsShape(Drawable d, int depth) {
         if (d == null || depth > 6) return false;
+        if (d instanceof android.graphics.drawable.RippleDrawable || d.getClass().getName().endsWith("FocusRingDrawable")) return false;
         if (isShape(d)) return d.getAlpha() > 0;              // already hidden by us: not a fill any more
         if (d instanceof android.graphics.drawable.DrawableWrapper) return paintsShape(((android.graphics.drawable.DrawableWrapper) d).getDrawable(), depth + 1);
         if (d instanceof android.graphics.drawable.LayerDrawable) {
