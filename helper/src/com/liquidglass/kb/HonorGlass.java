@@ -2,6 +2,7 @@ package com.liquidglass.kb;
 
 import android.content.Context;
 import android.graphics.BlendMode;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.view.SurfaceControl;
 import android.view.View;
@@ -83,7 +84,13 @@ final class HonorGlass {
             b.setRadius(bodyBlur(c) * 0.25f * (picker ? 2.2f : panel ? 1.7f : 1.4f));   // picker: a touch more, still liquid
             b.setScale(0.25f);
             m.setBlurParamEx(b);
-            if (shape != null) m.setShapeParamEx(rectShape(shape, radius));
+            if (shape != null) {
+                // the window's surface is larger than its content by the shadow insets (popups with
+                // elevation): the blur shape counts from the surface, so shift by them
+                Rect in = surfaceInsets(anyView);
+                if (in != null && (in.left != 0 || in.top != 0)) { shape = new RectF(shape); shape.offset(in.left, in.top); }
+                m.setShapeParamEx(rectShape(shape, radius));
+            }
             boolean on = Prefs.b(c, Prefs.WINDOW_BLUR);
             HnMaterialManager.setWindowLiquidGlassEnable(sc, on, m);
             if (on != windowLogged) { windowLogged = on; L.d("window blur " + (on ? "on" : "off") + (shape != null ? " shape=" + shape.toShortString() : " (whole window)")); }
@@ -109,6 +116,25 @@ final class HonorGlass {
             HnMaterialManager.setWindowLiquidGlassEnable(sc, false, m);
         } catch (Throwable t) {
             L.d("window off failed: " + t);
+        }
+    }
+
+    private static boolean insetsLogged;
+
+    /** WindowManager.LayoutParams.surfaceInsets of the view's window (hidden field), or null. */
+    static Rect surfaceInsets(View v) {
+        try {
+            View r = v.getRootView();
+            Object lp = r != null ? r.getLayoutParams() : null;
+            if (!(lp instanceof android.view.WindowManager.LayoutParams)) return null;
+            java.lang.reflect.Field f = android.view.WindowManager.LayoutParams.class.getField("surfaceInsets");
+            Object o = f.get(lp);
+            Rect in = o instanceof Rect ? (Rect) o : null;
+            if (in != null && !insetsLogged && (in.left != 0 || in.top != 0)) { insetsLogged = true; L.d("popup surface insets " + in.toShortString()); }
+            return in;
+        } catch (Throwable t) {
+            if (!insetsLogged) { insetsLogged = true; L.d("surface insets unreadable: " + t); }
+            return null;
         }
     }
 
