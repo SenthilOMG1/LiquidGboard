@@ -3030,6 +3030,7 @@ public final class Glass {
         if (sig.equals(styled.get(v))) {
             // Gboard reuses the picker window: its blur is re-asserted on every show
             if (isPicker && HonorGlass.available()) pickerWindow(v, c, dark);
+            else if (HonorGlass.available()) reshapePreview(v, c, dark, dp);
             return;
         }
         styled.put(v, sig);
@@ -3062,7 +3063,10 @@ public final class Glass {
             // second, bigger box with its own rim round the bubble (the "double" preview)
             v.setTag(0x6c6b0026, target);
             if (picker) pickerWindow(v, c, dark);
-            else HonorGlass.window(v, c, dark, lastPanel, false, bubbleShape(target), radius);
+            else {
+                RectF shape = bubbleShape(target);
+                if (HonorGlass.window(v, c, dark, lastPanel, false, shape, radius)) v.setTag(TAG_PREVIEW_SHAPE, shape);
+            }
             HonorGlass.apply(target, picker ? HonorGlass.Kind.PICKER : HonorGlass.Kind.POPUP, null, radius, dark, 0, 0, -1);
             L.d("popup glass on " + target.getClass().getSimpleName() + " " + target.getWidth() + "x" + target.getHeight());
             if (target instanceof ViewGroup) glassHighlights((ViewGroup) target, dark, dp, picker);
@@ -3078,6 +3082,26 @@ public final class Glass {
     }
 
     private static int pickerLogs;
+
+    private static final int TAG_PREVIEW_SHAPE = 0x6c6b0029;
+
+    /**
+     * Gboard reuses one preview window and moves the bubble inside it from key to key: the window
+     * glass stayed where the first bubble was, a second glass square next to the letter (the
+     * intermittent "double" while typing). Checked before every frame; re-shaped only on a move.
+     */
+    private static void reshapePreview(View v, Context c, boolean dark, float dp) {
+        Object tg = v.getTag(0x6c6b0026);
+        if (!(tg instanceof View)) return;
+        View target = (View) tg;
+        if (target.getWidth() == 0 || target.getHeight() == 0 || !target.isAttachedToWindow()) return;
+        RectF shape = bubbleShape(target);
+        Object had = v.getTag(TAG_PREVIEW_SHAPE);
+        if (had instanceof RectF && Math.abs(((RectF) had).left - shape.left) < 1f && Math.abs(((RectF) had).top - shape.top) < 1f
+                && Math.abs(((RectF) had).width() - shape.width()) < 1f && Math.abs(((RectF) had).height() - shape.height()) < 1f) return;
+        float radius = Math.min(18 * dp, Math.min(target.getWidth(), target.getHeight()) / 2.4f);
+        if (HonorGlass.window(v, c, dark, lastPanel, false, shape, radius)) v.setTag(TAG_PREVIEW_SHAPE, shape);
+    }
 
     /** The bubble's rectangle in its window's coordinates (window glass shape). */
     private static RectF bubbleShape(View target) {
