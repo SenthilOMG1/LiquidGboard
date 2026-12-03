@@ -229,6 +229,8 @@ Made by Senthil & Miya.
   to get past Gboard's signature check. LiquidGboard is built from stock Gboard and contains no PixelBoard code.
 - **ARSCLib / APKEditor** (REAndroid): the APK, resource and dex engine behind the installer (Apache-2.0).
 - **liquid-glass-studio** (iyinchao): the edge-lighting model of the universal glass (MIT).
+- **[rctyt](https://github.com/rctyt)**: testing, bug reports and screenshots behind many of the fixes (key borders,
+  popups, light theme, foldables). Thank you!
 - **apksig** (Android Open Source Project): signing and signature checks in the installer (Apache-2.0).
 - **Liquid-Glass-Android** (pandadog / QWEA0): the universal shader adapts its glass maths (MIT).
 
