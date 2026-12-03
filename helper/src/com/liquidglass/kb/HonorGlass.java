@@ -102,7 +102,11 @@ final class HonorGlass {
         try {
             SurfaceControl sc = HnMaterialManager.getSurfaceControl(anyView);
             if (sc == null || !sc.isValid()) return;
-            HnMaterialManager.setWindowLiquidGlassEnable(sc, false, new HnLiquidGlassMaterial());
+            HnLiquidGlassMaterial m = new HnLiquidGlassMaterial();
+            BlurParamEx b = new BlurParamEx();                    // the call logs the material: it needs a blur
+            b.setRadius(0f);
+            m.setBlurParamEx(b);
+            HnMaterialManager.setWindowLiquidGlassEnable(sc, false, m);
         } catch (Throwable t) {
             L.d("window off failed: " + t);
         }
