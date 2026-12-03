@@ -99,6 +99,11 @@ public final class Glass {
                         // every show: force a full glass pass now and twice more as it settles
                         styled.remove(root);
                         root.setTag(TAG_SIG + 1, null);
+                        if (root.getTag(TAG_STALE) != null) {         // settings changed while hidden: every key is re-glassed
+                            root.setTag(TAG_STALE, null);
+                            Object ks = root.getTag(TAG_KEYS);
+                            if (ks instanceof ArrayList) for (Object k : (ArrayList<?>) ks) styled.remove(k);
+                        }
                         root.post(restyle);
                         root.postDelayed(new Runnable() { @Override public void run() { styled.remove(root); root.post(restyle); } }, 160);
                         root.postDelayed(new Runnable() { @Override public void run() { styled.remove(root); root.post(restyle); } }, 450);
@@ -303,7 +308,9 @@ public final class Glass {
                 if (sig.equals(styled.get(k)) && k.getBackground() instanceof Probe) continue;
                 styled.put(k, sig);
                 float d = Math.min(k.getWidth(), k.getHeight()) - 10 * dp;
-                RectF cap = new RectF((k.getWidth() - d) / 2f, (k.getHeight() - d) / 2f, (k.getWidth() + d) / 2f, (k.getHeight() + d) / 2f);
+                float drop = headerDrop(dp);
+                RectF cap = new RectF((k.getWidth() - d) / 2f, (k.getHeight() - d) / 2f + drop, (k.getWidth() + d) / 2f, (k.getHeight() + d) / 2f + drop);
+                shiftContent(k, drop);
                 HonorGlass.apply(k, HonorGlass.Kind.ACCENT, cap, d / 2f, dark, 0, 0, -1);
                 k.setTag(TAG_CAP, cap);
                 k.setTag(TAG_CAP_R, d / 2f);
@@ -668,7 +675,7 @@ public final class Glass {
                 lost = true;
                 continue;
             }
-            if (k instanceof ViewGroup && innerFill((ViewGroup) k)) { trace("strip " + idName(k)); stripBackgrounds(k); }
+            if (k instanceof ViewGroup && (innerFill((ViewGroup) k) || (k.getForeground() != null && paintsShape(k.getForeground(), 0)))) { trace("strip " + idName(k)); stripBackgrounds(k); }
             Object ls = k.getTag(TAG_LBLOBJ);
             if (ls != null && k.getTag(TAG_CAP) != null) {
                 TextView mt = mainText(k);
@@ -1280,6 +1287,10 @@ public final class Glass {
                 for (WeakReference<View> w : roots) {
                     View r = w.get();
                     if (r != null && r.isAttachedToWindow()) {
+                        // a slider changed in the settings page: the keyboard window is hidden, its surface
+                        // gone, so glass applied to the keys now never reaches the compositor, yet the keys
+                        // are marked as styled for the new generation. Re-glass every key when it is shown.
+                        if (r.getWindowVisibility() != View.VISIBLE) r.setTag(TAG_STALE, Boolean.TRUE);
                         r.removeCallbacks((Runnable) r.getTag(TAG_SIG));
                         r.post((Runnable) r.getTag(TAG_SIG));
                     }
@@ -1308,6 +1319,7 @@ public final class Glass {
     private static Context appCtx;
 
     static final int TAG_CAP = 0x6c6b0010;
+    private static final int TAG_STALE = 0x6c6b0031;
     private static final int TAG_POPUP_ROOT = 0x6c6b0011;
     private static final int TAG_REFRESH = 0x6c6b0012;
 
@@ -1354,7 +1366,7 @@ public final class Glass {
 
     /** After Gboard refreshed a key: its inner holders lose their fills again, labels follow contrast. */
     static void keyRefreshed(View k) {
-        try { stripInner(k); } catch (Throwable t) { L.e("key refresh", t); }
+        try { stripKeyForeground(k); stripInner(k); } catch (Throwable t) { L.e("key refresh", t); }
     }
 
     /** Gboard paints the action key's pill on an inner holder view, not on the key itself. */
@@ -2209,7 +2221,9 @@ public final class Glass {
         if (honor && inHeader(k)) {
             // toolbar icon keys (✨, mic, menu...): one round glass button, like the mic accent
             float d = Math.min(k.getWidth(), k.getHeight()) - 10 * dp;
-            RectF cap = new RectF((k.getWidth() - d) / 2f, (k.getHeight() - d) / 2f, (k.getWidth() + d) / 2f, (k.getHeight() + d) / 2f);
+            float drop = headerDrop(dp);
+            RectF cap = new RectF((k.getWidth() - d) / 2f, (k.getHeight() - d) / 2f + drop, (k.getWidth() + d) / 2f, (k.getHeight() + d) / 2f + drop);
+            shiftContent(k, drop);
             HonorGlass.apply(k, isAccentKey(k) ? HonorGlass.Kind.ACCENT : HonorGlass.Kind.KEY, cap, d / 2f, dark, 0, 0, -1);
             k.setTag(TAG_CAP, cap);
             k.setTag(TAG_CAP_R, d / 2f);
@@ -2228,11 +2242,32 @@ public final class Glass {
             k.setTag(TAG_CAP_R, null);
             KeyDrawable kd = new KeyDrawable(k, dark, dp);
             kd.round = inHeader(k);
+            if (kd.round) { kd.drop = headerDrop(dp); shiftContent(k, kd.drop); }
             if (isAccentKey(k)) kd.accent = (0x66 << 24) | (HonorGlass.accent(k.getContext()) & 0xffffff);   // toolbar buttons: round glass, like the Honor path
             RectF ucap = capRect(k, dp);
             k.setTag(TAG_CAP, ucap);   // before attaching: the drawable sizes its cap from it; the merge reads it too
             placeHints(k, ucap, dp);
             k.setBackground(kd);
+        }
+    }
+
+    /**
+     * The toolbar / suggestion row sat visually high: the glass slab starts at the top of the header
+     * keys, so its icons and pills had the cap inset (5 dp) above them but cap inset + the next row's
+     * own inset (10 dp) below. The row's caps and their labels drop a few dp together (a
+     * translation of the content: nothing is resized, the keyboard's height and the slab are
+     * unchanged, and nothing can be clipped: the caps stay inside their key views).
+     */
+    static final float HEADER_DROP_DP = 2.5f;
+
+    static float headerDrop(float dp) { return HEADER_DROP_DP * dp; }
+
+    private static void shiftContent(View k, float px) {
+        if (!(k instanceof ViewGroup)) return;
+        ViewGroup g = (ViewGroup) k;
+        for (int i = 0; i < g.getChildCount(); i++) {
+            View ch = g.getChildAt(i);
+            if (Math.abs(ch.getTranslationY() - px) > 0.5f) ch.setTranslationY(px);
         }
     }
 
@@ -2303,7 +2338,9 @@ public final class Glass {
         float tw = label.getPaint().measureText(word) + 36 * dp;
         float w = Math.min(k.getWidth() - 8 * dp, Math.max(tw, 64 * dp));
         float h = Math.max(8 * dp, Math.min(k.getHeight() - 20 * dp, 44 * dp));
-        RectF cap = new RectF((k.getWidth() - w) / 2f, (k.getHeight() - h) / 2f, (k.getWidth() + w) / 2f, (k.getHeight() + h) / 2f);
+        float drop = inHeader(k) ? headerDrop(dp) : 0f;
+        RectF cap = new RectF((k.getWidth() - w) / 2f, (k.getHeight() - h) / 2f + drop, (k.getWidth() + w) / 2f, (k.getHeight() + h) / 2f + drop);
+        if (drop > 0f) shiftContent(k, drop);
         HonorGlass.apply(k, HonorGlass.Kind.KEY, cap, h / 2f, dark, 0, 0, -1);
         k.setTag(TAG_CAP, cap);
         k.setTag(TAG_CAP_R, h / 2f);
@@ -2842,7 +2879,13 @@ public final class Glass {
             }
             // long-press symbol hints (Gboard's "show symbols on keys") sit in the corner of the whole
             // key view: the cap grows to hold them, so they read as part of the key, not stray marks
+            // Vertically the cap keeps the row's height: a two-label key (comma with the emoji above it,
+            // period with its symbol) grew to hold BOTH labels' glyphs and came out taller than its row
+            // neighbours; placeHints moves the secondary label into the cap instead.
+            float capTop = r.top, capBottom = r.bottom;
             includeHints(k, r, dp);
+            r.top = capTop;
+            r.bottom = capBottom;
         } catch (Throwable ignored) {}
         return r;
     }
@@ -2928,6 +2971,7 @@ public final class Glass {
     /** Remove Gboard's painted fills inside a key, keep its label/icon. */
     private static void stripBackgrounds(View v) {
         if (!(v.getBackground() instanceof Probe) && !(v.getBackground() instanceof KeyDrawable)) v.setBackground(null);
+        stripKeyForeground(v);
         if (v instanceof ViewGroup) {
             ViewGroup g = (ViewGroup) v;
             for (int i = 0; i < g.getChildCount(); i++) {
@@ -2937,6 +2981,49 @@ public final class Glass {
                 if (ch instanceof ViewGroup && !(ch instanceof TextView)) stripBackgrounds(ch);
             }
         }
+    }
+
+    /**
+     * Gboard's key skin is not only the background: the keys also carry a foreground LayerDrawable
+     * (log: "bg=InsetDrawable fg=LayerDrawable"). Its painted shape layers (a key outline in the light
+     * theme) were never removed, only the background was, so it stayed over the glass. Drop a
+     * foreground that holds a painted shape; icons / our own strokes stay.
+     */
+    private static void stripKeyForeground(View v) {
+        if (!v.getClass().getName().endsWith("SoftKeyView")) return;
+        Drawable fg = v.getForeground();
+        if (fg == null || fg instanceof RainbowStroke || !paintsShape(fg, 0)) return;
+        if (loggedFills.add("key fg " + dn(fg))) L.d("key foreground stripped: " + idName(v) + " fg=" + dn(fg));
+        if (isShape(fg)) { v.setForeground(null); return; }
+        // hide only the painted shapes inside it: icon layers (the comma key's emoji) stay
+        fg.mutate();
+        hideShapes(fg, 0);
+        fg.invalidateSelf();
+    }
+
+    private static void hideShapes(Drawable d, int depth) {
+        if (d == null || depth > 6) return;
+        if (isShape(d)) { d.setAlpha(0); return; }
+        if (d instanceof android.graphics.drawable.DrawableWrapper) { hideShapes(((android.graphics.drawable.DrawableWrapper) d).getDrawable(), depth + 1); return; }
+        if (d instanceof android.graphics.drawable.LayerDrawable) {
+            android.graphics.drawable.LayerDrawable l = (android.graphics.drawable.LayerDrawable) d;
+            for (int i = 0; i < l.getNumberOfLayers(); i++) hideShapes(l.getDrawable(i), depth + 1);
+            return;
+        }
+        if (d instanceof android.graphics.drawable.DrawableContainer && d.getCurrent() != d) hideShapes(d.getCurrent(), depth + 1);
+    }
+
+    private static boolean paintsShape(Drawable d, int depth) {
+        if (d == null || depth > 6) return false;
+        if (isShape(d)) return d.getAlpha() > 0;              // already hidden by us: not a fill any more
+        if (d instanceof android.graphics.drawable.DrawableWrapper) return paintsShape(((android.graphics.drawable.DrawableWrapper) d).getDrawable(), depth + 1);
+        if (d instanceof android.graphics.drawable.LayerDrawable) {
+            android.graphics.drawable.LayerDrawable l = (android.graphics.drawable.LayerDrawable) d;
+            for (int i = 0; i < l.getNumberOfLayers(); i++) if (paintsShape(l.getDrawable(i), depth + 1)) return true;
+            return false;
+        }
+        if (d instanceof android.graphics.drawable.DrawableContainer) return d.getCurrent() != d && paintsShape(d.getCurrent(), depth + 1);
+        return false;
     }
 
     /** Width a "skin" spans: the keyboard's own (one-handed / floating keyboards are narrower than the window). */
@@ -3775,6 +3862,8 @@ public final class Glass {
 
         /** Toolbar buttons are round glass (like Honor's path), keys are rounded rects. */
         boolean round;
+        /** Header buttons: the round cap (and its label, see shiftContent) sits this many px lower. */
+        float drop;
         /** Popup / accent picker: the whole view is the glass, denser (it floats over other keys). */
         boolean panel;
         float panelRadius;
@@ -3821,7 +3910,7 @@ public final class Glass {
             if (!panel && !round && kc instanceof RectF) cap.set((RectF) kc);   // centred on the label (issue #1)
             if (round) {
                 float d = Math.min(b.width(), b.height()) - 10 * dp;
-                cap.set(b.exactCenterX() - d / 2f, b.exactCenterY() - d / 2f, b.exactCenterX() + d / 2f, b.exactCenterY() + d / 2f);
+                cap.set(b.exactCenterX() - d / 2f, b.exactCenterY() - d / 2f + drop, b.exactCenterX() + d / 2f, b.exactCenterY() + d / 2f + drop);
             }
             fill.setShader(new LinearGradient(0, cap.top, 0, cap.bottom,
                     dark ? 0x2effffff : 0x8cffffff, dark ? 0x12ffffff : 0x59ffffff, Shader.TileMode.CLAMP));
