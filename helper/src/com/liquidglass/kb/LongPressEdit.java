@@ -130,8 +130,9 @@ final class LongPressEdit {
                               : sx >= hit.left - 4 * dp && sx > picker.right - 10 * dp;
             return x && sy > picker.top - 40 * dp && sy < keyBottom + (keyBottom - keyTop);
         }
-        // no picker: the bubble sits above the key; slide up onto it
-        return sy < keyTop + (keyBottom - keyTop) * 0.2f && Math.abs(sx - hit.centerX()) < hit.width();
+        // no picker: a one-item popup above the key, chosen unless the finger wanders well away
+        float kh = keyBottom - keyTop;
+        return Math.abs(sx - hit.centerX()) < Math.max(hit.width(), kh) * 1.2f && sy < keyBottom + kh * 0.8f && sy > hit.top - kh;
     }
 
     private static void show() {
@@ -142,8 +143,9 @@ final class LongPressEdit {
         int d = bubbleSize();
         ((FrameLayout) rv).addView(bubble, new FrameLayout.LayoutParams(d, d, Gravity.TOP | Gravity.LEFT));
         shown = true;
-        selected = false;
         place();
+        selected = picker.isEmpty();                 // alone above the key: chosen already, like a single alternate
+        bubble.setSelected(selected);
         bubble.setAlpha(0f);
         bubble.setScaleX(0.6f);
         bubble.setScaleY(0.6f);
@@ -179,8 +181,9 @@ final class LongPressEdit {
             int[] p = new int[2];
             key.getLocationOnScreen(p);
             x = p[0] + (key.getWidth() - d) / 2f;
-            y = keyTop - d - 10 * dp;
+            y = keyTop - d - 6 * dp;                // where Gboard puts its own popup
         }
+        bubble.card = picker.isEmpty();
         x = Math.max(4 * dp, Math.min(screenW - d - 4 * dp, x));
         hit.set(x, y, x + d, y + d);
         bubble.setX(x - o[0]);
@@ -214,6 +217,7 @@ final class LongPressEdit {
         private final Path path = new Path();
         private final RectF r = new RectF();
         private boolean honor;
+        boolean card;
 
         Bubble(Context c, int action) {
             super(c);
@@ -228,20 +232,23 @@ final class LongPressEdit {
 
         void glass(int d) {
             boolean dark = Glass.dark(getContext());
+            float rr = card ? Math.min(18 * getResources().getDisplayMetrics().density, d / 2.4f) : d / 2f;
             honor = HonorGlass.available()
-                    && HonorGlass.apply(this, HonorGlass.Kind.PICKER, new RectF(0, 0, d, d), d / 2f, dark, 0, 0, -1);
+                    && HonorGlass.apply(this, HonorGlass.Kind.PICKER, new RectF(0, 0, d, d), rr, dark, 0, 0, -1);
         }
 
         @Override protected void onDraw(Canvas c) {
             float w = getWidth(), h = getHeight(), dp = getResources().getDisplayMetrics().density;
             boolean dark = Glass.dark(getContext());
             float cx = w / 2f, cy = h / 2f, rad = Math.min(w, h) / 2f;
-            if (isSelected()) {
-                fill.setColor((HonorGlass.accent(getContext()) & 0x00ffffff) | 0xf0000000);
-                c.drawCircle(cx, cy, rad - 1 * dp, fill);
-            } else if (!honor) {
+            if (!honor) {                                            // drawn glass off MagicOS 11
                 fill.setColor(dark ? 0xe62a2d34 : 0xf2f6f7fa);
-                c.drawCircle(cx, cy, rad - 1 * dp, fill);
+                if (card) { float rr = Math.min(18 * dp, rad / 1.2f); r.set(1 * dp, 1 * dp, w - 1 * dp, h - 1 * dp); c.drawRoundRect(r, rr, rr, fill); }
+                else c.drawCircle(cx, cy, rad - 1 * dp, fill);
+            }
+            if (isSelected()) {                                      // the picker's own selection dot
+                fill.setColor((HonorGlass.accent(getContext()) & 0x00ffffff) | 0xf0000000);
+                c.drawCircle(cx, cy, card ? rad * 0.78f : rad - 1 * dp, fill);
             }
             int col = isSelected() ? 0xffffffff : dark ? 0xffffffff : 0xff111111;
             ink.setColor(col);
