@@ -83,6 +83,12 @@ final class HonorGlass {
             // the views refract this layer, so its blur caps how frosted any slab can look
             b.setRadius(bodyBlur(c) * 0.25f * (picker ? 2.2f : panel ? 1.7f : 1.4f));   // picker: a touch more, still liquid
             b.setScale(0.25f);
+            if (picker) {
+                // the picker has no view glass of its own: its window blur carries the smoky tint
+                // (the keys underneath dissolve, the accents stay readable)
+                if (dark) b.setMultiMaskColors(new int[]{0xb4141720, 0x334d4d4d}, new BlendMode[]{BlendMode.SRC_OVER, BlendMode.LUMINOSITY});
+                else b.setMultiMaskColors(new int[]{0xc8f4f5f8, 0x40fcfcfc}, new BlendMode[]{BlendMode.SRC_OVER, BlendMode.LIGHTEN});
+            }
             m.setBlurParamEx(b);
             if (shape != null) {
                 // the window's surface is larger than its content by the shadow insets (popups with

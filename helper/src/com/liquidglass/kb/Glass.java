@@ -3116,15 +3116,8 @@ public final class Glass {
             v.setTag(0x6c6b0026, target);
             if (picker) { v.setTag(TAG_PICKER_WIN, null); pickerWindowIfMoved(v, c, dark); if (v.isShown()) Focus.on(v); LongPressEdit.onPicker(v); }
             else {
-                if (previewVisible(target)) {
-                    RectF shape = bubbleShape(target);
-                    if (HonorGlass.window(v, c, dark, lastPanel, false, shape, radius)) v.setTag(TAG_PREVIEW_SHAPE, shape);
-                    v.setTag(TAG_WIN_OFF, null);
-                } else {
-                    HonorGlass.windowOff(v);                // restyled while hidden (theme / lift change): no ghost
-                    v.setTag(TAG_WIN_OFF, Boolean.TRUE);
-                    v.setTag(TAG_PREVIEW_SHAPE, null);
-                }
+                RectF shape = bubbleShape(target);
+                if (HonorGlass.window(v, c, dark, lastPanel, false, shape, radius)) v.setTag(TAG_PREVIEW_SHAPE, shape);
                 LongPressEdit.onPreview(v);
             }
             if (picker) pickerMaterial(v, dark, dp);
@@ -3188,9 +3181,9 @@ public final class Glass {
         String s = local == null ? "full" : local.toShortString();
         if (s.equals(v.getTag(TAG_PICKER_SHAPE))) return;      // same shape as this window already wears
         v.setTag(TAG_PICKER_SHAPE, s);
-        float h = local == null ? target.getHeight() : local.height();
-        float radius = Math.min(18 * dp, Math.min(target.getWidth(), h) / 2.4f);
-        HonorGlass.apply(target, HonorGlass.Kind.PICKER, local, radius, dark, 0, 0, -1);
+        // Gboard's inner frame view sits offset from the accents it holds: glass on it made a second,
+        // misplaced panel inside the window blur, which covers the accents exactly. Window blur only.
+        HonorGlass.clear(target);
     }
 
     private static boolean isInside(View child, View ancestor) {
@@ -3219,17 +3212,6 @@ public final class Glass {
         if (!(tg instanceof View)) return;
         View target = (View) tg;
         if (target.getWidth() == 0 || target.getHeight() == 0 || !target.isAttachedToWindow()) return;
-        // Gboard fades previews out (a pool of preview windows): the window blur ignores alpha
-        // and stayed behind as a second, empty glass square. Off while the bubble is fading/hidden.
-        if (!previewVisible(target)) {
-            if (!Boolean.TRUE.equals(v.getTag(TAG_WIN_OFF))) {
-                HonorGlass.windowOff(v);
-                v.setTag(TAG_WIN_OFF, Boolean.TRUE);
-                v.setTag(TAG_PREVIEW_SHAPE, null);
-            }
-            return;
-        }
-        v.setTag(TAG_WIN_OFF, null);
         if ((target.getScaleX() != 1f || target.getScaleY() != 1f) && v.getTag(TAG_PREVIEW_SHAPE) != null) return;   // mid pop-in
         RectF shape = bubbleShape(target);
         Object had = v.getTag(TAG_PREVIEW_SHAPE);
