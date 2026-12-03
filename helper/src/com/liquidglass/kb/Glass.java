@@ -3124,9 +3124,13 @@ public final class Glass {
         Context c = v.getContext();
         if (!Prefs.b(c, Prefs.GLASS_ON) || !Prefs.b(c, Prefs.POPUP_GLASS)) {
             Object t = v.getTag(0x6c6b0026);
-            if (t instanceof View && HonorGlass.available()) {
-                HonorGlass.clear((View) t);
-                HonorGlass.windowOff(v);
+            if (t instanceof View) {
+                View tv = (View) t;
+                if (HonorGlass.available()) { HonorGlass.clear(tv); HonorGlass.windowOff(v); }
+                if (tv.getBackground() instanceof KeyDrawable) tv.setBackground(null);
+                Object ob = tv.getTag(TAG_POPUP_ORIG_BG);
+                if (ob instanceof Drawable && tv.getBackground() == null) tv.setBackground((Drawable) ob);   // Gboard's own bubble back
+                tv.setTag(TAG_POPUP_ORIG_BG, null);
             }
             v.setTag(0x6c6b0026, null);
             v.setTag(TAG_PREVIEW_SHAPE, null);
@@ -3152,6 +3156,7 @@ public final class Glass {
                 if (!(seen instanceof Long) || now - (Long) seen > 250) {
                     v.setTag(TAG_PICKER_KEY, Haptics.pressedKey());   // this show's key (the finger then slides)
                     v.setTag(TAG_PICKER_WIN, null);
+                    v.setTag(0x6c6b0024, null);                        // a fresh show gets its own retries
                     pickerMaterial(v, dark, dp);
                 }
                 v.setTag(TAG_PICKER_SEEN, now);
@@ -3189,7 +3194,11 @@ public final class Glass {
             root.setBackground(null);
             makeWindowTranslucent(root);
         }
-        if (bubble != null) bubble.setBackground(null);
+        if (bubble != null) {
+            if (bubble.getBackground() != null && !(bubble.getBackground() instanceof KeyDrawable) && bubble.getTag(TAG_POPUP_ORIG_BG) == null)
+                bubble.setTag(TAG_POPUP_ORIG_BG, bubble.getBackground());   // restored if popup glass is turned off
+            bubble.setBackground(null);
+        }
         View target = bubble != null ? bubble : v;
         if (bubble == null) stripPopup(v);
         v.setTag(0x6c6b0026, target);                 // the visible bubble (long-press editing anchors to it too)
@@ -3228,8 +3237,8 @@ public final class Glass {
     private static final int TAG_PREVIEW_SHAPE = 0x6c6b0029;
     private static final int TAG_PICKER_SEEN = 0x6c6b002a;
     private static final int TAG_MARKER_LENS = 0x6c6b002b;
-    private static final int TAG_WIN_OFF = 0x6c6b002c;
     private static final int TAG_PICKER_KEY = 0x6c6b002d;
+    private static final int TAG_POPUP_ORIG_BG = 0x6c6b002c;
     private static final int TAG_TARGET_SIZE = 0x6c6b002e;
     private static final int TAG_PICKER_SHAPE = 0x6c6b002f;
 
@@ -3248,8 +3257,12 @@ public final class Glass {
         RectF panel = pickerPanel(target, null, pickerKey(v));
         String s = Math.round(panel.left) + "," + Math.round(panel.top) + "," + Math.round(panel.right) + "," + Math.round(panel.bottom);
         if (s.equals(v.getTag(TAG_PICKER_WIN))) return;
+        float sc = 1f;
+        for (View x = target; x != null; x = x.getParent() instanceof View ? (View) x.getParent() : null) sc *= x.getScaleX();
+        if (sc < 0.01f) return;                                    // collapsed: no shape at the origin
         v.setTag(TAG_PICKER_WIN, s);
         pickerWindow(v, c, dark);
+        pickerMaterial(v, dark, target.getResources().getDisplayMetrics().density);
         if (pickerLogs < 16) {
             pickerLogs++;
             int[] sp = new int[2];
@@ -3265,20 +3278,21 @@ public final class Glass {
         Object tg = v.getTag(0x6c6b0026);
         View target = tg instanceof View ? (View) tg : v;
         if (target.getWidth() == 0) return;
+        // The frosted panel on exactly the accents: the measured panel (screen) mapped back into
+        // the frame view's own coordinates (undoing its offset and Gboard's scale). On the frame's
+        // own bounds it sat offset from the accents; with no view glass at all the keys read through.
+        float sx = 1f, sy = 1f;
+        for (View x = target; x != null; x = x.getParent() instanceof View ? (View) x.getParent() : null) { sx *= x.getScaleX(); sy *= x.getScaleY(); }
+        if (sx < 0.01f || sy < 0.01f) return;                      // collapsed (closing / not shown yet)
         int[] sp = new int[2];
         target.getLocationOnScreen(sp);
         RectF scr = pickerPanel(target, null, pickerKey(v));
-        // screen -> view-local, undoing any scale the pop-in animation still has
-        float sx = 1f, sy = 1f;
-        for (View x = target; x != null; x = x.getParent() instanceof View ? (View) x.getParent() : null) { sx *= x.getScaleX(); sy *= x.getScaleY(); }
-        float cutLocal = (scr.bottom - sp[1]) / (sy == 0 ? 1f : sy);
-        RectF local = cutLocal >= target.getHeight() - 2 ? null : new RectF(0, 0, target.getWidth(), cutLocal);
-        String s = local == null ? "full" : local.toShortString();
-        if (s.equals(v.getTag(TAG_PICKER_SHAPE))) return;      // same shape as this window already wears
+        RectF local = new RectF((scr.left - sp[0]) / sx, (scr.top - sp[1]) / sy, (scr.right - sp[0]) / sx, (scr.bottom - sp[1]) / sy);
+        String s = Math.round(local.left) + "," + Math.round(local.top) + "," + Math.round(local.right) + "," + Math.round(local.bottom);
+        if (s.equals(v.getTag(TAG_PICKER_SHAPE))) return;          // same shape as this window already wears
         v.setTag(TAG_PICKER_SHAPE, s);
-        // Gboard's inner frame view sits offset from the accents it holds: glass on it made a second,
-        // misplaced panel inside the window blur, which covers the accents exactly. Window blur only.
-        HonorGlass.clear(target);
+        float radius = Math.min(18 * dp, Math.min(local.width(), local.height()) / 2.4f);
+        HonorGlass.apply(target, HonorGlass.Kind.PICKER, local, radius, dark, 0, 0, -1);
     }
 
     private static boolean isInside(View child, View ancestor) {
@@ -3286,16 +3300,6 @@ public final class Glass {
         return false;
     }
 
-    /** The preview bubble is really on screen (shown, not fading out, not shrunk away). */
-    private static boolean previewVisible(View target) {
-        if (!target.isShown()) return false;
-        float a = 1f, s = 1f;
-        for (View x = target; x != null; x = x.getParent() instanceof View ? (View) x.getParent() : null) {
-            a *= x.getAlpha();
-            s *= Math.min(Math.abs(x.getScaleX()), Math.abs(x.getScaleY()));
-        }
-        return a > 0.55f && s > 0.5f;
-    }
 
     /**
      * Gboard reuses one preview window and moves the bubble inside it from key to key: the window
@@ -3307,7 +3311,6 @@ public final class Glass {
         if (!(tg instanceof View)) return;
         View target = (View) tg;
         if (target.getWidth() == 0 || target.getHeight() == 0 || !target.isAttachedToWindow()) return;
-        if ((target.getScaleX() != 1f || target.getScaleY() != 1f) && v.getTag(TAG_PREVIEW_SHAPE) != null) return;   // mid pop-in
         RectF shape = bubbleShape(target);
         Object had = v.getTag(TAG_PREVIEW_SHAPE);
         if (had instanceof RectF && Math.abs(((RectF) had).left - shape.left) < 1f && Math.abs(((RectF) had).top - shape.top) < 1f
@@ -3390,8 +3393,10 @@ public final class Glass {
 
     private static RectF bubbleShape(View target) {
         int[] p = new int[2];
-        target.getLocationInWindow(p);
-        return new RectF(p[0], p[1], p[0] + target.getWidth(), p[1] + target.getHeight());
+        target.getLocationInWindow(p);            // origin with every transform applied (pop-in scale)...
+        float sx = 1f, sy = 1f;
+        for (View x = target; x != null; x = x.getParent() instanceof View ? (View) x.getParent() : null) { sx *= x.getScaleX(); sy *= x.getScaleY(); }
+        return new RectF(p[0], p[1], p[0] + target.getWidth() * sx, p[1] + target.getHeight() * sy);   // ...so the size too
     }
 
     /**
@@ -3417,7 +3422,7 @@ public final class Glass {
         int tries = n instanceof Integer ? (Integer) n : 0;
         if (tries >= 8) return;
         v.setTag(0x6c6b0024, tries + 1);
-        v.postDelayed(new Runnable() { @Override public void run() { if (v.isAttachedToWindow()) pickerWindow(v, c, dark); } }, 24);
+        v.postDelayed(new Runnable() { @Override public void run() { if (v.isAttachedToWindow() && v.isShown()) pickerWindow(v, c, dark); } }, 24);
     }
 
     /**

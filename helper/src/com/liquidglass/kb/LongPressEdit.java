@@ -30,6 +30,7 @@ final class LongPressEdit {
     private static final RectF hit = new RectF();      // bubble, screen coordinates
     private static final RectF picker = new RectF();   // picker bubble, screen coordinates (empty: none)
     private static boolean first;                      // bubble on the picker's left
+    private static boolean above;                      // bubble above a full-width picker
     private static View preview;                       // Gboard's key preview (popup) for this key
     private static final java.util.ArrayList<View> hiddenLabels = new java.util.ArrayList<>();
     private static float keyTop, keyBottom;
@@ -181,6 +182,9 @@ final class LongPressEdit {
 
     private static boolean wants(float sx, float sy) {
         float dp = root.getResources().getDisplayMetrics().density;
+        if (!picker.isEmpty() && above) {
+            return sy < picker.top + 4 * dp && Math.abs(sx - hit.centerX()) < hit.width();
+        }
         if (!picker.isEmpty()) {
             // the finger stays on the key row and slides sideways, as it does for the accents
             boolean x = first ? sx <= hit.right + 4 * dp && sx < picker.left + 10 * dp
@@ -237,10 +241,20 @@ final class LongPressEdit {
         } else if (!picker.isEmpty()) {
             boolean wantFirst = Prefs.b(root.getContext(), Prefs.LONG_EDIT_FIRST);
             float right = picker.right + 6 * dp, left = picker.left - 6 * dp - d;
-            first = wantFirst ? left >= 0 : right + d > screenW;                      // no room: the other side
-            x = first ? left : right;
-            float row = Math.min(picker.height(), d + 16 * dp);
-            y = picker.top + (row - d) / 2f;                                             // level with the first row
+            boolean fitsL = left >= 0, fitsR = right + d <= screenW;
+            if (!fitsL && !fitsR) {
+                // a full-width picker: above it, at the chosen end
+                first = wantFirst;
+                x = wantFirst ? picker.left : picker.right - d;
+                y = picker.top - d - 6 * dp;
+                above = true;
+            } else {
+                first = wantFirst ? fitsL : !fitsR;                                       // no room: the other side
+                x = first ? left : right;
+                float row = Math.min(picker.height(), d + 16 * dp);
+                y = picker.top + (row - d) / 2f;                                         // level with the first row
+                above = false;
+            }
         } else {
             first = false;
             int[] p = new int[2];
