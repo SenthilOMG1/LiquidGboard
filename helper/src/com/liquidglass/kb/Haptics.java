@@ -50,6 +50,11 @@ public final class Haptics {
     }
     private static final android.util.SparseArray<float[]> downAt = new android.util.SparseArray<>();
     private static View touchedKey;
+
+    /** The key under the finger (the one a long-press popup belongs to), or null. */
+    static View pressedKey() {
+        return touchedKey;
+    }
     private static long touchedAt;
 
     /** Called first thing in InputView.dispatchTouchEvent, before Gboard plays its haptic. */
