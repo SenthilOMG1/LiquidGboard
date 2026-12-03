@@ -1236,7 +1236,7 @@ public final class Glass {
         }
         if (root.getBackground() instanceof HonorBodyDrawable) root.setBackground(null);
         lastPanel = panel;
-        bodyRootRef = new java.lang.ref.WeakReference<>(root);
+        if (root.getTag(TAG_POPUP_ROOT) == null) bodyRootRef = new java.lang.ref.WeakReference<>(root);   // the keyboard, never a popup's own root
         boolean ok = HonorGlass.apply(root, panel ? HonorGlass.Kind.PANEL : HonorGlass.Kind.BODY, r, 28 * dp, dark, 0, 0, -1);
         View f = imeNavFrame != null ? imeNavFrame.get() : null;
         if (f != null && f.isAttachedToWindow() && f.getWidth() > 0 && f.getRootView() == root.getRootView()) navStripGlass(f, dark);
