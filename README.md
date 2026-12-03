@@ -1,6 +1,7 @@
 # LiquidGboard
 
 [![Support on Ko-fi](https://img.shields.io/badge/Ko--fi-support%20the%20project-ff5e5b?logo=ko-fi&logoColor=white)](https://ko-fi.com/senthil27)
+[![Follow on TikTok](https://img.shields.io/badge/TikTok-%40sen__t__hil-000000?logo=tiktok&logoColor=white)](https://www.tiktok.com/@sen_t_hil)
 
 **Gboard, rebuilt in liquid glass.** A patcher that turns your own copy of Gboard into a keyboard
 made of Honor MagicOS 11's real system liquid glass: every key is a lens that refracts the app
@@ -9,7 +10,7 @@ melt into each other when you drag, and every touch is tuned on Honor's Magic Ha
 
 <p align="center"><img src="media/demo.gif" width="320" alt="LiquidGboard: liquid glass keys, emoji panel and accent picker"></p>
 
-<p align="center"><a href="https://github.com/SenthilOMG1/LiquidGboard/releases/latest/download/LiquidGboard-Installer.apk"><b>⬇ Download the LiquidGboard Installer</b></a> · patches the Gboard already on your phone, no computer needed<br>⭐ If you like it, star the repo: it helps other people find LiquidGboard</p>
+<p align="center"><a href="https://github.com/SenthilOMG1/LiquidGboard/releases/latest/download/LiquidGboard-Installer.apk"><b>⬇ Download the LiquidGboard Installer</b></a> · patches the Gboard already on your phone, no computer needed<br>⭐ If you like it, star the repo: it helps other people find LiquidGboard<br>🎬 Made a video of your keyboard? Tag <a href="https://www.tiktok.com/@sen_t_hil">@sen_t_hil</a> on TikTok</p>
 
 > Unofficial and independent. Not affiliated with Google or Honor. This repository contains **no
 > Gboard code or APKs**: the patcher modifies a copy of Gboard you obtain yourself. See [NOTICE](NOTICE).

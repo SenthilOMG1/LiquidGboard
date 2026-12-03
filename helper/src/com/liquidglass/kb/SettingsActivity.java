@@ -368,6 +368,7 @@ public class SettingsActivity extends Activity {
     static final String VERSION = "0.94";
     private static final String REPO = "https://github.com/SenthilOMG1/LiquidGboard";
     private static final String KOFI = "https://ko-fi.com/senthil27";
+    private static final String TIKTOK = "https://www.tiktok.com/@sen_t_hil";
 
     /** Footer on every page. */
     private void credits() {
@@ -388,6 +389,7 @@ public class SettingsActivity extends Activity {
         });
         action(h, "Share glass log", "The keyboard's glass/haptics log (never contains what you type). You pick where it goes.", v -> shareLog());
         action(h, "Project page", "Source, releases and how to patch your own Gboard", v -> open(REPO));
+        action(h, "Follow on TikTok", "@sen_t_hil: new features first. Made a video of your keyboard? Tag me", v -> open(TIKTOK));
         action(h, "Buy me a coffee", "LiquidGboard is free. If it made your phone feel nicer, support it on Ko-fi", v -> open(KOFI));
         addCard(h);
 
