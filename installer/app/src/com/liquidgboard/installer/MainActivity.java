@@ -49,7 +49,7 @@ import java.util.zip.ZipFile;
 public final class MainActivity extends Activity {
     static final String TARGET_PACKAGE = "com.liquidgboard.keyboard";
     /** Version of the keyboard features this installer builds (helper code). Bump with every release. */
-    static final String KEYBOARD_VERSION = "0.99";
+    static final String KEYBOARD_VERSION = "1.00";
     private LinearLayout updateCard;
     private TextView updateText;
     private static final String ACTION_INSTALL = "com.liquidgboard.installer.INSTALL_STATUS";

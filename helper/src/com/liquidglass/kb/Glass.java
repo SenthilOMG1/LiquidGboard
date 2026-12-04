@@ -3136,7 +3136,9 @@ public final class Glass {
                 v.setBackground(null);
                 bg = null;
             }
-            boolean wide = v.getWidth() >= sw * 0.9f && v.getHeight() > 0;
+            // a keyboard surface is always skin, whatever its width: in one-handed mode Gboard shrinks
+            // the toolbar board to 0.9 of the screen and its solid fill stayed (white bar over the glass)
+            boolean wide = (v.getWidth() >= sw * 0.9f || isBoard) && v.getHeight() > 0;
             if (!isKey && wide && (bg != null || isBoard)) {
                 Rect r = new Rect();
                 v.getDrawingRect(r);
