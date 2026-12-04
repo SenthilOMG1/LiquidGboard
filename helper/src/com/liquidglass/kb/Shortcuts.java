@@ -110,7 +110,7 @@ final class Shortcuts {
     }
 
     private static void perform0(View root, int act) {
-        InputMethodService ims = Glass.ims(root.getContext());
+        InputMethodService ims = GlassWindow.ims(root.getContext());
         InputConnection ic = ims != null ? ims.getCurrentInputConnection() : null;
         if (ic == null) return;
         switch (act) {

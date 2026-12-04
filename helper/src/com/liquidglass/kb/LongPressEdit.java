@@ -50,7 +50,7 @@ final class LongPressEdit {
                 reset();
                 if (!Prefs.b(r.getContext(), Prefs.LONG_EDIT)) return false;
                 View k = Haptics.keyAt(r, ev.getX(), ev.getY());
-                int ac = k != null && !Glass.isCandidate(k) ? Shortcuts.letterAction(k, true) : 0;
+                int ac = k != null && !GlassCandidates.isCandidate(k) ? Shortcuts.letterAction(k, true) : 0;
                 if (ac == 0) return false;
                 root = r; key = k; act = ac;
                 int[] p = new int[2];
@@ -104,9 +104,11 @@ final class LongPressEdit {
         return shown;
     }
 
-    /** Our bubble / card on screen (for the focus shade's hole), or null. */
-    static RectF bubbleRect() {
-        return shown && bubble != null && !hit.isEmpty() ? new RectF(hit) : null;
+    /** Copy the visible bubble / card bounds for the focus shade. */
+    static boolean bubbleRect(RectF out) {
+        if (!shown || bubble == null || hit.isEmpty()) return false;
+        out.set(hit);
+        return true;
     }
 
     static float bubbleRadius() {
@@ -123,7 +125,7 @@ final class LongPressEdit {
             View b = tg instanceof View ? (View) tg : v;
             if (b.getWidth() == 0 || !b.isShown()) return;
             int[] kp = new int[2];
-            RectF r = Glass.pickerPanel(b, null, key);          // where the accents really are
+            RectF r = GlassPopup.pickerPanel(b, null, key);          // where the accents really are
             if (r.equals(picker)) return;
             // a picker still up from the previous key is not ours
             key.getLocationOnScreen(kp);
@@ -270,6 +272,14 @@ final class LongPressEdit {
         bubble.setX(x - o[0]);
         bubble.setY(y - o[1]);
         bubble.glass(w, h);
+    }
+
+    static void cancel(View keyboard) {
+        if (root == keyboard) reset();
+    }
+
+    static void expire(View pressed) {
+        if (key == pressed) reset();
     }
 
     private static void reset() {

@@ -1,0 +1,52 @@
+package com.liquidglass.kb;
+
+import static com.liquidglass.kb.GlassCaps.Probe;
+import static com.liquidglass.kb.GlassHeader.inHeader;
+import static com.liquidglass.kb.GlassLabels.firstText;
+import static com.liquidglass.kb.GlassStyle.TAG_CAP;
+import static com.liquidglass.kb.GlassStyle.TAG_CAP_R;
+import static com.liquidglass.kb.GlassStyle.headerDrop;
+import static com.liquidglass.kb.GlassStyle.shiftContent;
+
+import android.graphics.RectF;
+import android.view.View;
+import android.widget.TextView;
+
+final class GlassCandidates {
+    private GlassCandidates() {}
+
+    /** Suggestion-strip cell inside Gboard’s candidates holder or header keyboard. */
+    static boolean isCandidate(View v) {
+        for (Object p = v.getParent(); p instanceof View; p = ((View) p).getParent()) {
+            String n = p.getClass().getName();
+            if (n.contains("ReadingText")) return false;   // number-pad operator column: real keys
+            if (n.contains("CandidatesHolder")) return true;
+        }
+        // Gboard can also put anonymous text keys in the header keyboard.
+        return v.getId() == View.NO_ID && v.getClass().getName().endsWith("SoftKeyView")
+                && !HonorGlass.available() && inHeader(v) && firstText(v) != null;
+    }
+
+    static final int TAG_WORD = 0x6c6b001c;
+
+    /** Honor suggestion pill hugging its word (re-run from the frame guard when the word changes). */
+    static void candidatePill(View k, TextView label, String word, boolean dark, float dp) {
+        k.setTag(TAG_WORD, word);
+        if (word.trim().isEmpty()) {
+            HonorGlass.clear(k);
+            k.setTag(TAG_CAP, null);
+            k.setBackground(new Probe(k, null, 0));
+            return;
+        }
+        float tw = label.getPaint().measureText(word) + 36 * dp;
+        float w = Math.min(k.getWidth() - 8 * dp, Math.max(tw, 64 * dp));
+        float h = Math.max(8 * dp, Math.min(k.getHeight() - 20 * dp, 44 * dp));
+        float drop = inHeader(k) ? headerDrop(dp) : 0f;
+        RectF cap = new RectF((k.getWidth() - w) / 2f, (k.getHeight() - h) / 2f + drop, (k.getWidth() + w) / 2f, (k.getHeight() + h) / 2f + drop);
+        if (drop > 0f) shiftContent(k, drop);
+        HonorGlass.apply(k, HonorGlass.Kind.KEY, cap, h / 2f, dark, 0, 0, -1);
+        k.setTag(TAG_CAP, cap);
+        k.setTag(TAG_CAP_R, h / 2f);
+        k.setBackground(new Probe(k, cap, h / 2f));
+    }
+}

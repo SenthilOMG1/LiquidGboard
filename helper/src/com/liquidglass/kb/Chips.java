@@ -93,6 +93,11 @@ final class Chips {
         }
     }
 
+    static void recolor(View root, boolean dark) {
+        if (host == root && chip != null)
+            GlassLabels.paintUniversal(chip, GlassLabels.universalColor(dark));
+    }
+
     private static void check(boolean justCopied) {
         // keyboard hidden or smart chips turned off: the clipboard is not read at all
         if (host == null || !host.isShown() || cm == null || !Prefs.b(host.getContext(), Prefs.SMART_CLIP)) return;
@@ -215,7 +220,7 @@ final class Chips {
         host.addView(v);
         // the chip takes the toolbar row for itself: Gboard's icons and its own clipboard
         // suggestion fade out underneath (they used to show through / overlap the chip)
-        View hdr = Glass.header(host);
+        View hdr = GlassHeader.header(host);
         if (hdr != null) {
             covered = new java.lang.ref.WeakReference<>(hdr);
             hdr.animate().cancel();

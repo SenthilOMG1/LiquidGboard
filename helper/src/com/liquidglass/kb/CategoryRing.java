@@ -14,7 +14,11 @@ final class CategoryRing {
 
     static boolean is(View v) {
         if (v.getClass() != View.class || !(v.getParent() instanceof View)) return false;
-        Object pt = ((View) v.getParent()).getTag();
-        return pt instanceof String && ((String) pt).startsWith(".expression-category-item");
+        return isItem((View) v.getParent());
+    }
+
+    static boolean isItem(View v) {
+        Object tag = v.getTag();
+        return tag instanceof String && ((String) tag).startsWith(".expression-category-item");
     }
 }

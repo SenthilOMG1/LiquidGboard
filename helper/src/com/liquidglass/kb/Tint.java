@@ -158,7 +158,7 @@ final class Tint {
             blackLabels = want;                       // first sample: no glide from nothing
             mix = want ? 1f : 0f; vel = 0f;
             L.d("labels -> " + (want ? "black" : "white") + " value=" + String.format("%.2f", v));
-            Glass.recolor(root);
+            GlassLabels.recolor(root);
         } else if (!want.equals(blackLabels)) {
             blackLabels = want;
             L.d("labels -> " + (want ? "black" : "white") + " value=" + String.format("%.2f", v));
@@ -206,7 +206,7 @@ final class Tint {
                 }
                 boolean done = Math.abs(mix - target) < 0.004f && Math.abs(vel) < 0.05f;
                 if (done) { mix = target; vel = 0f; }
-                Glass.recolor(root);
+                GlassLabels.recolor(root);
                 if (done) { animating = false; return; }
                 android.view.Choreographer.getInstance().postFrameCallback(this);
             } catch (Throwable t) {

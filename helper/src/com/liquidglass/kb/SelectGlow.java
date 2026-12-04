@@ -45,12 +45,12 @@ final class SelectGlow {
     }
 
     private static RectF cap(View v) {
-        Object o = v.getTag(Glass.TAG_CAP);
+        Object o = v.getTag(GlassStyle.TAG_CAP);
         return o instanceof RectF ? (RectF) o : null;
     }
 
     private static float radius(View v, RectF cap) {
-        Object r = v.getTag(Glass.TAG_CAP_R);
+        Object r = v.getTag(GlassStyle.TAG_CAP_R);
         return r instanceof Float ? (Float) r : cap.height() / 2f;
     }
 }

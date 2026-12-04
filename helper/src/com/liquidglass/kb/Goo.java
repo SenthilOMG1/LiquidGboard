@@ -51,6 +51,8 @@ final class Goo {
     }
     private long lastLightAt;
     long downAt;
+    private long lastTouchAt;
+    private int gesture;
 
     private Goo(View key) {
         this.key = key;
@@ -90,7 +92,8 @@ final class Goo {
     static void down(View root, View key, float rx, float ry) {
         Goo g = of(key);
         float[] p = local(root, key, rx, ry);
-        g.downAt = android.os.SystemClock.uptimeMillis();
+        g.downAt = g.lastTouchAt = android.os.SystemClock.uptimeMillis();
+        g.gesture++;
         g.down = true;
         g.root = root;
         g.lx = p[0];
@@ -116,6 +119,7 @@ final class Goo {
         g.maxMoved = Math.max(g.maxMoved, (float) Math.hypot(p[0] - g.downLx, p[1] - g.downLy));
         g.setOffsetTarget();
         long now = android.os.SystemClock.uptimeMillis();
+        g.lastTouchAt = now;
         if (now - g.lastLightAt > 100) g.light(2);
         g.start();
     }
@@ -150,21 +154,63 @@ final class Goo {
         if (!HonorGlass.available()) return;
         // Honor's material call is a synchronous system call: run it right after this touch event,
         // so Gboard commits the key (and plays its haptic) first
-        key.post(new Runnable() { @Override public void run() { lightNow(event); } });
+        int current = gesture;
+        key.post(() -> { if (current == gesture) lightNow(event); });
     }
 
     private void lightNow(int event) {
         if (bridgeShown || !key.isAttachedToWindow()) return;
         if (!HonorGlass.available()) return;
-        Object cap = key.getTag(Glass.TAG_CAP);
+        Object cap = key.getTag(GlassStyle.TAG_CAP);
         if (!(cap instanceof RectF)) return;
         RectF r = (RectF) cap;
-        float radius = Glass.capRadius(key, r, key.getResources().getDisplayMetrics().density);
-        HonorGlass.apply(key, Glass.kindOf(key), r, radius, Glass.dark(key.getContext()),
+        float radius = GlassStyle.capRadius(key, r, key.getResources().getDisplayMetrics().density);
+        HonorGlass.apply(key, GlassStyle.kindOf(key), r, radius, Glass.dark(key.getContext()),
                 Math.max(r.left, Math.min(r.right, lx)), Math.max(r.top, Math.min(r.bottom, ly)), event);
     }
 
     // ------------------------------------------------------------------ physics
+
+    static void cancel(View root) {
+        for (int i = active.size() - 1; i >= 0; i--) {
+            Goo goo = active.get(i);
+            if (goo.root != root) continue;
+            active.remove(i);
+            try { goo.reset(); } catch (Throwable t) { L.e("goo cancel", t); }
+        }
+        if (active.isEmpty() && ticking) {
+            Choreographer.getInstance().removeFrameCallback(FRAME);
+            ticking = false;
+        }
+    }
+
+    private void reset() {
+        gesture++;
+        down = connected = false;
+        downAt = 0;
+        press.target = ox.target = oy.target = bridge.target = 0f;
+        press.reset();
+        ox.reset();
+        oy.reset();
+        bridge.reset();
+        restoreTransform(key);
+        if (bridgeShown || hidden != null)
+            restoreHidden(Glass.dark(key.getContext()), key.getResources().getDisplayMetrics().density);
+        GlassStyle.reglass(key);
+        Universal.lens(key, 0f, 0, 0);
+        key.invalidate();
+        bridgeShown = false;
+        partner = null;
+        root = null;
+    }
+
+    static void restoreTransform(View key) {
+        key.setScaleX(1f);
+        key.setScaleY(1f);
+        key.setTranslationX(0f);
+        key.setTranslationY(0f);
+        key.setTranslationZ(0f);
+    }
 
     private void start() {
         Perf.hold(900);
@@ -185,7 +231,10 @@ final class Goo {
                 Goo g = active.get(i);
                 try {
                     // watchdog: a lost UP/CANCEL must not keep a key pressed (and this loop alive)
-                    if (g.down && now - g.downAt > 6000 && !Haptics.isHeld(g.key)) up(g.key);
+                    if (g.down && now - g.lastTouchAt > 6000) {
+                        Haptics.expire(g.key);
+                        up(g.key);
+                    }
                     if (!g.step(dt)) active.remove(i);
                 } catch (Throwable t) {
                     L.e("goo frame", t);
@@ -193,8 +242,9 @@ final class Goo {
                     try {   // a fused merge must not leave the neighbour bare
                         if (g.bridgeShown) {
                             g.restoreHidden(Glass.dark(g.key.getContext()), g.key.getResources().getDisplayMetrics().density);
-                            Glass.reglass(g.key);
+                            GlassStyle.reglass(g.key);
                         }
+                        Universal.lens(g.key, 0f, 0, 0);
                         g.bridgeShown = false; g.connected = false; g.partner = null; g.bridge.target = 0f; g.bridge.reset();
                     } catch (Throwable ignored) {}
                     active.remove(i);
@@ -235,7 +285,7 @@ final class Goo {
                 try {
                     if (bridgeShown) {
                         restoreHidden(Glass.dark(key.getContext()), key.getResources().getDisplayMetrics().density);
-                        Glass.reglass(key);
+                        GlassStyle.reglass(key);
                     }
                 } catch (Throwable ignored) {}
                 bridgeShown = false; connected = false; partner = null; bridge.target = 0f; bridge.reset();
@@ -249,7 +299,7 @@ final class Goo {
             key.setTranslationZ(0f);
             if (!HonorGlass.available()) {
                 Universal.lens(key, 0f, 0, 0);
-                if (key.getBackground() instanceof Glass.KeyDrawable) key.getBackground().invalidateSelf();
+                if (key.getBackground() instanceof GlassCaps.KeyDrawable) key.getBackground().invalidateSelf();
             }
             return false;
         }
@@ -259,7 +309,7 @@ final class Goo {
     // ------------------------------------------------------------------ liquid bridge
 
     private void updateBridge(float amount) {
-        Object capO = key.getTag(Glass.TAG_CAP);
+        Object capO = key.getTag(GlassStyle.TAG_CAP);
         if (bridgeShown && (amount <= 0.01f || !(capO instanceof RectF) || root == null)) {
             // jelly turned off / key re-shaped mid-merge: drop the fused body, give the neighbour
             // its glass back (otherwise it stayed bare and this frame loop never settled)
@@ -267,7 +317,7 @@ final class Goo {
             restoreHidden(Glass.dark(key.getContext()), dp0);
             bridgeShown = false; connected = false; partner = null;
             bridge.target = 0f; bridge.reset();
-            if (capO instanceof RectF) Glass.reglass(key);
+            if (capO instanceof RectF) GlassStyle.reglass(key);
             return;
         }
         if (root == null || amount <= 0.01f || !(HonorGlass.available() || Universal.shaders())) {
@@ -312,7 +362,7 @@ final class Goo {
                     if (detent != lastDetent && now - lastDetentAt > 28) {
                         lastDetent = detent;
                         lastDetentAt = now;
-                        Haptics.detent(key.getContext());
+                        if (HonorGlass.available()) Haptics.detent(key.getContext());
                     }
                 }
             }
@@ -322,12 +372,12 @@ final class Goo {
 
         boolean want = partner != null && bridge.value > 0.02f;
         android.graphics.Path body = want ? fusedOutline(cap, dp) : null;
-        float radius = Glass.capRadius(key, cap, dp);
+        float radius = GlassStyle.capRadius(key, cap, dp);
         boolean dark = Glass.dark(key.getContext());
         boolean honor = HonorGlass.available();
         if (body != null) {
             if (honor) {
-                HonorGlass.applyShape(key, Glass.kindOf(key), body, dark,
+                HonorGlass.applyShape(key, GlassStyle.kindOf(key), body, dark,
                         Math.max(cap.left, Math.min(cap.right, lx)), Math.max(cap.top, Math.min(cap.bottom, ly)), down ? 2 : 1);
             } else {
                 universalShape(true);
@@ -339,13 +389,13 @@ final class Goo {
                 if (honor) HonorGlass.clear(partner); else universalHide(partner, true);
                 hidden = partner;
                 shownAt = android.os.SystemClock.uptimeMillis();
-                Haptics.connect(key.getContext()); // the drops join: a soft thud when you can see it
+                if (honor) Haptics.connect(key.getContext()); // the drops join: a soft thud when you can see it
                 L.d("fused body visible");
             }
             bridgeShown = true;
         } else if (bridgeShown) {
             // the field split in two: the neck pinched off
-            if (honor) HonorGlass.apply(key, Glass.kindOf(key), cap, radius, dark, 0, 0, -1);
+            if (honor) HonorGlass.apply(key, GlassStyle.kindOf(key), cap, radius, dark, 0, 0, -1);
             else universalShape(false);
             restoreHidden(dark, dp);
             bridgeShown = false;
@@ -360,10 +410,10 @@ final class Goo {
     private void restoreHidden(boolean dark, float dp) {
         if (hidden == null) return;
         if (!HonorGlass.available()) { universalHide(hidden, false); hidden = null; return; }
-        Object c = hidden.getTag(Glass.TAG_CAP);
+        Object c = hidden.getTag(GlassStyle.TAG_CAP);
         if (c instanceof RectF) {
             RectF r = (RectF) c;
-            HonorGlass.apply(hidden, Glass.kindOf(hidden), r, Glass.capRadius(hidden, r, dp), dark, 0, 0, -1);
+            HonorGlass.apply(hidden, GlassStyle.kindOf(hidden), r, GlassStyle.capRadius(hidden, r, dp), dark, 0, 0, -1);
         }
         hidden = null;
     }
@@ -374,20 +424,18 @@ final class Goo {
 
     /** Universal path: the dragged key's drawn cap becomes the fused drop, or a lone cap again (null). */
     private void universalShape(boolean fused) {
-        if (!(key.getBackground() instanceof Glass.KeyDrawable)) return;
-        Glass.KeyDrawable kd = (Glass.KeyDrawable) key.getBackground();
+        if (!(key.getBackground() instanceof GlassCaps.KeyDrawable)) return;
+        GlassCaps.KeyDrawable kd = (GlassCaps.KeyDrawable) key.getBackground();
         if (fused && lastN != null) {
             RectF cap = kd.capRect();
-            RectF n = new RectF(lastN);
-            n.offset(-cap.left, -cap.top);
-            kd.merge(n, lastK, lastRb);
+            kd.merge(lastN, -cap.left, -cap.top, lastK, lastRb);
         } else {
-            kd.merge(null, 0, 0);
+            kd.merge(null, 0, 0, 0, 0);
         }
     }
 
     private static void universalHide(View v, boolean h) {
-        if (v != null && v.getBackground() instanceof Glass.KeyDrawable) ((Glass.KeyDrawable) v.getBackground()).hide(h);
+        if (v != null && v.getBackground() instanceof GlassCaps.KeyDrawable) ((GlassCaps.KeyDrawable) v.getBackground()).hide(h);
     }
 
     // ---- signed-distance fusion (same maths as Honor's HnFusionView: smooth-min of shape SDFs)
@@ -417,7 +465,7 @@ final class Goo {
         if (pr == null) return null;
         float[] a = toLocal(pr.left, pr.top), b = toLocal(pr.right, pr.bottom);
         RectF n = new RectF(Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1]));
-        float ra = Glass.capRadius(key, cap, dp), rb = Glass.capRadius(partner, n, dp);
+        float ra = GlassStyle.capRadius(key, cap, dp), rb = GlassStyle.capRadius(partner, n, dp);
         float rest = Math.max(1f, restGap(partner, bdirX, bdirY));
         // blend radius grows with the bridge spring: the drops reach out, fuse, and on letting go
         // the shrinking k pinches the neck off by itself
@@ -496,7 +544,7 @@ final class Goo {
 
     /** How far the press swell alone pushes our cap edge outward along the pull axis. */
     private float swellReach(boolean hor) {
-        Object c = key.getTag(Glass.TAG_CAP);
+        Object c = key.getTag(GlassStyle.TAG_CAP);
         if (!(c instanceof RectF)) return 0;
         RectF cap = (RectF) c;
         float half = hor ? cap.width() / 2f : cap.height() / 2f;
@@ -520,7 +568,7 @@ final class Goo {
             n.oy.velocity += -bdirY * 3.5f;
             n.start();
         }
-        Haptics.pinchOff(key.getContext());
+        if (HonorGlass.available()) Haptics.pinchOff(key.getContext());
         L.d("bridge pinched off");
     }
 
@@ -576,7 +624,7 @@ final class Goo {
 
     /** A key's cap in root coordinates, ignoring its own transform. */
     private RectF layoutCap(View k) {
-        Object c = k.getTag(Glass.TAG_CAP);
+        Object c = k.getTag(GlassStyle.TAG_CAP);
         if (!(c instanceof RectF) || root == null) return null;
         float[] o = local(root, k, 0, 0); // = -origin
         RectF r = new RectF((RectF) c);
@@ -586,7 +634,7 @@ final class Goo {
 
     /** A key's cap in root coordinates as currently drawn (scale + translation applied). */
     private RectF visualCap(View k) {
-        Object c = k.getTag(Glass.TAG_CAP);
+        Object c = k.getTag(GlassStyle.TAG_CAP);
         if (!(c instanceof RectF) || root == null) return null;
         RectF cap = (RectF) c;
         float[] o = local(root, k, 0, 0);
@@ -609,7 +657,7 @@ final class Goo {
         float p = press.value;
         // universal glass (no MagicOS 11): the drawn cap glows with the spring, the letter bends under the finger
         if (!HonorGlass.available()) {
-            if (key.getBackground() instanceof Glass.KeyDrawable) key.getBackground().invalidateSelf();
+            if (key.getBackground() instanceof GlassCaps.KeyDrawable) key.getBackground().invalidateSelf();
             // no lens while merged: it makes the key an offscreen layer clipped to its own box,
             // which cut the fused body reaching into the neighbour (the black patch)
             Universal.lens(key, bridgeShown || connected ? 0f : p * amount, Math.max(0, Math.min(w, lx)), Math.max(0, Math.min(h, ly)));

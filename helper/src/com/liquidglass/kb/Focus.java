@@ -42,9 +42,9 @@ final class Focus {
         if (on && (shade == null || !shade.isAttachedToWindow())) { on = false; shade = null; NavDim.off(0); }   // window torn down under us
         if (on) return;
         try {
-            View root = Glass.bodyRoot();
+            View root = GlassBody.bodyRoot();
             Rect body;
-            if (root != null) body = Glass.bodyRect(root);
+            if (root != null) body = GlassBody.bodyRect(root);
             else {
                 // no Honor body glass (other phones): the keyboard block holding the touched keys
                 root = Haptics.touchRoot();
@@ -63,7 +63,7 @@ final class Focus {
             // the shade stops at the nav-button strip: that strip is its own glass layer the shade
             // can't darken, so it gets the same black itself (NavDim), fading in step
             int height = body.height();
-            View nav = Glass.navFrame();
+            View nav = GlassWindow.navFrame();
             if (nav != null && nav.isShown() && nav.getRootView() == rv && nav.getHeight() > 0) {
                 int[] n = new int[2];
                 nav.getLocationOnScreen(n);
@@ -119,6 +119,11 @@ final class Focus {
         return new Rect(a[0] - b[0], a[1] - b[1], a[0] - b[0] + best.getWidth(), a[1] - b[1] + best.getHeight());
     }
 
+    static void cancel(View root) {
+        if (shade == null || shade.getRootView() != root.getRootView()) return;
+        off();
+    }
+
     static void off() {
         if (shade != null) shade.removeCallbacks(WATCH);
         NavDim.off(FADE_OUT);
@@ -140,13 +145,19 @@ final class Focus {
 
     static final class Shade extends View {
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final float radius;
         private final RectF r = new RectF();
+        private final RectF cutout = new RectF();
+        private final RectF tab = new RectF();
+        private final RectF bubble = new RectF();
+        private final RectF panel = new RectF();
+        private final int[] pickerPosition = new int[2];
+        private final float[] pickerScale = new float[1];
+        private final float[] corners;
         private final android.graphics.Path outline = new android.graphics.Path();
 
         Shade(android.content.Context c, float radius) {
             super(c);
-            this.radius = radius;
+            corners = new float[]{radius, radius, radius, radius, 0, 0, 0, 0};
             p.setColor(SHADE);
             setClickable(false);
             setFocusable(false);
@@ -161,33 +172,31 @@ final class Focus {
             // them stays undimmed (a hole in the shade), or the popup itself reads dim
             getLocationOnScreen(at);
             int saved = c.save();
-            float dp = getResources().getDisplayMetrics().density;
             View pop = popupRef != null ? popupRef.get() : null;
             if (pop != null && pop.isShown()) {
                 Object tg = pop.getTag(0x6c6b0026);
                 View b = tg instanceof View ? (View) tg : pop;
                 if (b.getWidth() > 0) {
-                    RectF tab = new RectF();
-                    View pk = Glass.pickerKey(pop);
-                    RectF pn = Glass.pickerPanel(b, tab, pk != null ? pk : keyRef != null ? keyRef.get() : null);
-                    float rr = Glass.pickerRadius(b, pn);                   // the frost's own corners
-                    cut(c, pn.left - at[0], pn.top - at[1], pn.right - at[0], pn.bottom - at[1], rr);
+                    View pk = GlassPopup.pickerKey(pop);
+                    GlassPopup.pickerPanel(b, tab, pk != null ? pk : keyRef != null ? keyRef.get() : null,
+                            panel, pickerPosition, pickerScale);
+                    float rr = GlassPopup.pickerRadius(b, panel);                // the frost's own corners
+                    cut(c, panel.left - at[0], panel.top - at[1], panel.right - at[0], panel.bottom - at[1], rr);
                     View key = pk != null ? pk : keyRef != null ? keyRef.get() : null;
                     if (!tab.isEmpty() && key != null) {
-                        float kr = Glass.keyCapScreen(key, tab);           // the held key's own cap, its own corners
+                        float kr = GlassPopup.keyCapScreen(key, tab);           // the held key's own cap, its own corners
                         cut(c, tab.left - at[0], tab.top - at[1], tab.right - at[0], tab.bottom - at[1], kr);
                     }
                 }
             }
-            RectF lb = LongPressEdit.bubbleRect();
-            if (lb != null) {
+            if (LongPressEdit.bubbleRect(bubble)) {
                 float rr = LongPressEdit.bubbleRadius();
-                cut(c, lb.left - at[0], lb.top - at[1], lb.right - at[0], lb.bottom - at[1], rr);
+                cut(c, bubble.left - at[0], bubble.top - at[1], bubble.right - at[0], bubble.bottom - at[1], rr);
             }
             // rounded top corners like the slab; square bottom where it meets the nav strip's dim
             r.set(0, 0, getWidth(), getHeight());
             outline.reset();
-            outline.addRoundRect(r, new float[]{radius, radius, radius, radius, 0, 0, 0, 0}, android.graphics.Path.Direction.CW);
+            outline.addRoundRect(r, corners, android.graphics.Path.Direction.CW);
             c.drawPath(outline, p);
             c.restoreToCount(saved);
             if (on && isAttachedToWindow()) postInvalidateOnAnimation();       // popups appear / move under the finger
@@ -195,7 +204,8 @@ final class Focus {
 
         private void cut(Canvas c, float l, float t, float rt, float b, float rr) {
             hole.reset();
-            hole.addRoundRect(new RectF(l, t, rt, b), rr, rr, android.graphics.Path.Direction.CW);
+            cutout.set(l, t, rt, b);
+            hole.addRoundRect(cutout, rr, rr, android.graphics.Path.Direction.CW);
             c.clipOutPath(hole);
         }
     }

@@ -23,6 +23,8 @@ import java.lang.ref.WeakReference;
  */
 final class PulseHalo extends Drawable {
     private static PulseHalo halo;
+    private boolean universal;
+    private int clipLeft, clipRight;
 
     private final View host;
     private WeakReference<View> chip;
@@ -62,6 +64,41 @@ final class PulseHalo extends Drawable {
         if (!halo.pulse.isStarted()) halo.pulse.start();               // its frames redraw the ring (called before every frame: no extra invalidate)
     }
 
+    static PulseHalo showUniversal(PulseHalo current, View sel, int left, int right) {
+        // Use the window overlay to escape both the scrolling track and the toolbar outline.
+        View host = sel.getRootView();
+        if (current == null || current.host != host) {
+            if (current != null) current.clearUniversal();
+            current = new PulseHalo(host);
+            current.universal = true;
+            current.phase = 0.5f;
+            host.getOverlay().add(current);
+        }
+        if (current.clipLeft != left || current.clipRight != right) {
+            current.clipLeft = left;
+            current.clipRight = right;
+            current.invalidateSelf();
+        }
+        current.host.getLocationInWindow(current.hostAt);
+        sel.getLocationInWindow(current.chipAt);
+        float x = current.chipAt[0] - current.hostAt[0] + sel.getWidth() / 2f;
+        float y = current.chipAt[1] - current.hostAt[1] + sel.getHeight() / 2f;
+        float radius = Math.min(sel.getWidth(), sel.getHeight()) / 2f;
+        if (current.cx != x || current.cy != y || current.radius != radius) {
+            current.invalidateSelf();  // old position
+            current.updateRing(x, y, radius);
+            float reach = current.reach;
+            current.setBounds((int) Math.floor(x - reach), (int) Math.floor(y - reach),
+                    (int) Math.ceil(x + reach), (int) Math.ceil(y + reach));
+            current.invalidateSelf();
+        }
+        return current;
+    }
+
+    void clearUniversal() {
+        remove();
+    }
+
     private void stop() {
         pulse.cancel();
         remove();
@@ -75,24 +112,40 @@ final class PulseHalo extends Drawable {
 
     @Override public void invalidateSelf() {
         super.invalidateSelf();
-        host.invalidate();
+        if (!universal) host.invalidate();
     }
 
+    private float cx, cy, radius, reach;
+
     @Override public void draw(Canvas c) {
+        if (universal) {
+            int saved = c.save();
+            c.clipRect(clipLeft, getBounds().top, clipRight, getBounds().bottom);
+            c.drawCircle(cx, cy, reach, p);
+            c.restoreToCount(saved);
+            return;
+        }
         View k = chip != null ? chip.get() : null;
         if (k == null || !k.isShown() || k.getWidth() == 0) return;
         host.getLocationInWindow(hostAt);
         k.getLocationInWindow(chipAt);
         float r = Math.min(k.getWidth(), k.getHeight()) / 2f;
         float cx = chipAt[0] - hostAt[0] + k.getWidth() / 2f, cy = chipAt[1] - hostAt[1] + k.getHeight() / 2f;
+        updateRing(cx, cy, r);
+        c.drawCircle(cx, cy, reach, p);
+    }
+
+    private void updateRing(float cx, float cy, float r) {
+        this.cx = cx;
+        this.cy = cy;
+        radius = r;
         float dp = host.getResources().getDisplayMetrics().density;
-        float reach = r + (7f + 5f * phase) * dp;                       // the ring breathes out and back
+        reach = r + (7f + 5f * phase) * dp;                       // the ring breathes out and back
         int a = (int) (110 + 120 * phase);                              // and brightens with it
         float in = Math.max(0f, (r - 2f * dp) / reach), edge = Math.min(0.99f, r / reach);
         p.setShader(new RadialGradient(cx, cy, reach,
                 new int[]{0x00ffffff, 0x00ffffff, (a << 24) | 0xffffff, 0x00ffffff},
                 new float[]{0f, in, edge, 1f}, Shader.TileMode.CLAMP));
-        c.drawCircle(cx, cy, reach, p);
     }
 
     @Override public void setAlpha(int alpha) {}

@@ -87,7 +87,7 @@ final class AiGlow extends View {
             final FrameLayout host = rv instanceof FrameLayout ? (FrameLayout) rv : (FrameLayout) root;
             if (instance == null) {
                 if (!aiActive || failed || android.os.Build.VERSION.SDK_INT < 33) return;   // RuntimeShader: API 33+
-                Glass.aiDiag(root);
+                GlassHeader.aiDiag(root);
                 instance = new AiGlow(root.getContext());
                 FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1, Gravity.TOP);
                 host.addView(instance, lp);
@@ -119,7 +119,7 @@ final class AiGlow extends View {
             float want = aiActive ? 1f : 0f;
             if (want != g.target) {
                 g.target = want;
-                boolean voice = Mic.listening() || Glass.ramblerShowing();
+                boolean voice = Mic.listening() || GlassHeader.ramblerShowing();
                 g.voiceOn = aiActive && voice;
                 if (aiActive) {
                     if (voice) Haptics.voice(root.getContext(), true);
@@ -196,7 +196,7 @@ final class AiGlow extends View {
                 if (honor) {
                     HonorGlass.aiEdgeColor = 0;
                     View kr = kb();
-                    if (kr != null) Glass.refreshBody(kr);
+                    if (kr != null) GlassBody.refreshBody(kr);
                 }
                 invalidate();
                 return;
@@ -223,7 +223,7 @@ final class AiGlow extends View {
         HonorGlass.aiEdgeAngle = (t * 70f) % 360f;            // the light travels around the rim
         HonorGlass.aiEdgeThickness = 6f + 3f * (float) Math.sin(t * 2.6f);
         View kr = kb();
-        if (kr != null) Glass.refreshBody(kr);
+        if (kr != null) GlassBody.refreshBody(kr);
     }
 
     @Override protected void onDraw(Canvas c) {

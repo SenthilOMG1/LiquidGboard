@@ -52,6 +52,11 @@ final class Universal {
             + "uniform float4 rectB;     // neighbour cap (l, t, r, b) in the same coordinates\n"
             + "uniform float radiusB;\n"
             + "uniform float k;          // smooth-min blend radius\n"
+            + "uniform float tintK;      // fine-tune multipliers, 1 = default\n"
+            + "uniform float edgeK;\n"
+            + "uniform float dispK;\n"
+            + "uniform float depthK;\n"
+            + "uniform float thickK;\n"
             + "float sdRound(float2 p, float2 b, float r) {\n"
             + "  float2 q = abs(p) - b + r;\n"
             + "  return length(max(q, float2(0.0))) + min(max(q.x, q.y), 0.0) - r;\n"
@@ -78,30 +83,30 @@ final class Universal {
             + "  float2 c = size * 0.5;\n"
             + "  float2 p = xy - c;\n"
             + "  float v = clamp(xy.y / size.y, 0.0, 1.0);\n"
-            + "  float depth = max(-d, 0.0);\n"
-            + "  float body = (mix(0.15, 0.10, v) + 0.08 * press) * density;\n"
-            + "  if (dark < 0.5) body = min(0.9, (mix(0.50, 0.40, v) + 0.10 * press) * mix(1.0, density, 0.5));\n"
+            + "  float depth = max(-d, 0.0) / depthK;\n"
+            + "  float body = (mix(0.15, 0.10, v) + 0.08 * press) * density * tintK;\n"
+            + "  if (dark < 0.5) body = min(0.9, (mix(0.50, 0.40, v) + 0.10 * press) * mix(1.0, density, 0.5) * tintK);\n"
             + "  float2 ld = -normalize(light + 1e-5);\n"
             + "  float cs = dot(n, ld);\n"
             + "  float facing = max(cs, 0.0);\n"
             + "  // fresnel rim (liquid-glass-studio refFresnel): crisp thin edge, brighter on the lit side\n"
             + "  float fres = pow(1.0 - clamp(depth / (1.3 * dp), 0.0, 1.0), 3.0);\n"
-            + "  float rimLit = fres * (0.16 + 0.34 * facing);\n"
+            + "  float rimLit = fres * (0.16 + 0.34 * facing) * edgeK;\n"
             + "  // glare (liquid-glass-studio glare): angled streak on the lit side + weaker opposite reflection\n"
             + "  float lobe = pow(cs * cs, 1.4);\n"
             + "  float side = mix(0.30, 1.0, smoothstep(-0.15, 0.15, cs));\n"
             + "  float glareGeo = pow(1.0 - clamp(depth / (3.2 * dp), 0.0, 1.0), 2.2);\n"
-            + "  float glare = lobe * side * glareGeo * (0.62 - 0.14 * dark) * (1.0 - 0.35 * press);\n"
+            + "  float glare = lobe * side * glareGeo * (0.62 - 0.14 * dark) * (1.0 - 0.35 * press) * edgeK;\n"
             + "  // soft lit bevel under the rim\n"
             + "  float bevel = smoothstep(0.0, 1.0, 1.0 - clamp(depth / (6.0 * dp), 0.0, 1.0)) * facing * 0.06;\n"
             + "  float ang = atan(n.y, n.x);\n"
             + "  float3 spectrum = 0.5 + 0.5 * cos(ang * 2.0 + float3(0.0, 2.094, 4.188));\n"
-            + "  float fringe = fres * facing * 0.07;\n"
+            + "  float fringe = fres * facing * 0.07 * dispK;\n"
             + "  float pool = press * exp(-dot(p / c, p / c) * 1.6) * 0.16;\n"
             + "  float glow = clamp(body + rimLit + glare + bevel + pool, 0.0, 1.0);\n"
             + "  // dark inner edge band (liquid-glass-studio darkEdge): thin shade just inside the rim, softer on the lit side\n"
             + "  float bandIn = smoothstep(0.6 * dp, 1.4 * dp, depth);\n"
-            + "  float bandOut = 1.0 - smoothstep(2.2 * dp, 4.2 * dp, depth);\n"
+            + "  float bandOut = 1.0 - smoothstep(2.2 * dp * thickK, 4.2 * dp * thickK, depth);\n"
             + "  float band = bandIn * bandOut * (0.07 + 0.07 * dark) * (1.0 - 0.6 * facing);\n"
             + "  float3 col = float3(1.0) * glow + (spectrum - 0.5) * fringe;\n"
             + "  float a = clamp(glow + fringe * 0.5 + band * (1.0 - glow), 0.0, 1.0);\n"
@@ -116,10 +121,11 @@ final class Universal {
             + "uniform float2 size;\n"
             + "uniform float2 at;       // lens centre (finger / key centre)\n"
             + "uniform float k;         // 0..1 strength\n"
+            + "uniform float refr;      // fine-tune Refraction multiplier, 1 = default\n"
             + "half4 main(float2 xy) {\n"
             + "  float2 d = xy - at;\n"
             + "  float r = length(d) / (min(size.x, size.y) * 0.55);\n"
-            + "  float bulge = k * 0.20 * exp(-r * r * 1.8);          // magnify toward the centre\n"
+            + "  float bulge = k * 0.20 * refr * exp(-r * r * 1.8);   // magnify toward the centre\n"
             + "  float2 base = at + d * (1.0 - bulge);\n"
             + "  // a touch of chromatic dispersion where the lens bends hardest\n"
             + "  float2 disp = d * k * 0.012 * smoothstep(0.2, 0.9, r);\n"
@@ -132,36 +138,57 @@ final class Universal {
             + "}\n";
 
     private static final int TAG_LENS = 0x6c6b0040;
-    private static final int TAG_LENS_SHADER = 0x6c6b0041;
+    private static final int TAG_LENS_STATE = 0x6c6b0041;
+
+    private static final class LensState {
+        final RuntimeShader shader = new RuntimeShader(LENS);
+        float strength = Float.NaN, x = Float.NaN, y = Float.NaN, refraction = Float.NaN;
+        int width, height;
+    }
 
     /** Pressed key: its own letter seen through a bulging drop (real refraction of our pixels). */
     /** The lens shader failed on this GPU: never retried (it ran per frame of every press). */
     private static volatile boolean lensBroken;
 
     static void lens(View key, float strength, float fx, float fy) {
-        if (!shaders() || lensBroken || HonorGlass.available()) return;
+        if (HonorGlass.available()) return;
         try {
-            if (strength < 0.02f) {
+            if (strength < 0.02f || !shaders() || lensBroken) {
                 if (key.getTag(TAG_LENS) != null) { key.setRenderEffect(null); key.setTag(TAG_LENS, null); }
                 return;
             }
-            Object cached = key.getTag(TAG_LENS_SHADER);
-            RuntimeShader s = cached instanceof RuntimeShader ? (RuntimeShader) cached : new RuntimeShader(LENS);
-            key.setTag(TAG_LENS_SHADER, s);   // one shader per key, uniforms updated per frame
-            s.setFloatUniform("size", Math.max(1, key.getWidth()), Math.max(1, key.getHeight()));
-            s.setFloatUniform("at", fx, fy);
             float k = Math.min(1f, strength);
-            Object last = key.getTag(TAG_LENS);
-            if (last instanceof float[]) {
-                float[] l = (float[]) last;   // unchanged enough: keep the current effect
-                if (Math.abs(l[0] - k) < 0.03f && Math.abs(l[1] - fx) < 2f && Math.abs(l[2] - fy) < 2f) return;
+            float refr = GlassTune.refraction(key.getContext());
+            int width = Math.max(1, key.getWidth()), height = Math.max(1, key.getHeight());
+            LensState state = (LensState) key.getTag(TAG_LENS_STATE);
+            if (state == null) {
+                state = new LensState();
+                key.setTag(TAG_LENS_STATE, state);
             }
-            s.setFloatUniform("k", k);
-            key.setRenderEffect(RenderEffect.createRuntimeShaderEffect(s, "content"));
-            key.setTag(TAG_LENS, new float[]{k, fx, fy});
+            boolean sameSize = state.width == width && state.height == height;
+            boolean sameRefraction = state.refraction == refr;
+            if (key.getTag(TAG_LENS) != null && sameSize && sameRefraction
+                    && Math.abs(state.strength - k) < 0.03f
+                    && Math.abs(state.x - fx) < 2f && Math.abs(state.y - fy) < 2f) return;
+
+            if (!sameSize) state.shader.setFloatUniform("size", width, height);
+            if (state.x != fx || state.y != fy) state.shader.setFloatUniform("at", fx, fy);
+            if (state.strength != k) state.shader.setFloatUniform("k", k);
+            if (!sameRefraction) state.shader.setFloatUniform("refr", refr);
+            key.setRenderEffect(RenderEffect.createRuntimeShaderEffect(state.shader, "content"));
+            state.width = width;
+            state.height = height;
+            state.x = fx;
+            state.y = fy;
+            state.strength = k;
+            state.refraction = refr;
+            key.setTag(TAG_LENS, Boolean.TRUE);
         } catch (Throwable t) {
             lensBroken = true;
-            try { key.setRenderEffect(null); } catch (Throwable ignored) {}
+            if (key.getTag(TAG_LENS) != null) {
+                key.setTag(TAG_LENS, null);
+                try { key.setRenderEffect(null); } catch (Throwable ignored) {}
+            }
             L.e("lens disabled", t);
         }
     }

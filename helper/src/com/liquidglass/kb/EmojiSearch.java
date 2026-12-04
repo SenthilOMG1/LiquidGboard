@@ -59,7 +59,7 @@ final class EmojiSearch {
             @Override public boolean onPreDraw() {
                 try {
                     if (box.isShown() && HonorGlass.available() && Prefs.b(box.getContext(), Prefs.GLASS_ON))
-                        Glass.rehugPill(box, Glass.dark(box.getContext()), box.getResources().getDisplayMetrics().density);
+                        GlassHeader.rehugPill(box, Glass.dark(box.getContext()), box.getResources().getDisplayMetrics().density);
                 } catch (Throwable e) {
                     L.e("emoji search glass", e);
                 }
