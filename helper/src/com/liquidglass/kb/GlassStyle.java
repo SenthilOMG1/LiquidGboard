@@ -84,7 +84,8 @@ final class GlassStyle {
     static boolean keyBackground(View k, Drawable d) {
         try {
             if (d instanceof Probe || d instanceof KeyDrawable) return false;
-            if (k.getTag(TAG_CAP) == null && !(k.getBackground() instanceof Probe)) return false; // not styled yet
+            if (k.getTag(TAG_CAP) == null && !(k.getBackground() instanceof Probe)
+                    && (HonorGlass.available() || !(k.getBackground() instanceof KeyDrawable))) return false; // not styled yet
             // a glassed key: Gboard clearing it (null) would drop the glass until the guard repaints
             if (!Prefs.b(k.getContext(), Prefs.GLASS_ON)) return false;
             if (HonorGlass.available()) refreshBeforeDraw(k);
@@ -151,7 +152,12 @@ final class GlassStyle {
     static void reconcileUniversalKey(View key, KeyDrawable cap, boolean dark) {
         styleUniversalLabels(key, dark);
         if (cap == null) return;
+        if (isCandidate(key)) {
+            GlassCandidates.reconcileUniversal(key, cap);
+            return;
+        }
         if (cap.round) {
+            cap.updateAccent(isAccentKey(key) || accentKeys.containsKey(key));
             shiftContent(key, cap.drop);
             return;
         }
@@ -175,7 +181,7 @@ final class GlassStyle {
         if (honor && keyGlass && accentKeys.containsKey(k)) return;
         boolean cand = isCandidate(k);
         boolean honorAvailable = HonorGlass.available();
-        boolean bareHeader = !honorAvailable && (cand || (inHeader(k) && wideHeaderKey(k)));
+        boolean bareHeader = !honorAvailable && inHeader(k) && wideHeaderKey(k);
         TextView label = cand && honorAvailable ? firstText(k) : null;
         String word = label != null && label.getText() != null ? label.getText().toString() : "";
         float[] band = bareHeader ? null : ROW_CY.get(k);
@@ -185,12 +191,27 @@ final class GlassStyle {
                 + (band != null ? ":r" + Math.round(band[0] - winTop(k)) + "/" + Math.round(band[1]) : "");
         Drawable background = k.getBackground();
         if (!honorAvailable) {
-            // Bare suggestions keep their transparent drawable as labels and widths change.
+            // Chip rows keep their transparent wrapper as the inner pills change.
             styleUniversalLabels(k, dark);
             if (bareHeader && background instanceof Probe && ((Probe) background).isBare()) {
                 styled.put(k, ksig);
                 return;
             }
+        }
+        if (!honorAvailable && keyGlass && cand) {
+            KeyDrawable pill = background instanceof KeyDrawable ? (KeyDrawable) background : null;
+            if (!ksig.equals(styled.get(k)) || pill == null || pill.dark != dark || pill.dp != dp) {
+                stripBackgrounds(k);
+                styled.put(k, ksig);
+                k.setTag(TAG_CAP, null);
+                k.setTag(TAG_CAP_R, null);
+                k.setTag(TAG_WORD, null);
+                resetHints(k);
+                pill = new KeyDrawable(k, dark, dp);
+                k.setBackground(pill);
+            }
+            GlassCandidates.reconcileUniversal(k, pill);
+            return;
         }
         if (!honorAvailable && keyGlass && !bareHeader && background instanceof KeyDrawable
                 && ((KeyDrawable) background).matches(dark, dp, inHeader(k))) {
@@ -209,7 +230,8 @@ final class GlassStyle {
         }
         styled.put(k, ksig);
         if (honorAvailable) { TextView mt0 = mainText(k); k.setTag(TAG_LBLOBJ, mt0 != null && mt0.getText() != null ? mt0.getText().toString() : null); }
-        stripBackgrounds(k);
+        if (bareHeader) stripKeyForeground(k);
+        else stripBackgrounds(k);
         if (!keyGlass || bareHeader) {
             if (honorAvailable) HonorGlass.clear(k);
             else if (bareHeader) shiftContent(k, 0f);
@@ -267,7 +289,7 @@ final class GlassStyle {
             KeyDrawable kd = new KeyDrawable(k, dark, dp);
             kd.round = inHeader(k);
             if (kd.round) { kd.drop = headerDrop(dp); shiftContent(k, kd.drop); }
-            if (isAccentKey(k)) kd.accent = (0x66 << 24) | (HonorGlass.accent(k.getContext()) & 0xffffff);   // toolbar buttons: round glass, like the Honor path
+            kd.updateAccent(isAccentKey(k) || accentKeys.containsKey(k));
             k.setTag(TAG_CAP_INPUTS, GlassGeometry.capInputs(k));
             RectF ucap = capRect(k, dp);
             k.setTag(TAG_CAP, ucap);   // before attaching: the drawable sizes its cap from it; the merge reads it too

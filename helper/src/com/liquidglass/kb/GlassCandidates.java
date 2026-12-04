@@ -29,6 +29,25 @@ final class GlassCandidates {
 
     static final int TAG_WORD = 0x6c6b001c;
 
+    static void reconcileUniversal(View key, GlassCaps.KeyDrawable pill) {
+        TextView label = firstText(key);
+        String word = label == null || label.getText() == null ? "" : label.getText().toString();
+        if (word.equals(key.getTag(TAG_WORD))) return;
+        key.setTag(TAG_WORD, word);
+        if (word.trim().isEmpty()) {
+            pill.setPill(new RectF());
+            return;
+        }
+        float dp = key.getResources().getDisplayMetrics().density;
+        float width = Math.max(0, Math.min(key.getWidth() - 8 * dp,
+                Math.max(label.getPaint().measureText(word) + 36 * dp, 64 * dp)));
+        float height = Math.max(0, Math.min(key.getHeight() - 20 * dp, 44 * dp));
+        float drop = inHeader(key) ? headerDrop(dp) : 0f;
+        float cx = key.getWidth() / 2f, cy = key.getHeight() / 2f + drop;
+        shiftContent(key, drop);
+        pill.setPill(new RectF(cx - width / 2f, cy - height / 2f, cx + width / 2f, cy + height / 2f));
+    }
+
     /** Honor suggestion pill hugging its word (re-run from the frame guard when the word changes). */
     static void candidatePill(View k, TextView label, String word, boolean dark, float dp) {
         k.setTag(TAG_WORD, word);

@@ -55,15 +55,19 @@ final class GlassBody {
         collectOutside(decor, root, rl[1] + root.getHeight(), strips);
         for (View v : strips) {
             if (v.getClass().getName().endsWith("NavigationBarFrame")) continue;
-            Drawable bg = v.getBackground();
-            BodyDrawable nav = bg instanceof BodyDrawable ? (BodyDrawable) bg : null;
-            if (nav == null || nav.dark != dark) {
-                nav = new BodyDrawable(v, dark, dp);
-                nav.flat = true;
-                v.setBackground(nav);
-            }
-            nav.setSlab(new Rect(0, 0, v.getWidth(), v.getHeight()));
+            drawUniversalStrip(v, dark, dp);
         }
+    }
+
+    static void drawUniversalStrip(View v, boolean dark, float dp) {
+        Drawable bg = v.getBackground();
+        BodyDrawable nav = bg instanceof BodyDrawable ? (BodyDrawable) bg : null;
+        if (nav == null || nav.dark != dark) {
+            nav = new BodyDrawable(v, dark, dp);
+            nav.flat = true;
+            v.setBackground(nav);
+        }
+        nav.setSlab(new Rect(0, 0, v.getWidth(), v.getHeight()));
     }
 
     /**
@@ -472,7 +476,9 @@ final class GlassBody {
         private final Paint bevel = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint sides = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint sheen = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private Paint frost;
+        private final Paint frost = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint frostSheen = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private int blurRadius = -1;
         private final Path clip = new Path();
         private final RectF edge = new RectF();
         private float tintFactor = -1f;
@@ -496,15 +502,20 @@ final class GlassBody {
         void setSlab(Rect r) {
             float tintK = GlassTune.tint(host.getContext());
             float edgeK = GlassTune.edge(host.getContext());
+            int radiusPx = flat ? 70 : Math.round(100 * GlassTune.frost(host.getContext()));
+            if (blurRadius != radiusPx) {
+                blurRadius = radiusPx;
+                resetBlur();
+            }
             boolean sameBounds = slab.left == r.left && slab.top == r.top && slab.right == r.right && slab.bottom == r.bottom;
             if (sameBounds && tintFactor == tintK && edgeFactor == edgeK) return;
             slab.set(r);
             if (!sameBounds) {
-                frost = null;
                 float radius = flat ? 0f : 26 * dp;
                 clip.rewind();
                 clip.addRoundRect(slab, new float[]{radius, radius, radius, radius, 0, 0, 0, 0}, Path.Direction.CW);
                 edge.set(slab.left + 0.6f * dp, slab.top + 0.6f * dp, slab.right - 0.6f * dp, slab.bottom + radius);
+                if (!slab.isEmpty()) updateFrost();
             }
             if (slab.isEmpty() && blur != null) blur.setBounds(0, 0, 0, 0);
             tintFactor = tintK;
@@ -535,6 +546,21 @@ final class GlassBody {
             invalidateSelf();
         }
 
+        private void updateFrost() {
+            int bottom = dark ? 0xf2222630 : 0xf5e6e9ef;
+            if (flat) {
+                frost.setColor(dark ? 0xf2121419 : bottom);
+                return;
+            }
+            frost.setShader(new LinearGradient(0, slab.top, 0, slab.bottom,
+                    dark ? new int[]{0xf2343b48, 0xf22c323e, 0xf220242d, bottom}
+                         : new int[]{0xf5f6f8fc, 0xf5edf1f7, 0xf5e2e6ee, bottom},
+                    new float[]{0f, 0.26f, 0.76f, 1f}, Shader.TileMode.CLAMP));
+            frostSheen.setShader(new LinearGradient(slab.left, slab.top, slab.right, slab.centerY(),
+                    new int[]{0x00ffffff, dark ? 0x12ffffff : 0x36ffffff, 0x00ffffff},
+                    new float[]{0f, 0.35f, 1f}, Shader.TileMode.CLAMP));
+        }
+
         private static int scaleAlpha(int color, float factor) {
             int alpha = Math.min(255, Math.round((color >>> 24) * factor));
             return (color & 0x00ffffff) | (alpha << 24);
@@ -552,22 +578,15 @@ final class GlassBody {
             float r = flat ? 0f : 26 * dp;
             if (!blurTried) {
                 blurTried = true;
-                blur = createBlur(host, 70, r);
+                if (blurRadius > 0) blur = createBlur(host, blurRadius, r);
                 Log.i(TAG, "body blur=" + (blur != null) + " slab=" + slab);
             }
             if (blur != null) {
                 blur.setBounds((int) slab.left, (int) slab.top, (int) slab.right, (int) slab.bottom);
                 blur.draw(c);
-            }
-            if (blur == null) {
-                // no cross-window blur on this phone (or battery saver): a dense frost instead of a
-                // faint see-through tint, so the keys stay readable over bright apps
-                if (frost == null) {
-                    frost = new Paint(Paint.ANTI_ALIAS_FLAG);
-                    frost.setShader(new LinearGradient(0, slab.top, 0, slab.bottom,
-                            flat ? (dark ? 0xf2121419 : 0xf5e6e9ef) : dark ? 0xe61c1f27 : 0xeef2f4f8, dark ? 0xf2121419 : 0xf5e6e9ef, Shader.TileMode.CLAMP));
-                }
+            } else {
                 c.drawPath(clip, frost);
+                if (!flat) c.drawPath(clip, frostSheen);
             }
             c.drawPath(clip, tint);
             if (flat) return;

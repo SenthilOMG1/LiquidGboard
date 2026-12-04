@@ -113,7 +113,7 @@ final class GlassCaps {
 
         final boolean dark;
         private final View key;
-        private final float dp;
+        final float dp;
         private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint rim = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint spec = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -141,6 +141,34 @@ final class GlassCaps {
         /** Popup / accent picker: the whole view is the glass, denser (it floats over other keys). */
         boolean panel;
         float panelRadius;
+        private RectF pill;
+
+        static KeyDrawable pill(View view, boolean dark, float dp, RectF shape) {
+            KeyDrawable drawable = new KeyDrawable(view, dark, dp);
+            drawable.setPill(shape);
+            return drawable;
+        }
+
+        static KeyDrawable panel(View view, boolean dark, float dp, float radius) {
+            KeyDrawable drawable = new KeyDrawable(view, dark, dp);
+            drawable.panel = true;
+            drawable.panelRadius = radius;
+            return drawable;
+        }
+
+        void updateAccent(boolean enabled) {
+            int color = enabled ? (0x66 << 24) | (HonorGlass.accent(key.getContext()) & 0xffffff) : 0;
+            if (color == accent) return;
+            accent = color;
+            invalidateSelf();
+        }
+
+        void setPill(RectF shape) {
+            if (shape.equals(pill)) return;
+            if (pill == null) pill = new RectF(shape);
+            else pill.set(shape);
+            refreshCap();
+        }
         private Drawable blur;
         private boolean blurTried;
         // liquid merge (universal path): neighbour cap in this cap's coordinates + blend radius
@@ -188,10 +216,10 @@ final class GlassCaps {
             o.setAlpha(0f);
         }
 
-        float capRadius() { return round ? cap.height() / 2f : GlassStyle.capRadius(cap, dp); }
+        float capRadius() { return pill != null ? Math.min(cap.width(), cap.height()) / 2f : round ? cap.height() / 2f : GlassStyle.capRadius(cap, dp); }
 
         boolean matches(boolean dark, float dp, boolean round) {
-            return this.dark == dark && this.dp == dp && this.round == round && !panel;
+            return this.dark == dark && this.dp == dp && this.round == round && !panel && pill == null;
         }
 
         boolean resetPress() {
@@ -225,6 +253,7 @@ final class GlassCaps {
                 float d = Math.min(b.width(), b.height()) - 10 * dp;
                 cap.set(b.exactCenterX() - d / 2f, b.exactCenterY() - d / 2f + drop, b.exactCenterX() + d / 2f, b.exactCenterY() + d / 2f + drop);
             }
+            if (pill != null) cap.set(pill);
             innerEdge.set(cap);
             innerEdge.inset(1.5f * dp, 1.5f * dp);
             outerEdge.set(cap);

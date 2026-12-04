@@ -34,6 +34,14 @@ final class GlassTune {
     /** Edge light: fresnel rim and glare. */
     static float edge(Context c) { return factor(c, Prefs.EDGE); }
 
+    /** Body blur, with room above the default up to 1.5 times the base radius. */
+    static float frost(Context c) {
+        int value = Prefs.i(c, Prefs.FROST);
+        int def = Prefs.defInt(Prefs.FROST);
+        if (value <= def) return Math.max(0f, value / (float) def);
+        return 1f + 0.5f * Math.min(1f, (value - def) / (float) (100 - def));
+    }
+
     /** Tint: body darkness / whiteness. */
     static float tint(Context c) { return factor(c, Prefs.TINT); }
 }

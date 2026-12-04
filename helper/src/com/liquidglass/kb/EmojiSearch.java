@@ -58,7 +58,7 @@ final class EmojiSearch {
         box.getViewTreeObserver().addOnPreDrawListener(new android.view.ViewTreeObserver.OnPreDrawListener() {
             @Override public boolean onPreDraw() {
                 try {
-                    if (box.isShown() && HonorGlass.available() && Prefs.b(box.getContext(), Prefs.GLASS_ON))
+                    if (box.isShown() && Prefs.b(box.getContext(), Prefs.GLASS_ON))
                         GlassHeader.rehugPill(box, Glass.dark(box.getContext()), box.getResources().getDisplayMetrics().density);
                 } catch (Throwable e) {
                     L.e("emoji search glass", e);
