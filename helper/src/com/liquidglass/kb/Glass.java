@@ -347,14 +347,21 @@ public final class Glass {
     /** A header pill's glass re-hugs its content (chip resized, new text, ✕ laid out later). */
     static void rehugPill(View v, boolean dark, float dp) {
         if (!pillDone.containsKey(v)) return;
-        String sig = v.getWidth() + "x" + v.getHeight() + dark + generation + pillRect(v, dp).toShortString();
+        String sig = v.getWidth() + "x" + v.getHeight() + dark + generation + pillShape(v, dp).toShortString();
         if (sig.equals(pillDone.get(v))) return;
-        RectF r = pillRect(v, dp);
+        RectF r = pillShape(v, dp);
         HonorGlass.apply(v, HonorGlass.Kind.KEY, r, r.height() / 2f, dark, 0, 0, -1);
         v.setTag(TAG_CAP, r);
         v.setTag(TAG_CAP_R, r.height() / 2f);
         v.setBackground(new Probe(v, r, r.height() / 2f));
         pillDone.put(v, sig);
+    }
+
+    /** A header pill's glass shape: its content's hug, the emoji search box's matched to the round buttons. */
+    private static RectF pillShape(View v, float dp) {
+        RectF r = pillRect(v, dp);
+        if (EmojiSearch.is(v)) EmojiSearch.fit(v, r);
+        return r;
     }
 
     private static RectF pillRect(View v, float dp) {
@@ -510,7 +517,7 @@ public final class Glass {
             if (loggedFills.size() < 60 && loggedFills.add(desc)) L.d("header pill " + desc + (insideGlass ? " (paint dropped)" : " -> glass"));
             v.setBackground(null);
             if (!insideGlass && HonorGlass.available()) {
-                RectF r = pillRect(v, dp);
+                RectF r = pillShape(v, dp);
                 HonorGlass.apply(v, HonorGlass.Kind.KEY, r, r.height() / 2f, dark, 0, 0, -1);
                 v.setTag(TAG_CAP, r);
                 v.setTag(TAG_CAP_R, r.height() / 2f);
@@ -1468,6 +1475,7 @@ public final class Glass {
             if (!(o instanceof ArrayList)) return;
             int col = labelColor(root.getContext());
             for (Object k : (ArrayList<?>) o) { paintLabels((View) k, col); ((View) k).setTag(TAG_LBL, col != 0 ? Boolean.TRUE : null); }
+            FieldColor.paintAll(col);                                   // Translate / search fields follow the labels
             root.invalidate();
         } catch (Throwable t) {
             L.e("recolor", t);
@@ -1962,6 +1970,10 @@ public final class Glass {
                 continue;
             }
             if (v.getTag(TAG_DONE + 13) != null) {                   // a text field: one clear glass pill
+                if (v instanceof android.widget.EditText) {          // its text follows the key labels' black / white
+                    FieldColor.track((android.widget.EditText) v);
+                    FieldColor.paint((android.widget.EditText) v, labelColor(v.getContext()));
+                }
                 RectF fr = new RectF(2 * dp, 3 * dp, v.getWidth() - 2 * dp, v.getHeight() - 3 * dp);
                 HonorGlass.apply(v, HonorGlass.Kind.KEY, fr, fr.height() / 2f, dark, 0, 0, -1);
                 // Gboard's blue focus ring (drawn by the field's frame) becomes the AI rainbow
