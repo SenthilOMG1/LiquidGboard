@@ -42,7 +42,7 @@ public final class Haptics {
     // ---- touch tracking (InputView.dispatchTouchEvent hook): which key each finger went down on
     private static final android.util.SparseArray<View> downKey = new android.util.SparseArray<>();
 
-    /** A pointer is still down on this key (Goo's watchdog must not release a held key). */
+    /** A pointer is still tracked on this key. */
     static boolean isHeld(View k) {
         if (Shortcuts.holds(k)) return true;
         for (int i = 0; i < downKey.size(); i++) if (downKey.valueAt(i) == k) return true;
@@ -67,6 +67,31 @@ public final class Haptics {
         return r != null && r.isAttachedToWindow() ? r : null;
     }
 
+    static void cancel(View root) {
+        LongPressEdit.cancel(root);
+        if (touchRoot == null || touchRoot.get() != root) return;
+        touchRoot = null;
+        downKey.clear();
+        downAt.clear();
+        touchedKey = glideKey = lastView = null;
+        touchedAt = deleteDownAt = 0;
+        swipeArmed = glideOn = limitPlayed = false;
+        deleteRun = 0;
+        Focus.cancel(root);
+    }
+
+    static void expire(View key) {
+        for (int i = downKey.size() - 1; i >= 0; i--) {
+            if (downKey.valueAt(i) != key) continue;
+            downAt.remove(downKey.keyAt(i));
+            downKey.removeAt(i);
+        }
+        if (touchedKey == key) { touchedKey = null; touchedAt = 0; }
+        if (glideKey == key) { glideKey = null; glideOn = false; }
+        if (isDelete(key)) deleteDownAt = 0;
+        LongPressEdit.expire(key);
+    }
+
     public static boolean touchConsume(View root, android.view.MotionEvent ev) {
         if (ev.getActionMasked() == android.view.MotionEvent.ACTION_DOWN && (touchRoot == null || touchRoot.get() != root))
             touchRoot = new java.lang.ref.WeakReference<>(root);
@@ -79,6 +104,7 @@ public final class Haptics {
     public static void touch(View root, android.view.MotionEvent ev) {
         try {
             int a = ev.getActionMasked();
+            if (a == android.view.MotionEvent.ACTION_DOWN) touchRoot = new java.lang.ref.WeakReference<>(root);
             int idx = ev.getActionIndex();
             int id = ev.getPointerId(idx);
             if (a == android.view.MotionEvent.ACTION_DOWN) dismissStart(root, ev.getX(), ev.getY());
@@ -219,7 +245,7 @@ public final class Haptics {
         swipeArmed = false;
         if (!Prefs.b(root.getContext(), Prefs.SWIPE_DISMISS)) return;
         if (Glass.toolbarEditing()) return;      // rearranging tools: dragging one down must not close the keyboard
-        View hdr = Glass.headerView();
+        View hdr = GlassHeader.headerView();
         if (hdr == null || !hdr.isShown() || !(root instanceof android.view.ViewGroup)) return;
         android.graphics.Rect r = new android.graphics.Rect();
         hdr.getDrawingRect(r);
@@ -238,7 +264,7 @@ public final class Haptics {
         if (dy < 12 * dp && android.os.SystemClock.uptimeMillis() - swipeAt > 300) { swipeArmed = false; return; }
         if (dy > 48 * dp && dx < dy * 0.6f) {
             swipeArmed = false;
-            android.inputmethodservice.InputMethodService ims = Glass.ims(root.getContext());
+            android.inputmethodservice.InputMethodService ims = GlassWindow.ims(root.getContext());
             if (ims != null) {
                 fx(root.getContext(), "camera.click_up", true);
                 ims.requestHideSelf(0);
@@ -295,7 +321,7 @@ public final class Haptics {
 
     private static void glide(View root, android.view.MotionEvent ev) {
         View first = touchedKey;
-        if (first == null || isDelete(first) || "space".equals(kind(first)) || Glass.isCandidate(first)) return; // cursor / swipe-delete / strip
+        if (first == null || isDelete(first) || "space".equals(kind(first)) || GlassCandidates.isCandidate(first)) return; // cursor / swipe-delete / strip
         float[] d = downAt.get(ev.getPointerId(0));
         if (d == null) return;
         long now = SystemClock.uptimeMillis();
@@ -310,7 +336,7 @@ public final class Haptics {
         View k = keyAt(root, ev.getX(), ev.getY());
         if (k == null || k == glideKey || now - lastGlideAt < 35) return;   // throttled crossings tick on the next scan
         glideKey = k;
-        if (Glass.isCandidate(k)) return;
+        if (GlassCandidates.isCandidate(k)) return;
         lastGlideAt = now;
         if (enabled(k.getContext())) named(k.getContext(), "haptic.volume.change");
     }

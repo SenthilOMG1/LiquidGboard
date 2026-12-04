@@ -1,5 +1,7 @@
 package com.liquidglass.kb;
 
+import android.graphics.Rect;
+import android.graphics.Point;
 import android.graphics.RectF;
 import android.view.Choreographer;
 import android.view.View;
@@ -7,6 +9,9 @@ import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 
 import java.util.WeakHashMap;
+import java.util.IdentityHashMap;
+import java.util.Iterator;
+import java.util.Map;
 
 /**
  * Liquid-glass selection slider for tab bars (emoji categories, expression tabs), MagicOS
@@ -20,6 +25,7 @@ final class Slider {
     interface Picker { View selected(ViewGroup track); }
 
     private static final int TAG_SLIDER = 0x6c6b0021;
+    private static final WeakHashMap<ViewGroup, Boolean> universalCategories = new WeakHashMap<>();
 
     private final ViewGroup track;
     private final Picker picker;
@@ -54,6 +60,130 @@ final class Slider {
             }
         });
         s.check();
+    }
+
+    static void attachUniversalCategories(ViewGroup track) {
+        if (universalCategories.containsKey(track)) return;
+        universalCategories.put(track, Boolean.TRUE);
+        UniversalCategories categories = new UniversalCategories(track);
+        track.addOnAttachStateChangeListener(categories);
+        if (track.isAttachedToWindow()) categories.onViewAttachedToWindow(track);
+    }
+
+    private static final class UniversalCategories implements ViewTreeObserver.OnPreDrawListener,
+            ViewTreeObserver.OnWindowVisibilityChangeListener, View.OnAttachStateChangeListener {
+        private final ViewGroup track;
+        private final Rect visible = new Rect();
+        private final Rect viewport = new Rect();
+        private final Rect rootBounds = new Rect();
+        private final Point rootOffset = new Point();
+        private final IdentityHashMap<View, StockIndicator> indicators = new IdentityHashMap<>();
+        private ViewTreeObserver observer;
+        private int pass;
+        private PulseHalo halo;
+
+        UniversalCategories(ViewGroup track) {
+            this.track = track;
+        }
+
+        @Override public void onViewAttachedToWindow(View v) {
+            observer = v.getViewTreeObserver();
+            observer.addOnPreDrawListener(this);
+            observer.addOnWindowVisibilityChangeListener(this);
+        }
+
+        @Override public void onWindowVisibilityChanged(int visibility) {
+            if (visibility != View.VISIBLE) clear();
+        }
+
+        @Override public void onViewDetachedFromWindow(View v) {
+            if (observer != null && observer.isAlive()) {
+                observer.removeOnPreDrawListener(this);
+                observer.removeOnWindowVisibilityChangeListener(this);
+            }
+            observer = null;
+            clear();
+        }
+
+        @Override public boolean onPreDraw() {
+            try {
+                if (!track.isShown() || track.getWindowVisibility() != View.VISIBLE || HonorGlass.available()
+                        || !Prefs.b(track.getContext(), Prefs.GLASS_ON)) clear();
+                else showSelection();
+            } catch (Throwable t) { L.e("category halo", t); }
+            return true;
+        }
+
+        private void clear() {
+            pass++;
+            prune();
+            clearHalo();
+        }
+
+        private void clearHalo() {
+            if (halo == null) return;
+            halo.clearUniversal();
+            halo = null;
+        }
+
+        private void prune() {
+            Iterator<Map.Entry<View, StockIndicator>> entries = indicators.entrySet().iterator();
+            while (entries.hasNext()) {
+                Map.Entry<View, StockIndicator> entry = entries.next();
+                StockIndicator stock = entry.getValue();
+                if (stock.pass == pass) continue;
+                View view = entry.getKey();
+                if (view.getTransitionAlpha() == 0f) view.setTransitionAlpha(stock.alpha);
+                entries.remove();
+            }
+        }
+
+        private void showSelection() {
+            pass++;
+            View selected = null, activated = null, fallback = null;
+            for (int i = 0; i < track.getChildCount(); i++) {
+                View item = track.getChildAt(i);
+                if (!(item instanceof ViewGroup)) continue;
+                ViewGroup group = (ViewGroup) item;
+                boolean category = CategoryRing.isItem(item);
+                boolean stockVisible = false;
+                for (int j = 0; j < group.getChildCount(); j++) {
+                    View indicator = group.getChildAt(j);
+                    if (!CategoryRing.is(indicator) && !"id_0x7f0b0274".equals(Glass.idName(indicator))) continue;
+                    category = true;
+                    StockIndicator stock = indicators.get(indicator);
+                    if (stock == null) {
+                        stock = new StockIndicator(indicator.getTransitionAlpha());
+                        indicators.put(indicator, stock);
+                    }
+                    stock.pass = pass;
+                    if (indicator.getTransitionAlpha() != 0f) {
+                        stock.alpha = indicator.getTransitionAlpha();
+                        indicator.setTransitionAlpha(0f);
+                    }
+                    stockVisible |= indicator.getVisibility() == View.VISIBLE && indicator.getAlpha() > 0f;
+                }
+                if (!category || item.getVisibility() != View.VISIBLE) continue;
+                if (selected == null && item.isSelected()) selected = item;
+                if (activated == null && item.isActivated()) activated = item;
+                if (fallback == null && stockVisible) fallback = item;
+            }
+            prune();
+            if (selected == null) selected = activated != null ? activated : fallback;
+            if (selected == null || !selected.getGlobalVisibleRect(visible) || !track.getGlobalVisibleRect(viewport)
+                    || !track.getRootView().getGlobalVisibleRect(rootBounds, rootOffset)) {
+                clearHalo();
+                return;
+            }
+            halo = PulseHalo.showUniversal(halo, selected, viewport.left - rootOffset.x, viewport.right - rootOffset.x);
+        }
+
+        private static final class StockIndicator {
+            float alpha;
+            int pass;
+
+            StockIndicator(float alpha) { this.alpha = alpha; }
+        }
     }
 
     /** Selection or scroll moved? Retarget the lens. Cheap: a handful of children. */
