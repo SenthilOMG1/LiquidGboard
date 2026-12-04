@@ -1768,66 +1768,9 @@ public final class Glass {
         root.setTag(TAG_KEYS, keys);
     }
 
-    private static final int TAG_CLIPPED = 0x6c6b0014;
-    private static final ArrayList<WeakReference<View>> clipped = new ArrayList<>();
 
-    /**
-     * Emoji / GIF / sticker grids scroll on under the bottom bar (ABC, tabs, delete): Gboard hid
-     * that with the bar's solid fill, which the glass replaced, so emojis showed through the bar.
-     * Clip every vertically scrolling panel to end at the bar's top edge.
-     */
     private static void clipUnderBar(ViewGroup root, ArrayList<View> keys, boolean panel) {
-        int barTop = Integer.MAX_VALUE;
-        if (panel) {
-            int h = root.getHeight();
-            for (ViewGroup t : tracks) {
-                if (!t.isShown() || t.getHeight() == 0) continue;
-                int top = topIn(root, t);
-                if (top > h * 0.55f) barTop = Math.min(barTop, top);  // bottom tabs, not the category row up top
-            }
-            for (View k : keys) {
-                if (!k.isShown() || k.getHeight() == 0) continue;
-                int top = topIn(root, k);
-                if (top > h * 0.55f) barTop = Math.min(barTop, top);  // bottom-row keys only (ABC, delete)
-            }
-        }
-        // drop clips that no longer apply (letters showing again, panel closed)
-        for (int i = clipped.size() - 1; i >= 0; i--) {
-            View v = clipped.get(i).get();
-            if (v == null) { clipped.remove(i); continue; }
-            if (barTop == Integer.MAX_VALUE || !v.isAttachedToWindow()) {
-                v.setClipBounds(null);
-                v.setTag(TAG_CLIPPED, null);
-                clipped.remove(i);
-            }
-        }
-        if (barTop == Integer.MAX_VALUE) return;
-        scrollers(root, root, barTop);
-    }
-
-    private static void scrollers(ViewGroup g, ViewGroup root, int barTop) {
-        for (int i = 0; i < g.getChildCount(); i++) {
-            View v = g.getChildAt(i);
-            if (v.getVisibility() != View.VISIBLE || v.getHeight() == 0) continue;
-            if (v.getClass().getName().endsWith("SoftKeyView")) continue;
-            if (v instanceof ViewGroup && v.getWidth() >= root.getWidth() * 0.6f
-                    && (v.canScrollVertically(1) || v.canScrollVertically(-1))) {
-                int top = topIn(root, v), bottom = top + v.getHeight();
-                if (top < barTop && bottom > barTop + 2) {
-                    Rect want = new Rect(0, 0, v.getWidth(), barTop - top);
-                    if (!want.equals(v.getClipBounds())) v.setClipBounds(want);
-                    if (v.getTag(TAG_CLIPPED) == null) {
-                        v.setTag(TAG_CLIPPED, Boolean.TRUE);
-                        clipped.add(new WeakReference<>(v));
-                        if (loggedFills.add("clip:" + v.getClass().getName())) L.d("clip under bar " + v.getClass().getSimpleName() + " top=" + top + " bottom=" + bottom + " bar=" + barTop);
-                    }
-                } else if (v.getTag(TAG_CLIPPED) != null && v.getClipBounds() != null) {
-                    v.setClipBounds(null);
-                }
-                continue;  // the scroller clips its own children
-            }
-            if (v instanceof ViewGroup) scrollers((ViewGroup) v, root, barTop);
-        }
+        PanelClip.update(root, keys, tracks, panel);   // grids clipped between the category row and the bottom bar
     }
 
     private static int topIn(ViewGroup root, View v) {
