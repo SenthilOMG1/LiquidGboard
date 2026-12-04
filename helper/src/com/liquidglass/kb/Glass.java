@@ -344,6 +344,19 @@ public final class Glass {
      * fully transparent: Gboard animates chips in, and the direct children's boxes caught the
      * animation half way (glass round the ✕ only, or ✕ + thumbnail without the text).
      */
+    /** A header pill's glass re-hugs its content (chip resized, new text, ✕ laid out later). */
+    static void rehugPill(View v, boolean dark, float dp) {
+        if (!pillDone.containsKey(v)) return;
+        String sig = v.getWidth() + "x" + v.getHeight() + dark + generation + pillRect(v, dp).toShortString();
+        if (sig.equals(pillDone.get(v))) return;
+        RectF r = pillRect(v, dp);
+        HonorGlass.apply(v, HonorGlass.Kind.KEY, r, r.height() / 2f, dark, 0, 0, -1);
+        v.setTag(TAG_CAP, r);
+        v.setTag(TAG_CAP_R, r.height() / 2f);
+        v.setBackground(new Probe(v, r, r.height() / 2f));
+        pillDone.put(v, sig);
+    }
+
     private static RectF pillRect(View v, float dp) {
         RectF full = new RectF(0, 0, v.getWidth(), v.getHeight());
         if (!(v instanceof ViewGroup) || ((ViewGroup) v).getChildCount() == 0) return full;
@@ -370,6 +383,7 @@ public final class Glass {
                 if (ch instanceof TextView) {          // the text's own width, not the stretched view
                     TextView t = (TextView) ch;
                     CharSequence tx = t.getText();
+                    if (tx == null || tx.length() == 0) tx = t.getHint();   // a hint shows too (emoji "Search")
                     if (tx == null || tx.length() == 0) continue;
                     float w = t.getPaint().measureText(tx, 0, tx.length()) + t.getTotalPaddingLeft() + t.getTotalPaddingRight();
                     if (w < b.width()) {
@@ -506,16 +520,8 @@ public final class Glass {
             }
         }
         if (bg instanceof Probe && pillDone.containsKey(v)) {
-            // re-hug when the chip's content moves too (the ✕ or thumbnail laid out later), not only on resize
-            String sig = v.getWidth() + "x" + v.getHeight() + dark + generation + pillRect(v, dp).toShortString();
-            if (!sig.equals(pillDone.get(v))) {                  // chip resized (new text): re-shape its glass
-                RectF r = pillRect(v, dp);
-                HonorGlass.apply(v, HonorGlass.Kind.KEY, r, r.height() / 2f, dark, 0, 0, -1);
-                v.setTag(TAG_CAP, r);
-                v.setTag(TAG_CAP_R, r.height() / 2f);
-                v.setBackground(new Probe(v, r, r.height() / 2f));
-                pillDone.put(v, sig);
-            }
+            rehugPill(v, dark, dp);
+            if (EmojiSearch.is(v)) EmojiSearch.follow(v);          // Gboard animates its width between passes
         }
         if (v instanceof ViewGroup) {
             ViewGroup g = (ViewGroup) v;
@@ -2026,11 +2032,6 @@ public final class Glass {
                 styled.put(v, s2);
                 continue;
             }
-            if (EmojiSearch.is(v)) {                                 // follows Gboard's width animation
-                EmojiSearch.glass(v, dark);
-                styled.put(v, s2);
-                continue;
-            }
             boolean side = v.getClass().getName().endsWith("KeyboardSideFrame") || v.getTag(TAG_DONE + 11) != null;
             if (side) {
                 // one-handed column: no panel of its own (a slab inside the slab), just glass buttons on the body
@@ -2143,7 +2144,7 @@ public final class Glass {
                             ViewGroup cg = (ViewGroup) c;
                             for (int j = 0; j < cg.getChildCount(); j++) {
                                 View ind = cg.getChildAt(j);
-                                if ("id_0x7f0b0274".equals(idName(ind))) {
+                                if (CategoryRing.is(ind) || "id_0x7f0b0274".equals(idName(ind))) {
                                     if (ind.getAlpha() != 0f) ind.setAlpha(0f);
                                     if (ind.getBackground() != null) ind.setBackground(null);
                                     if (ind.getVisibility() == View.VISIBLE) return c;
@@ -3147,10 +3148,16 @@ public final class Glass {
                     || cls.endsWith("VoiceSolidPulsatingAnimationView") || cls.endsWith("AssistantP6GlowView")
                     || cls.endsWith("TranslateLanguageBar"))) aiSeen = true;     // Translate is an AI surface too
             Object vt = v.getTag();
-            if (vt instanceof String && ((String) vt).contains("scrollable-expression-tab")) tabs.add(new WeakReference<>(v));
+            if (vt instanceof String && ((String) vt).contains("scrollable-expression-tab")) {
+                tabs.add(new WeakReference<>(v));
+                // the bar holding the tabs (its id is obfuscated in current Gboard): tab -> item -> bar
+                if (v.getParent() instanceof View && ((View) v.getParent()).getParent() instanceof ViewGroup) {
+                    ViewGroup bar = (ViewGroup) ((View) v.getParent()).getParent();
+                    if (!tracks.contains(bar)) tracks.add(bar);
+                }
+            }
             String vid = idName(v);
-            if ("id_0x7f0b02c9".equals(vid)) pills.add(v);          // emoji search field
-            if ("id_0x7f0b0274".equals(vid) && HonorGlass.available()) { // Gboard's solid selected-category circle (the slider replaces it)
+            if ((CategoryRing.is(v) || "id_0x7f0b0274".equals(vid)) && HonorGlass.available()) { // Gboard's selected-category ring (the slider replaces it)
                 if (v.getBackground() != null) v.setBackground(null);
                 v.setAlpha(0f);                                      // the liquid slider replaces it
             }
@@ -3404,9 +3411,9 @@ public final class Glass {
         v.setTag(TAG_PICKER_SHAPE, s);
         float radius = Math.min(18 * dp, Math.min(local.width(), local.height()) / 2.4f);
         if (!HonorGlass.apply(target, HonorGlass.Kind.PICKER, local, radius, dark, 0, 0, -1)) return;
-        // 70 % frost on the glass: the picker is the keyboard's own sub-window, so the system blur
+        // frost on the glass: the picker is the keyboard's own sub-window, so the system blur
         // behind it only reaches the app, never the keys under it (the number row read through sharp)
-        target.setBackground(new PickerFrost(local, radius, dark ? 0xb31a1d24 : 0xb3f6f7f9));
+        target.setBackground(new PickerFrost(local, radius, dark ? 0xe01a1d24 : 0xe0f6f7f9));   // 88 %: two-row panels sit over whole rows of letters
     }
 
     /** A background we put there ourselves (never stripped or saved as Gboard's). */
@@ -3769,7 +3776,7 @@ public final class Glass {
 
     private static final java.util.HashMap<Integer, String> idNames = new java.util.HashMap<>();
 
-    private static String idName(View v) {
+    static String idName(View v) {
         int id = v.getId();
         if (id == View.NO_ID) return "-";
         String n = idNames.get(id);

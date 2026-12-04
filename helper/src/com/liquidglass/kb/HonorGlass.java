@@ -56,7 +56,7 @@ final class HonorGlass {
         return available;
     }
 
-    enum Kind { BODY, PANEL, KEY, ACCENT, POPUP, PICKER, HIGHLIGHT, SELECT, CHOSEN }
+    enum Kind { BODY, PANEL, KEY, ACCENT, POPUP, PICKER, HIGHLIGHT, SELECT, CHOSEN, GLOW }
 
     /** @param panel emoji grid / toolbar panel showing: heavier backdrop so nothing reads through */
     static boolean window(View anyView, Context c, boolean dark, boolean panel) {
@@ -261,6 +261,7 @@ final class HonorGlass {
                     break;
                 case HIGHLIGHT:
                 case CHOSEN:
+                case GLOW:
                     blur.setRadius(0f);
                     tintScale = 0f;
                     break;
@@ -310,8 +311,9 @@ final class HonorGlass {
             // selection lens: a dark smoky lens on dark glass, so the white letter on it stays
             // readable even when it magnifies a white app behind
             if (kind == Kind.HIGHLIGHT) maskColor = dark ? 0x58101318 : 0x24000000;
-            // selected tab / emoji category: a dark grey tint on clear glass, no white ring
-            else if (kind == Kind.CHOSEN) maskColor = dark ? 0x8c3c3f47 : 0x6e3c3f47;
+            // selected tab / emoji category: a soft white glow on clear glass, no ring
+            else if (kind == Kind.CHOSEN) maskColor = dark ? 0x59ffffff : 0x80ffffff;
+            else if (kind == Kind.GLOW) maskColor = dark ? 0x66ffffff : 0x99ffffff;     // selected category chip
             else if (kind == Kind.PICKER) maskColor = dark ? 0xcc1a1d24 : 0xdcf6f7f9; // frosted: nothing behind reads through
             else if (kind == Kind.POPUP) maskColor = dark ? 0xbc101318 : 0xccf4f5f8;  // key preview: no letters read through
             // selection: accent-tinted liquid lens (magnifies what it sits on), not a solid dot
@@ -327,7 +329,12 @@ final class HonorGlass {
             g.setDispersion(Math.min(1f, dispersion * boost));
             m.setGlassParamEx(g);
 
-            if (suppressEdge || kind == Kind.CHOSEN) {
+            if (kind == Kind.GLOW) {
+                // the selected chip's glow: a bright, thick white rim
+                EdgeLightParamEx e = new EdgeLightParamEx(235, 9f);
+                e.setColor(0xffffffff);
+                m.setEdgeLightParamEx(e);
+            } else if (suppressEdge || kind == Kind.CHOSEN) {
                 // CHOSEN: the tint marks the selection; a rim read as a border round it
                 // seamless pieces (the strip under the keyboard): no rim, or it reads as a line
             } else if ((kind == Kind.BODY || kind == Kind.PANEL) && aiEdgeColor != 0) {

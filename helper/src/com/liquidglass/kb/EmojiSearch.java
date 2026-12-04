@@ -1,13 +1,13 @@
 package com.liquidglass.kb;
 
-import android.graphics.RectF;
 import android.view.View;
 
 /**
- * The emoji / GIF search box in the expression header (magnifier + "Search"). Gboard animates its
- * width (it grows and shrinks as the category row scrolls), but the glass was shaped once, at
- * whatever size it had then: a circle round the magnifier with the word sticking out. The glass
- * now follows the box's real size on every layout change.
+ * The emoji / GIF search box in the expression header (magnifier + "Search"). It is glassed as a
+ * header pill hugging its content, but Gboard grows it from a magnifier-only circle to the full
+ * pill (and back) with no pass of ours in between: the glass stayed a circle round the magnifier
+ * and the word sat outside it. The box and the views inside it now re-hug the glass whenever
+ * they change size.
  */
 final class EmojiSearch {
     private EmojiSearch() {}
@@ -18,25 +18,22 @@ final class EmojiSearch {
         return ".expression-search-box".equals(v.getTag());
     }
 
-    /** Glass the box now and keep it fitted from here on. */
-    static void glass(View v, boolean dark) {
-        shape(v, dark);
-        if (v.getTag(TAG_FOLLOW) != null) return;
-        v.setTag(TAG_FOLLOW, Boolean.TRUE);
-        v.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
-            @Override public void onLayoutChange(View b, int l, int t, int r, int bt, int ol, int ot, int or, int ob) {
-                if (r - l == or - ol && bt - t == ob - ot) return;           // moved, same size: the glass moves with it
-                if (!HonorGlass.available() || !Prefs.b(b.getContext(), Prefs.GLASS_ON)) return;   // glass off since
-                try { shape(b, Glass.dark(b.getContext())); } catch (Throwable e) { L.e("emoji search glass", e); }
+    static void follow(final View box) {
+        if (box.getTag(TAG_FOLLOW) != null) return;
+        box.setTag(TAG_FOLLOW, Boolean.TRUE);
+        L.d("emoji search box: glass follows its size");
+        // checked before every frame while it is on screen: the word fades in after the box widens
+        // (no layout change then), and pillRect skips nearly invisible text
+        box.getViewTreeObserver().addOnPreDrawListener(new android.view.ViewTreeObserver.OnPreDrawListener() {
+            @Override public boolean onPreDraw() {
+                try {
+                    if (box.isShown() && HonorGlass.available() && Prefs.b(box.getContext(), Prefs.GLASS_ON))
+                        Glass.rehugPill(box, Glass.dark(box.getContext()), box.getResources().getDisplayMetrics().density);
+                } catch (Throwable e) {
+                    L.e("emoji search glass", e);
+                }
+                return true;
             }
         });
-    }
-
-    private static void shape(View v, boolean dark) {
-        if (v.getWidth() == 0 || v.getHeight() == 0) return;
-        if (v.getBackground() != null) v.setBackground(null);
-        float h = v.getHeight();
-        RectF r = new RectF(0, h * 0.12f, v.getWidth(), h * 0.88f);
-        HonorGlass.apply(v, HonorGlass.Kind.POPUP, r, r.height() / 2f, dark, 0, 0, -1);
     }
 }
