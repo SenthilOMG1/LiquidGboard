@@ -232,6 +232,12 @@ final class Chips {
         v.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
             @Override public void onLayoutChange(View x, int l, int t, int r, int b, int ol, int ot, int or, int ob) {
                 if (r - l == or - ol && b - t == ob - ot) return;
+                if (!HonorGlass.available()) {
+                    float density = x.getResources().getDisplayMetrics().density;
+                    x.setBackground(GlassCaps.KeyDrawable.pill(x, Glass.dark(x.getContext()), density,
+                            new android.graphics.RectF(0, 0, r - l, b - t)));
+                    return;
+                }
                 boolean ok = HonorGlass.available() && HonorGlass.apply(x, HonorGlass.Kind.POPUP, null, (b - t) / 2f,
                         Glass.dark(x.getContext()), 0, 0, -1);
                 if (!ok) {

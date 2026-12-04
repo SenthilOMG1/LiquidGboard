@@ -320,7 +320,7 @@ public final class Glass {
                 lost = true;
                 continue;
             }
-            if (k instanceof ViewGroup && (innerFill((ViewGroup) k) || (k.getForeground() != null && paintsShape(k.getForeground(), 0)))) { trace("strip " + idName(k)); stripBackgrounds(k); }
+            if ((honor || !GlassHeader.inHeader(k) || !GlassHeader.wideHeaderKey(k)) && k instanceof ViewGroup && (innerFill((ViewGroup) k) || (k.getForeground() != null && paintsShape(k.getForeground(), 0)))) { trace("strip " + idName(k)); stripBackgrounds(k); }
             if (!honor) {
                 GlassStyle.reconcileUniversalKey(k, bg instanceof KeyDrawable ? (KeyDrawable) bg : null, dark(c));
                 continue;
@@ -928,7 +928,7 @@ public final class Glass {
             // a keyboard surface is always skin, whatever its width: in one-handed mode Gboard shrinks
             // the toolbar board to 0.9 of the screen and its solid fill stayed (white bar over the glass)
             boolean wide = (v.getWidth() >= sw * 0.9f || isBoard) && v.getHeight() > 0;
-            if (!isKey && wide && (bg != null || isBoard) && !(bg instanceof BodyDrawable)) {
+            if (!isKey && wide && (bg != null || isBoard) && !(bg instanceof BodyDrawable) && (HonorGlass.available() || !(bg instanceof KeyDrawable))) {
                 Rect r = new Rect();
                 v.getDrawingRect(r);
                 ((ViewGroup) root).offsetDescendantRectToMyCoords(v, r);

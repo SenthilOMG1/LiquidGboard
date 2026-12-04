@@ -182,6 +182,8 @@ final class GlassHeader {
                 k.setTag(TAG_CAP, cap);
                 k.setTag(TAG_CAP_R, d / 2f);
                 k.setBackground(new Probe(k, cap, d / 2f));
+            } else if (!HonorGlass.available() && "key_pos_header_power_key".equals(idName(k))) {
+                if (filled) accentKeys.put(k, Boolean.TRUE);
             }
         }
     }
@@ -229,6 +231,11 @@ final class GlassHeader {
      */
     /** A header pill's glass re-hugs its content (chip resized, new text, ✕ laid out later). */
     static void rehugPill(View v, boolean dark, float dp) {
+        if (!HonorGlass.available()) {
+            if (v.getBackground() instanceof KeyDrawable && pillDone.containsKey(v))
+                ((KeyDrawable) v.getBackground()).setPill(pillShape(v, dp));
+            return;
+        }
         if (!pillDone.containsKey(v)) return;
         String sig = v.getWidth() + "x" + v.getHeight() + dark + generation + pillShape(v, dp).toShortString();
         if (sig.equals(pillDone.get(v))) return;
@@ -329,7 +336,16 @@ final class GlassHeader {
     /** Every ~150 ms while drawing: Gboard swaps header chips in without a layout pass we hear about. */
     static void headerTick(View root) {
         long now = android.os.SystemClock.uptimeMillis();
-        if (now - headerTickAt < 150 || !HonorGlass.available()) return;
+        if (now - headerTickAt < 150) return;
+        if (!HonorGlass.available()) {
+            headerTickAt = now;
+            View header = headerView();
+            if (header != null && header.isAttachedToWindow() && header.getRootView() == root.getRootView()) {
+                float dp = root.getResources().getDisplayMetrics().density;
+                headerPills(header, root.getWidth(), dark(root.getContext()), dp, false);
+            }
+            return;
+        }
         headerTickAt = now;
         if (!sideDone.isEmpty()) {
             int sc = labelColor(root.getContext());
@@ -395,7 +411,6 @@ final class GlassHeader {
             // glass inside it (was: circle glass inside the ✨ / mic key's square on the first pass)
             insideGlass = true;
         } else if (hasShape(bg) && v.getHeight() >= 24 * dp && v.getHeight() <= 64 * dp && v.getWidth() <= rootW * 0.8f) {
-            if (!insideGlass && !HonorGlass.available()) return;   // fallback: keep Gboard's chip paint (nothing replaces it)
             String desc = cls.substring(cls.lastIndexOf('.') + 1) + " " + idName(v) + " " + v.getWidth() + "x" + v.getHeight() + " bg=" + dn(bg);
             if (loggedFills.size() < 60 && loggedFills.add(desc)) L.d("header pill " + desc + (insideGlass ? " (paint dropped)" : " -> glass"));
             v.setBackground(null);
@@ -407,7 +422,20 @@ final class GlassHeader {
                 v.setBackground(new Probe(v, r, r.height() / 2f));
                 pillDone.put(v, v.getWidth() + "x" + v.getHeight() + dark + generation + r.toShortString());
                 insideGlass = true;
+            } else if (!insideGlass) {
+                v.setBackground(KeyDrawable.pill(v, dark, dp, pillShape(v, dp)));
+                pillDone.put(v, "");
+                paintChip(v, GlassLabels.universalColor(dark));
+                if (EmojiSearch.is(v)) EmojiSearch.follow(v);
+                insideGlass = true;
             }
+        }
+        if (!HonorGlass.available() && bg instanceof KeyDrawable && pillDone.containsKey(v)) {
+            KeyDrawable pill = (KeyDrawable) bg;
+            if (pill.dark != dark || pill.dp != dp) {
+                v.setBackground(KeyDrawable.pill(v, dark, dp, pillShape(v, dp)));
+                paintChip(v, GlassLabels.universalColor(dark));
+            } else rehugPill(v, dark, dp);
         }
         if (bg instanceof Probe && pillDone.containsKey(v)) {
             rehugPill(v, dark, dp);
@@ -432,9 +460,13 @@ final class GlassHeader {
 
     /** Translate bar, emoji search bar, one-handed side frame, header notices: glass pills/panels. */
     static void glassPills(boolean dark, float dp, String sig) {
-        if (!HonorGlass.available()) return;
+        boolean honor = HonorGlass.available();
         for (View v : pills) {
             if (v.getWidth() == 0 || v.getHeight() == 0) continue;
+            if (!honor && !isSideFrame(v)) {
+                glassUniversalPill(v, dark, dp);
+                continue;
+            }
             String s2 = sig + ":" + v.getWidth() + "x" + v.getHeight();
             if (s2.equals(styled.get(v)) && v.getBackground() == null) continue;
             v.setBackground(null);
@@ -462,7 +494,7 @@ final class GlassHeader {
                 styled.put(v, s2);
                 continue;
             }
-            boolean side = v.getClass().getName().endsWith("KeyboardSideFrame") || v.getTag(TAG_DONE + 11) != null;
+            boolean side = isSideFrame(v);
             if (side) {
                 // one-handed column: no panel of its own (a slab inside the slab), just glass buttons on the body
                 HonorGlass.clear(v);
@@ -483,9 +515,37 @@ final class GlassHeader {
             String s2 = sig + ":" + v.getWidth() + "x" + v.getHeight();
             if (s2.equals(styled.get(v)) && v.getBackground() == null) continue;
             v.setBackground(null);
-            HonorGlass.apply(v, HonorGlass.Kind.HIGHLIGHT, null, Math.min(v.getWidth(), v.getHeight()) / 2f, dark, 0, 0, -1);
+            if (honor) HonorGlass.apply(v, HonorGlass.Kind.HIGHLIGHT, null, Math.min(v.getWidth(), v.getHeight()) / 2f, dark, 0, 0, -1);
+            else v.setBackground(KeyDrawable.pill(v, dark, dp, new RectF(0, 0, v.getWidth(), v.getHeight())));
             styled.put(v, s2);
         }
+    }
+
+    private static void glassUniversalPill(View v, boolean dark, float dp) {
+        if (v.getClass().getName().endsWith("TranslateLanguageBar")) {
+            if (v.getBackground() != null) v.setBackground(null);
+            return;
+        }
+        boolean field = v.getTag(TAG_DONE + 13) != null;
+        RectF shape = field ? new RectF(2 * dp, 3 * dp, v.getWidth() - 2 * dp, v.getHeight() - 3 * dp)
+                : new RectF(0, v.getHeight() * 0.12f, v.getWidth(), v.getHeight() * 0.88f);
+        Drawable background = v.getBackground();
+        KeyDrawable pill = background instanceof KeyDrawable ? (KeyDrawable) background : null;
+        if (field) {
+            if (v instanceof android.widget.EditText)
+                FieldColor.paint((android.widget.EditText) v, GlassLabels.universalColor(dark));
+            if (!(v.getForeground() instanceof RainbowStroke)) {
+                killFieldOutline(v);
+                v.setForeground(new RainbowStroke(v, dp));
+            }
+        }
+        if (!field && pill != null && pillDone.containsKey(v)) shape = pillShape(v, dp);
+        if (pill != null && pill.dark == dark && pill.dp == dp) pill.setPill(shape);
+        else v.setBackground(KeyDrawable.pill(v, dark, dp, shape));
+    }
+
+    static boolean isSideFrame(View v) {
+        return v.getClass().getName().endsWith("KeyboardSideFrame") || v.getTag(TAG_DONE + 11) != null;
     }
 
     /** One-handed side column: each round control (expand, move, resize) is a glass button. */
@@ -496,11 +556,18 @@ final class GlassHeader {
             if (b == frame || b instanceof TextView || b.getWidth() == 0 || b.getHeight() == 0) continue;
             Drawable bg = b.getBackground();
             String size = b.getWidth() + "x" + b.getHeight();
-            if (bg instanceof Probe) { if (size.equals(b.getTag(0x6c6b0027))) continue; }
+            if (bg instanceof Probe || bg instanceof KeyDrawable) { if (size.equals(b.getTag(0x6c6b0027))) continue; }
             else if (bg == null || !hasShape(bg)) continue;
             if (b.getWidth() > frame.getWidth() * 0.95f) continue;           // an inner wrapper, not a button
             b.setTag(0x6c6b0027, size);
             b.setBackground(null);
+            if (!HonorGlass.available()) {                       // universal: drawn glass round button
+                KeyDrawable kd = new KeyDrawable(b, dark, dp);
+                kd.round = true;
+                b.setBackground(kd);
+                sideDone.put(b, Boolean.TRUE);
+                continue;
+            }
             float d = Math.min(b.getWidth(), b.getHeight());
             RectF cap = new RectF((b.getWidth() - d) / 2f, (b.getHeight() - d) / 2f, (b.getWidth() + d) / 2f, (b.getHeight() + d) / 2f);
             HonorGlass.apply(b, HonorGlass.Kind.KEY, cap, d / 2f, dark, 0, 0, -1);
@@ -529,7 +596,14 @@ final class GlassHeader {
 
     /** Emoji / GIF / sticker bottom-nav tabs: the selected one is a glass lens, not an accent pill. */
     static void glassTabs(final View root, boolean dark) {
-        if (tabs.isEmpty() || !HonorGlass.available()) return;
+        if (tabs.isEmpty()) return;
+        if (!HonorGlass.available()) {
+            for (WeakReference<View> ref : tabs) {
+                View tab = ref.get();
+                if (tab != null) UniversalTab.attach(tab);
+            }
+            return;
+        }
         for (WeakReference<View> w : tabs) {
             View t = w.get();
             if (t == null) continue;
@@ -640,7 +714,7 @@ final class GlassHeader {
      */
     static void killFieldOutline(View v) {
         try {
-            if (v.getBackground() != null) v.setBackground(null);
+            if (v.getBackground() != null && !(v.getBackground() instanceof KeyDrawable)) v.setBackground(null);
             View p = v.getParent() instanceof View ? (View) v.getParent() : null;
             for (int d = 0; p != null && d < 3; d++) {
                 String cn = p.getClass().getName();
@@ -654,7 +728,8 @@ final class GlassHeader {
                     try { p.getClass().getMethod("setBoxStrokeColor", int.class).invoke(p, Color.TRANSPARENT); } catch (Throwable ignored) {}
                 }
                 // a frame hugging the field (not the whole keyboard): its outline goes too
-                if (p.getBackground() != null && p.getHeight() <= v.getHeight() * 2.2f) p.setBackground(null);
+                if (p.getBackground() != null && p.getHeight() <= v.getHeight() * 2.2f
+                        && (HonorGlass.available() || !(p.getBackground() instanceof KeyDrawable))) p.setBackground(null);
                 if (p.getForeground() != null && !(p.getForeground() instanceof RainbowStroke) && p.getHeight() <= v.getHeight() * 2.2f) p.setForeground(null);
                 p = p.getParent() instanceof View ? (View) p.getParent() : null;
             }
@@ -717,9 +792,14 @@ final class GlassHeader {
         @Override public void draw(Canvas c) {
             Rect b = getBounds();
             if (b.isEmpty()) return;
-            if (host.getBackground() != null && !killPosted) {
+            if (host.getBackground() != null && !(host.getBackground() instanceof KeyDrawable) && !killPosted) {
                 killPosted = true;
-                host.post(new Runnable() { @Override public void run() { killPosted = false; killFieldOutline(host); } });
+                host.post(new Runnable() { @Override public void run() {
+                    killPosted = false;
+                    killFieldOutline(host);
+                    if (!HonorGlass.available() && Prefs.b(host.getContext(), Prefs.GLASS_ON))
+                        glassUniversalPill(host, dark(host.getContext()), host.getResources().getDisplayMetrics().density);
+                } });
             }
             // View draws its foreground in scrolled coordinates: a long text scrolled the field and
             // dragged the ring sideways with it (Translate box). Pin it to the field itself.

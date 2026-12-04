@@ -73,6 +73,8 @@ final class GlassWindow {
             // rim running down the sides and round the bottom (the AI rainbow too)
             if (!navSig(f, dark).equals(f.getTag(TAG_HOLD + 1))) navStripGlass(f, dark);
             if (f.getBackground() != null) f.setBackground(null);
+        } else if (!HonorGlass.available() && f.getWidth() > 0 && f.getHeight() > 0) {
+            GlassBody.drawUniversalStrip(f, dark(f.getContext()), f.getResources().getDisplayMetrics().density);
         }
     }
 
@@ -234,13 +236,17 @@ final class GlassWindow {
     }
 
     static void resetSurfaceBlur(View v) {
+        resetSurfaceBlur(v, true);
+    }
+
+    static void resetSurfaceBlur(View v, boolean includePanelKeys) {
         Drawable background = v.getBackground();
         if (background instanceof BodyDrawable) ((BodyDrawable) background).resetBlur();
-        if (background instanceof KeyDrawable && ((KeyDrawable) background).panel)
+        if (includePanelKeys && background instanceof KeyDrawable && ((KeyDrawable) background).panel)
             ((KeyDrawable) background).resetBlur();
         if (!(v instanceof ViewGroup)) return;
         ViewGroup group = (ViewGroup) v;
-        for (int i = 0; i < group.getChildCount(); i++) resetSurfaceBlur(group.getChildAt(i));
+        for (int i = 0; i < group.getChildCount(); i++) resetSurfaceBlur(group.getChildAt(i), includePanelKeys);
     }
 
     static void keyboardHidden(View root) {

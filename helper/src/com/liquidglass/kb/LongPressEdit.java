@@ -342,6 +342,14 @@ final class LongPressEdit {
                     && HonorGlass.apply(this, HonorGlass.Kind.PICKER, new RectF(0, 0, w, h), rr, dark, 0, 0, -1);
             int ls = card ? Math.round(d * 0.78f) : d - Math.round(2 * getResources().getDisplayMetrics().density);
             lens.setLayoutParams(new FrameLayout.LayoutParams(ls, ls, Gravity.CENTER));
+            if (!HonorGlass.available()) {
+                float dp = getResources().getDisplayMetrics().density;
+                setBackground(GlassCaps.KeyDrawable.panel(this, dark, dp, rr));
+                GlassCaps.KeyDrawable selected = GlassCaps.KeyDrawable.pill(lens, dark, dp, new RectF(0, 0, ls, ls));
+                selected.accent = (0x88 << 24) | (HonorGlass.accent(getContext()) & 0xffffff);
+                lens.setBackground(selected);
+                return;
+            }
             boolean glassLens = HonorGlass.available()
                     && HonorGlass.apply(lens, HonorGlass.Kind.SELECT, new RectF(0, 0, ls, ls), ls / 2f, dark, 0, 0, -1);
             if (!glassLens) {
@@ -368,7 +376,7 @@ final class LongPressEdit {
             float w = getWidth(), h = getHeight(), dp = getResources().getDisplayMetrics().density;
             boolean dark = Glass.dark(getContext());
             float cx = w / 2f, cy = h / 2f, rad = Math.min(w, h) / 2f;
-            if (!honor) {                                            // drawn glass off MagicOS 11
+            if (!honor && (HonorGlass.available() || !(getBackground() instanceof GlassCaps.KeyDrawable))) { // Honor material fallback
                 fill.setColor(dark ? 0xe62a2d34 : 0xf2f6f7fa);
                 if (card) { float rr = Math.min(18 * dp, rad / 1.2f); r.set(1 * dp, 1 * dp, w - 1 * dp, h - 1 * dp); c.drawRoundRect(r, rr, rr, fill); }
                 else c.drawCircle(cx, cy, rad - 1 * dp, fill);

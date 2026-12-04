@@ -748,6 +748,10 @@ public class SettingsActivity extends Activity {
         list.addView(c, lp);
         c.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
             if (r - l == or - ol && b - t == ob - ot) return;   // only when the size really changed
+            if (!HonorGlass.available()) {
+                v.setBackground(GlassCaps.KeyDrawable.panel(v, dark, dp, Math.min(radius, Math.min(r - l, b - t) / 2f)));
+                return;
+            }
             // real MagicOS glass; if the material is missing or refuses, fall back to a flat tint
             boolean ok = HonorGlass.available()
                     && HonorGlass.apply(v, HonorGlass.Kind.PANEL, null, radius, dark, 0, 0, -1);
