@@ -18,6 +18,7 @@ public final class DarkMode {
     /** Keyboard service starting. */
     public static void force(Context c) {
         try {
+            appNight(c);
             if (!on(c)) return;
             apply(c.getResources(), c.getResources().getConfiguration());
             Context app = c.getApplicationContext();
@@ -37,6 +38,26 @@ public final class DarkMode {
             L.e("dark mode change", t);
         }
     }
+
+    /**
+     * The whole app in night mode, the official per-app way (Android 12+): Gboard's own settings
+     * screens too. Changing only the resources left those screens half light (light page and
+     * title, dark night cards). Glass off: back to following the phone.
+     */
+    private static void appNight(Context c) {
+        try {
+            android.app.UiModeManager um = c.getSystemService(android.app.UiModeManager.class);
+            if (um == null) return;
+            int want = on(c) ? android.app.UiModeManager.MODE_NIGHT_YES : android.app.UiModeManager.MODE_NIGHT_AUTO;
+            if (lastApp == want) return;
+            lastApp = want;
+            um.setApplicationNightMode(want);
+        } catch (Throwable t) {
+            L.e("app night mode", t);
+        }
+    }
+
+    private static int lastApp = -1;
 
     private static boolean on(Context c) {
         return Prefs.b(c, Prefs.GLASS_ON);
