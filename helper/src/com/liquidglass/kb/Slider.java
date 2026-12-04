@@ -61,6 +61,7 @@ final class Slider {
         if (!track.isShown() || track.getWidth() == 0) return;
         View sel = picker.selected(track);
         if (sel == null) return;
+        if (circle) SelectGlow.select(sel);                 // emoji categories: the chip itself glows
         float bw = sel.getWidth(), bh = sel.getHeight();
         float iw = circle ? Math.min(bw, bh) * (1f - inset) : bw * (1f - inset);
         float ih = circle ? iw : bh * (1f - inset * 0.6f);
@@ -132,6 +133,6 @@ final class Slider {
         float sw = w * (1f + 0.55f * speed);
         float sh = h * (1f - 0.12f * speed);
         RectF r = new RectF(cx - sw / 2f, cy - sh / 2f, cx + sw / 2f, cy + sh / 2f);
-        HonorGlass.apply(track, HonorGlass.Kind.CHOSEN, r, sh / 2f, Glass.dark(track.getContext()), 0, 0, -1);   // dark grey tint, no ring
+        HonorGlass.apply(track, HonorGlass.Kind.CHOSEN, r, sh / 2f, Glass.dark(track.getContext()), 0, 0, -1);   // white glow, no ring
     }
 }
