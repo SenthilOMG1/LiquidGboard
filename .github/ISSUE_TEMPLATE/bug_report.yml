@@ -1,0 +1,64 @@
+name: Bug report
+description: Something looks or behaves wrong on your keyboard
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Thanks for reporting! A screenshot or short screen recording helps the most.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what you saw instead.
+      placeholder: "Opened the emoji panel, went back to the keyboard, and the grid button moved up."
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open any chat app
+        2. Tap the emoji button
+        3. ...
+  - type: input
+    id: phone
+    attributes:
+      label: Phone model
+      placeholder: "Honor Magic 8 Pro"
+    validations:
+      required: true
+  - type: input
+    id: android
+    attributes:
+      label: Android / MagicOS version
+      placeholder: "MagicOS 11 (Android 16)"
+    validations:
+      required: true
+  - type: dropdown
+    id: glass
+    attributes:
+      label: Which glass do you see?
+      options:
+        - Honor liquid glass (MagicOS 11+)
+        - Universal glass (other phones, or "Preview universal glass" on)
+        - Not sure
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Gboard and LiquidGboard versions
+      description: Settings > LiquidGboard shows both.
+      placeholder: "Gboard 18.6.3, LiquidGboard 1.03"
+  - type: textarea
+    id: media
+    attributes:
+      label: Screenshots or recording
+      description: Drag images or a video in here.
+  - type: textarea
+    id: log
+    attributes:
+      label: Keyboard log (optional)
+      description: "Android/data/com.liquidglass.keyboard/files/lkb.log. Check it for anything private before pasting."
+      render: text

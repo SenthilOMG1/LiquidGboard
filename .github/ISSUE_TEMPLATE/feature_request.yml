@@ -1,0 +1,24 @@
+name: Feature request
+description: An idea to make the keyboard better
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: Your idea
+      description: What would you like the keyboard to do, and why?
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: Examples or references
+      description: Screenshots, videos or other apps that do something similar.
+  - type: dropdown
+    id: glass
+    attributes:
+      label: Which phones is it for?
+      options:
+        - All phones
+        - Honor MagicOS 11+
+        - Phones without MagicOS 11

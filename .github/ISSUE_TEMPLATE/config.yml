@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Download the latest installer
+    url: https://github.com/SenthilOMG1/LiquidGboard/releases/latest
+    about: Most problems are already fixed in the newest release. Update first.
+  - name: Report a security problem privately
+    url: https://github.com/SenthilOMG1/LiquidGboard/security/advisories/new
+    about: Please don't open public issues for security problems.
