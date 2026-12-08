@@ -17,3 +17,6 @@ __pycache__/
 QUEUE.md
 work-installer/
 installer/work-installer/
+
+# local agent notes
+AGENTS.md
