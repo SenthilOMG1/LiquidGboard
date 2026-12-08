@@ -189,9 +189,12 @@ final class Slider {
     /** Selection or scroll moved? Retarget the lens. Cheap: a handful of children. */
     private void check() {
         if (!track.isShown() || track.getWidth() == 0) return;
+        if (!Prefs.b(track.getContext(), Prefs.GLASS_ON)) return;   // glass off: Gboard's own indicator stays
         View sel = picker.selected(track);
         if (sel == null) return;
-        if (circle) SelectGlow.select(sel);                 // emoji categories: the chip itself glows
+        if (circle) {                                       // emoji categories: the chip itself glows
+            if (HonorGlass.available()) SelectGlow.select(sel); else universalChip(sel);
+        }
         float bw = sel.getWidth(), bh = sel.getHeight();
         float iw = circle ? Math.min(bw, bh) * (1f - inset) : bw * (1f - inset);
         float ih = circle ? iw : bh * (1f - inset * 0.6f);
@@ -263,6 +266,41 @@ final class Slider {
         float sw = w * (1f + 0.55f * speed);
         float sh = h * (1f - 0.12f * speed);
         RectF r = new RectF(cx - sw / 2f, cy - sh / 2f, cx + sw / 2f, cy + sh / 2f);
+        if (!HonorGlass.available()) { universalLens(r); return; }
         HonorGlass.apply(track, HonorGlass.Kind.CHOSEN, r, sh / 2f, Glass.dark(track.getContext()), 0, 0, -1);   // white glow, no ring
+    }
+
+    private GlassCaps.KeyDrawable lens;
+    private View lit;
+
+    /**
+     * Other phones: the same gliding, stretching lens, drawn: one white-tinted glass pill behind the
+     * category icons (the track's own background, which a scrolling track keeps fixed, like the
+     * spring's coordinates). Gboard's own track background is never replaced.
+     */
+    private void universalLens(RectF r) {
+        android.graphics.drawable.Drawable bg = track.getBackground();
+        if (bg != null && bg != lens) return;
+        boolean dark = Glass.dark(track.getContext());
+        float dp = track.getResources().getDisplayMetrics().density;
+        if (lens == null || lens.dark != dark || lens.dp != dp) {
+            lens = GlassCaps.KeyDrawable.pill(track, dark, dp, r);
+            lens.accent = dark ? 0x30ffffff : 0x40ffffff;
+        } else lens.setPill(r);
+        if (track.getBackground() != lens) track.setBackground(lens);
+    }
+
+    /** Universal: the selected chip's own glass brightens a little (Honor's SelectGlow, drawn). */
+    private void universalChip(View sel) {
+        if (sel == lit) return;
+        if (lit != null && lit.getBackground() instanceof GlassCaps.KeyDrawable) {
+            ((GlassCaps.KeyDrawable) lit.getBackground()).accent = 0;
+            lit.getBackground().invalidateSelf();
+        }
+        lit = sel;
+        if (sel.getBackground() instanceof GlassCaps.KeyDrawable) {
+            ((GlassCaps.KeyDrawable) sel.getBackground()).accent = Glass.dark(sel.getContext()) ? 0x26ffffff : 0x33ffffff;
+            sel.getBackground().invalidateSelf();
+        }
     }
 }

@@ -20,6 +20,7 @@ final class NavDim {
     private static WeakReference<View> ref;
     private static ColorDrawable fill;
     private static ValueAnimator anim;
+    private static int level;   // 0..255 as passed to setAlpha (getAlpha() returns it already scaled by the colour's alpha)
 
     static void on(View nav, int color, long ms) {
         View cur = ref != null ? ref.get() : null;
@@ -27,6 +28,7 @@ final class NavDim {
         if (fill == null || nav.getForeground() != fill) {
             fill = new ColorDrawable(color);
             fill.setAlpha(0);
+            level = 0;
             nav.setForeground(fill);
         }
         ref = new WeakReference<>(nav);
@@ -42,11 +44,12 @@ final class NavDim {
         if (anim != null) anim.cancel();
         final ColorDrawable d = fill;
         if (d == null) return;
-        anim = ValueAnimator.ofInt(d.getAlpha(), to);
+        anim = ValueAnimator.ofInt(level, to);
         anim.setDuration(ms);
         anim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
             @Override public void onAnimationUpdate(ValueAnimator a) {
-                d.setAlpha((Integer) a.getAnimatedValue());
+                level = (Integer) a.getAnimatedValue();
+                d.setAlpha(level);
                 View v = ref != null ? ref.get() : null;
                 if (v != null) v.invalidate();
             }

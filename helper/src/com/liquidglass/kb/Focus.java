@@ -33,6 +33,7 @@ final class Focus {
     static void on(View popup) {
         View kr = keyRef != null ? keyRef.get() : null;
         View live = Haptics.pressedKey();
+        if (live != null && !Haptics.isHeld(live)) live = null;              // a finished tap, not the key held now
         if (live != null && live != kr) { keyRef = new java.lang.ref.WeakReference<>(live); kr = live; }   // the key held NOW
         if (popup != null && (popupRef == null || popupRef.get() != popup || kr == null || !kr.isShown())) {
             popupRef = new java.lang.ref.WeakReference<>(popup);
@@ -44,8 +45,8 @@ final class Focus {
         try {
             View root = GlassBody.bodyRoot();
             Rect body;
-            if (root != null) body = GlassBody.bodyRect(root);
-            else {
+            body = root != null ? GlassBody.slabRect(root) : null;   // no slab yet: never the whole full-screen window
+            if (body == null) {
                 // no Honor body glass (other phones): the keyboard block holding the touched keys
                 root = Haptics.touchRoot();
                 if (root == null) return;
@@ -64,14 +65,14 @@ final class Focus {
             // can't darken, so it gets the same black itself (NavDim), fading in step
             int height = body.height();
             View nav = GlassWindow.navFrame();
-            if (nav != null && nav.isShown() && nav.getRootView() == rv && nav.getHeight() > 0) {
+            if (nav != null && !Floating.active() && nav.isShown() && nav.getRootView() == rv && nav.getHeight() > 0) {
                 int[] n = new int[2];
                 nav.getLocationOnScreen(n);
                 int navTop = n[1] - o[1];
                 if (navTop > top && navTop < top + height) height = navTop - top;
                 else nav = null;                               // not under this keyboard: leave it
             } else nav = null;
-            Shade s = new Shade(root.getContext(), 28 * dp);
+            Shade s = new Shade(root.getContext(), (HonorGlass.available() ? 28 : 26) * dp, nav == null && Floating.active());   // the slab's own corners
             FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(body.width(), height, Gravity.TOP | Gravity.LEFT);
             lp.leftMargin = left;
             lp.topMargin = top;
@@ -155,9 +156,10 @@ final class Focus {
         private final float[] corners;
         private final android.graphics.Path outline = new android.graphics.Path();
 
-        Shade(android.content.Context c, float radius) {
+        Shade(android.content.Context c, float radius, boolean allRound) {
             super(c);
-            corners = new float[]{radius, radius, radius, radius, 0, 0, 0, 0};
+            float low = allRound ? radius : 0f;           // floating slab: rounded at the bottom too
+            corners = new float[]{radius, radius, radius, radius, low, low, low, low};
             p.setColor(SHADE);
             setClickable(false);
             setFocusable(false);
@@ -181,6 +183,18 @@ final class Focus {
                     GlassPopup.pickerPanel(b, tab, pk != null ? pk : keyRef != null ? keyRef.get() : null,
                             panel, pickerPosition, pickerScale);
                     float rr = GlassPopup.pickerRadius(b, panel);                // the frost's own corners
+                    if (!HonorGlass.available()) {
+                        // universal: the glass is the bubble itself (KeyDrawable panel), not Honor's
+                        // frost shape: that bigger hole left an undimmed ring round the popup
+                        // Gboard scales the picker's parent (~1.13x): the hole takes every ancestor's
+                        // scale, or it was the unscaled size, a bright box inside a dimmed popup
+                        float sx = 1f, sy = 1f;
+                        for (View x = b; x != null; x = x.getParent() instanceof View ? (View) x.getParent() : null) { sx *= x.getScaleX(); sy *= x.getScaleY(); }
+                        b.getLocationOnScreen(pickerPosition);
+                        float bw = b.getWidth() * sx, bh = b.getHeight() * sy;
+                        panel.set(pickerPosition[0], pickerPosition[1], pickerPosition[0] + bw, pickerPosition[1] + bh);
+                        rr = Math.min(18 * getResources().getDisplayMetrics().density, Math.min(b.getWidth(), b.getHeight()) / 2.4f) * Math.min(sx, sy);
+                    }
                     cut(c, panel.left - at[0], panel.top - at[1], panel.right - at[0], panel.bottom - at[1], rr);
                     View key = pk != null ? pk : keyRef != null ? keyRef.get() : null;
                     if (!tab.isEmpty() && key != null) {

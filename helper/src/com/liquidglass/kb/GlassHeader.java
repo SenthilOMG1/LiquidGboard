@@ -620,7 +620,7 @@ final class GlassHeader {
             root.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
                 @Override public boolean onPreDraw() {
                     try {
-                    if (!tabs.isEmpty()) {
+                    if (!tabs.isEmpty() && Prefs.b(root.getContext(), Prefs.GLASS_ON)) {
                         for (WeakReference<View> w : tabs) {
                             View t = w.get();
                             if (t != null && !Boolean.valueOf(t.isActivated() || t.isSelected()).equals(tabState.get(t))) {
@@ -659,7 +659,7 @@ final class GlassHeader {
                     return null;
                 }
             }, 0.0f, true);
-        } else {
+        } else if (HonorGlass.available()) {   // other phones: UniversalTab's lens marks the tab
             // expression tabs (emoji / GIF / stickers / emoticons): the activated tab
             Slider.attach(track, new Slider.Picker() {
                 @Override public View selected(ViewGroup g) {
@@ -789,9 +789,18 @@ final class GlassHeader {
             return Color.argb(a, (int) (r * 255), (int) (g * 255), (int) (b * 255));
         }
 
+        private boolean still;
+        private long stillAt;
+
         @Override public void draw(Canvas c) {
             Rect b = getBounds();
             if (b.isEmpty()) return;
+            if (!Prefs.b(host.getContext(), Prefs.GLASS_ON)) {       // glass turned off: the ring goes, no more frames
+                host.post(new Runnable() { @Override public void run() {
+                    if (host.getForeground() == RainbowStroke.this) host.setForeground(null);
+                } });
+                return;
+            }
             if (host.getBackground() != null && !(host.getBackground() instanceof KeyDrawable) && !killPosted) {
                 killPosted = true;
                 host.post(new Runnable() { @Override public void run() {
@@ -819,8 +828,9 @@ final class GlassHeader {
                 gw = r.width();
                 gh = r.height();
             }
-            boolean still = Prefs.reducedMotion(host.getContext());
-            long t = android.os.SystemClock.uptimeMillis() - t0;
+            long now = android.os.SystemClock.uptimeMillis();
+            if (now - stillAt > 2000) { stillAt = now; still = Prefs.reducedMotion(host.getContext()); }
+            long t = now - t0;
             float base = still ? 0f : (t % 9000L) * (360f / 9000f);                    // rainbow turns slowly
             float pulse = still ? 0.8f : 0.62f + 0.38f * (0.5f + 0.5f * (float) Math.sin(t * (6.28318 / 1600.0)));   // breathes
             m.setRotate(base, cx, cy);

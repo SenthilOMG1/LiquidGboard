@@ -23,6 +23,7 @@ final class SelectGlow {
 
     static void select(View sel) {
         if (sel == null || !HonorGlass.available()) return;
+        if (!Prefs.b(sel.getContext(), Prefs.GLASS_ON)) { PulseHalo.off(); return; }
         try { PulseHalo.on(sel); } catch (Throwable t) { L.e("halo", t); }   // the breathing ring outside it
         View was = cur != null ? cur.get() : null;
         Drawable wasBg = curBg != null ? curBg.get() : null;

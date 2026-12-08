@@ -100,18 +100,24 @@ final class AiGlow extends View {
                 host.addView(g, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1, Gravity.TOP));
             }
             if (slab != null && !slab.isEmpty()) {
-                int top = slab.top, h = slab.height();
+                int top = slab.top, h = slab.height(), left = slab.left, w = slab.width();
                 if (host != root && host.getHeight() > 0) {
                     int[] a = new int[2], b = new int[2];
                     root.getLocationInWindow(a);
                     host.getLocationInWindow(b);
                     top = slab.top + a[1] - b[1];
-                    h = host.getHeight() - top;      // down to the bottom of the screen
+                    left = slab.left + a[0] - b[0];
+                    // docked: down to the bottom of the screen (round the nav strip); floating: the frame only
+                    h = Floating.active() ? slab.height() : host.getHeight() - top;
                 }
+                // one-handed / floating: the glow hugs the slab, not the whole screen width
                 FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) g.getLayoutParams();
-                if (h > 0 && (lp.topMargin != top || lp.height != h)) {
+                if (h > 0 && w > 0 && (lp.topMargin != top || lp.height != h || lp.leftMargin != left || lp.width != w)) {
                     lp.topMargin = top;
                     lp.height = h;
+                    lp.leftMargin = left;
+                    lp.width = w;
+                    lp.gravity = Gravity.TOP | Gravity.LEFT;
                     g.setLayoutParams(lp);
                 }
             }
@@ -146,12 +152,13 @@ final class AiGlow extends View {
 
     /** The display's bottom corner radius: the glass runs into the screen's own curve, the glow follows it. */
     private float screenBottomRadius(float dp) {
+        if (Floating.active()) return (honor ? 28 : 26) * dp;   // floating: the slab's own corners, wherever it sits
         try {
             // only when the glow really ends at the bottom of the screen (docked keyboard)
             int[] p = new int[2];
             getLocationOnScreen(p);
             android.view.WindowMetrics wm = getContext().getSystemService(android.view.WindowManager.class).getCurrentWindowMetrics();
-            if (wm == null || p[1] + getHeight() < wm.getBounds().height() - 4) return 28 * dp;
+            if (wm == null || p[1] + getHeight() < wm.getBounds().height() - 4) return (honor ? 28 : 26) * dp;   // floating: the slab's own corners
             if (getRootWindowInsets() != null) {
                 android.view.RoundedCorner rc = getRootWindowInsets().getRoundedCorner(android.view.RoundedCorner.POSITION_BOTTOM_LEFT);
                 return rc != null ? rc.getRadius() : 0f;     // square-cornered screen: square glow
@@ -188,16 +195,15 @@ final class AiGlow extends View {
             float rate = target > prog ? 3f : 2f;
             prog += Math.signum(target - prog) * Math.min(Math.abs(target - prog), rate * dt);
             alpha = prog * prog * (3f - 2f * prog);       // smoothstep: eases in and out, no hard start/stop
-            if (honor) driveHonorEdge(ns);
+            driveHonorEdge(ns);                       // universal too: its slab / strip rim takes the colour
             invalidate();
             if (prog <= 0.001f && target == 0f) {
                 alpha = 0f; prog = 0f;
                 ticking = false;
-                if (honor) {
-                    HonorGlass.aiEdgeColor = 0;
-                    View kr = kb();
-                    if (kr != null) GlassBody.refreshBody(kr);
-                }
+                HonorGlass.aiEdgeColor = 0;
+                View kr = kb();
+                if (kr != null && honor) GlassBody.refreshBody(kr);
+                else TiltRim.tilt();                  // universal rim back to its tilt light
                 invalidate();
                 return;
             }
@@ -223,7 +229,8 @@ final class AiGlow extends View {
         HonorGlass.aiEdgeAngle = (t * 70f) % 360f;            // the light travels around the rim
         HonorGlass.aiEdgeThickness = 6f + 3f * (float) Math.sin(t * 2.6f);
         View kr = kb();
-        if (kr != null) GlassBody.refreshBody(kr);
+        if (!honor) TiltRim.tilt();                 // universal: the drawn rim just redraws in the new colour
+        else if (kr != null) GlassBody.refreshBody(kr);
     }
 
     @Override protected void onDraw(Canvas c) {
@@ -233,7 +240,7 @@ final class AiGlow extends View {
         shader.setFloatUniform("size", getWidth(), getHeight());
         shader.setFloatUniform("t", t);
         shader.setFloatUniform("dp", dp);
-        shader.setFloatUniform("radius", 28 * dp);
+        shader.setFloatUniform("radius", (honor ? 28 : 26) * dp);   // the slab's own corners
         shader.setFloatUniform("rbot", Math.min(screenBottomRadius(dp), Math.min(getWidth(), getHeight()) / 2f));
         shader.setFloatUniform("alpha", alpha);
         c.drawRect(0, 0, getWidth(), getHeight(), paint);

@@ -31,12 +31,18 @@ public final class DarkMode {
     /** The phone's configuration changed (theme switch, rotation): keep night before Gboard sees it. */
     public static void force(Context c, Configuration incoming) {
         try {
+            appNight(c);                       // glass switched off: back to following the phone
             if (!on(c)) return;
             if (incoming != null) night(incoming);
             force(c);
         } catch (Throwable t) {
             L.e("dark mode change", t);
         }
+    }
+
+    /** The glass switch flipped while the keyboard runs (cheap: cached, acts only on a change). */
+    static void sync(Context c) {
+        appNight(c);
     }
 
     /**

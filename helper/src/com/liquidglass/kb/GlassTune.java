@@ -16,7 +16,7 @@ final class GlassTune {
         int def = Prefs.defInt(key);
         if (def <= 0) return 1f;
         float f = Prefs.i(c, key) / (float) def;
-        return Math.max(0f, Math.min(4f, f));
+        return Math.max(0f, Math.min(100f / def, f));
     }
 
     /** Pressed-key bulge strength (Refraction). */

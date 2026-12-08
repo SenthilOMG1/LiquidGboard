@@ -121,6 +121,7 @@ final class Universal {
             + "uniform float2 size;\n"
             + "uniform float2 at;       // lens centre (finger / key centre)\n"
             + "uniform float k;         // 0..1 strength\n"
+            + "uniform float dispersion;\n"
             + "uniform float refr;      // fine-tune Refraction multiplier, 1 = default\n"
             + "half4 main(float2 xy) {\n"
             + "  float2 d = xy - at;\n"
@@ -128,12 +129,13 @@ final class Universal {
             + "  float bulge = k * 0.20 * refr * exp(-r * r * 1.8);   // magnify toward the centre\n"
             + "  float2 base = at + d * (1.0 - bulge);\n"
             + "  // a touch of chromatic dispersion where the lens bends hardest\n"
-            + "  float2 disp = d * k * 0.012 * smoothstep(0.2, 0.9, r);\n"
+            + "  float2 disp = d * k * 0.012 * dispersion * smoothstep(0.2, 0.9, r);\n"
             + "  half4 m = content.eval(base);\n"
             + "  half4 sr = content.eval(base + disp);\n"
             + "  half4 sb = content.eval(base - disp);\n"
             + "  // premultiplied-safe: colour never exceeds its own alpha (no dark / garbage pixels at edges)\n"
-            + "  half a = max(m.a, max(sr.a, sb.a));\n"
+            + "  // alpha only from the keycap itself: the lens never paints the square box round the cap\n"
+            + "  half a = m.a;\n"
             + "  return half4(min(half3(sr.r, m.g, sb.b), half3(a)), a);\n"
             + "}\n";
 
@@ -142,7 +144,7 @@ final class Universal {
 
     private static final class LensState {
         final RuntimeShader shader = new RuntimeShader(LENS);
-        float strength = Float.NaN, x = Float.NaN, y = Float.NaN, refraction = Float.NaN;
+        float strength = Float.NaN, x = Float.NaN, y = Float.NaN, refraction = Float.NaN, dispersion = Float.NaN;
         int width, height;
     }
 
@@ -159,6 +161,7 @@ final class Universal {
             }
             float k = Math.min(1f, strength);
             float refr = GlassTune.refraction(key.getContext());
+            float dispersion = GlassTune.dispersion(key.getContext());
             int width = Math.max(1, key.getWidth()), height = Math.max(1, key.getHeight());
             LensState state = (LensState) key.getTag(TAG_LENS_STATE);
             if (state == null) {
@@ -167,7 +170,7 @@ final class Universal {
             }
             boolean sameSize = state.width == width && state.height == height;
             boolean sameRefraction = state.refraction == refr;
-            if (key.getTag(TAG_LENS) != null && sameSize && sameRefraction
+            if (key.getTag(TAG_LENS) != null && sameSize && sameRefraction && state.dispersion == dispersion
                     && Math.abs(state.strength - k) < 0.03f
                     && Math.abs(state.x - fx) < 2f && Math.abs(state.y - fy) < 2f) return;
 
@@ -175,6 +178,7 @@ final class Universal {
             if (state.x != fx || state.y != fy) state.shader.setFloatUniform("at", fx, fy);
             if (state.strength != k) state.shader.setFloatUniform("k", k);
             if (!sameRefraction) state.shader.setFloatUniform("refr", refr);
+            if (state.dispersion != dispersion) state.shader.setFloatUniform("dispersion", dispersion);
             key.setRenderEffect(RenderEffect.createRuntimeShaderEffect(state.shader, "content"));
             state.width = width;
             state.height = height;
@@ -182,6 +186,7 @@ final class Universal {
             state.y = fy;
             state.strength = k;
             state.refraction = refr;
+            state.dispersion = dispersion;
             key.setTag(TAG_LENS, Boolean.TRUE);
         } catch (Throwable t) {
             lensBroken = true;
@@ -222,6 +227,7 @@ final class Universal {
                     View k = w.get();
                     if (k != null && k.isShown() && k.getBackground() != null) k.getBackground().invalidateSelf();
                 }
+                TiltRim.tilt();                                      // the slab's rim follows the same light
             }
         }
         @Override public void onAccuracyChanged(Sensor s, int a) {}

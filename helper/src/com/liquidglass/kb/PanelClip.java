@@ -63,6 +63,13 @@ final class PanelClip {
         }
     }
 
+    /** Glass turned off: every clip goes and the per-frame check stops acting. */
+    static void off() {
+        barTop = Integer.MAX_VALUE;
+        headBottom = -1;
+        release();
+    }
+
     private static void release() {
         for (int i = clipped.size() - 1; i >= 0; i--) {
             View v = clipped.get(i).get();

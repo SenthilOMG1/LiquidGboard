@@ -141,7 +141,8 @@ public final class Glass {
                 ViewTreeObserver.OnWindowVisibilityChangeListener visibility = new ViewTreeObserver.OnWindowVisibilityChangeListener() {
                     @Override public void onWindowVisibilityChanged(int vis) {
                         try {
-                        if (root.getTag(TAG_POPUP_ROOT) == null) Universal.light(root.getContext(), vis == View.VISIBLE);
+                        if (root.getTag(TAG_POPUP_ROOT) == null)
+                            Universal.light(root.getContext(), vis == View.VISIBLE && Prefs.b(root.getContext(), Prefs.GLASS_ON));
                         if (vis != View.VISIBLE) {
                             root.removeCallbacks(restyle);
                             root.removeCallbacks(settle);
@@ -187,6 +188,7 @@ public final class Glass {
                         // layout runs before this frame's draw, so glass them right now.
                         try {
                             if (root.getWindowVisibility() != View.VISIBLE || !Prefs.b(root.getContext(), Prefs.GLASS_ON)) return;
+                            if (FloatHost.retired(root)) return;            // the IME window root taken for a popup: off for good
                             long now = android.os.SystemClock.uptimeMillis();
                             // loop breaker: a pass that itself causes a layout (Gboard's resize
                             // overlay re-laid out every frame = the overlay jumped) backs off
@@ -272,6 +274,7 @@ public final class Glass {
 
     static final int TAG_KEYS = 0x6c6b0013;
     private static long guardRanAt;
+    private static final Rect floatNow = new Rect(), floatAsked = new Rect();
 
     /**
      * Last line of defence, before every frame: no key (or anything inside it) may draw Gboard's own
@@ -280,7 +283,42 @@ public final class Glass {
      * glass entirely gets a synchronous glass pass (rate limited, so a stubborn view can't loop).
      */
     @SuppressWarnings("unchecked")
+    /**
+     * A dragged floating keyboard: move its glass in THIS frame. A full glass pass per position
+     * landed a frame or more late = the glass stuttered / jumped after the keyboard.
+     * Universal: the body drawable (its blur follows the drawable's bounds in the same frame).
+     * Honor: the body material (set on the view) and the window blur's shape.
+     */
+    private static boolean dragMove(View root, Rect box) {
+        try {
+            if (HonorGlass.available()) {
+                if (root.getTag(TAG_POPUP_ROOT) != null) return false;
+                Context c = root.getContext();
+                float dp = c.getResources().getDisplayMetrics().density;
+                boolean dark = dark(c);
+                RectF ws = new RectF(box);
+                int[] rw = new int[2];
+                root.getLocationInWindow(rw);
+                ws.offset(rw[0], rw[1]);
+                boolean win = HonorGlass.window(root, c, dark, GlassBody.lastPanel, false, ws, 28 * dp);
+                boolean body = GlassBody.applyBody(root, GlassBody.lastPanel, new RectF(box), dark, dp);
+                if (!win || !body) { styled.remove(root); return false; }   // surface not ready: the full pass repairs it
+                root.setTag(TAG_SIG + 1, new Rect(box));
+            } else {
+                if (!(root.getBackground() instanceof BodyDrawable)) return false;
+                ((BodyDrawable) root.getBackground()).setSlab(box);
+                GlassBody.markBody(root, box);
+            }
+            AiGlow.update(root, box, lastAi);
+            return true;
+        } catch (Throwable t) {
+            L.e("drag move", t);
+            return false;
+        }
+    }
+
     private static void guard(View root, Runnable restyle) {
+        if (root.getTag(FloatHost.TAG_STOOD) != null) { FloatHost.recover(root); return; }   // hidden while the floating layer owns the glass
         if (root.getWidth() == 0 || root.getWindowVisibility() != View.VISIBLE) return;
         Context c = root.getContext();
         if (!Prefs.b(c, Prefs.GLASS_ON)) return;
@@ -299,11 +337,25 @@ public final class Glass {
                 // Gboard re-paints the bottom on layout changes: catch it before this frame draws
                 View nf = imeNavFrame != null ? imeNavFrame.get() : null;
                 if (HonorGlass.available() && nw.getNavigationBarColor() != Color.TRANSPARENT) navBar(root);
-                else if (nf != null && nf.getBackground() != null) navBarViews(root);
+                else if (nf != null && nf.getBackground() != null && !(nf.getBackground() instanceof BodyDrawable)) navBarViews(root);
             }
         }
         if (root.getTag(TAG_POPUP_ROOT) == null) {
             try { headerTick(root); } catch (Throwable t) { L.e("header tick", t); }
+            // a floating keyboard is dragged / resized with setX / setY: no layout pass, so the glass
+            // stayed put until release. Its frame is checked every frame (two location reads); a move
+            // asks for one glass pass per new position, at most one every 32 ms
+            if (Floating.active() && Floating.current(root, floatNow)) {
+                Object last = root.getTag(TAG_SIG + 1);
+                if (!floatNow.equals(last) && dragMove(root, floatNow)) {
+                    root.removeCallbacks(restyle);
+                    root.postDelayed(restyle, 150);              // one full pass once the drag rests
+                } else if (!floatNow.equals(last) && !floatNow.equals(floatAsked)) {
+                    floatAsked.set(floatNow);
+                    root.removeCallbacks(restyle);
+                    root.postDelayed(restyle, Math.max(0, 32 - (android.os.SystemClock.uptimeMillis() - lastApplyAt)));
+                }
+            }
         }
         Drawable rb = root.getBackground();
         if (rb != null && !(rb instanceof BodyDrawable) && !(rb instanceof HonorBodyDrawable) && HonorGlass.available()) root.setBackground(null);
@@ -482,6 +534,20 @@ public final class Glass {
     public static void key(View k) {
         try {
             View root = k.getRootView();
+            if (root != null) {
+                // the keyboard's own window, beside the InputView: Gboard's floating layer, a keyboard root
+                View layer = FloatHost.layerOf(k);
+                if (layer != null) {
+                    if (layer.getTag(TAG_DONE) == null) {
+                        if (root.getTag(TAG_DONE) != null && root.getTag(TAG_POPUP_ROOT) != null) FloatHost.retire(root);
+                        layer.setTag(FloatHost.TAG_HOST, Boolean.TRUE);
+                        layer.setTag(TAG_POPUP_ROOT, Boolean.TRUE);   // until its first pass sees it float
+                        L.d("floating layer found: " + layer.getClass().getSimpleName() + " " + layer.getWidth() + "x" + layer.getHeight());
+                        attach(layer);
+                    }
+                    return;
+                }
+            }
             if (root != null && root.getTag(TAG_DONE) == null && !(isInInputView(k))) {
                 root.setTag(TAG_POPUP_ROOT, Boolean.TRUE);
                 attach(root);
@@ -584,6 +650,7 @@ public final class Glass {
     // ---------------------------------------------------------------- main keyboard
 
     static final WeakHashMap<View, String> styled = new WeakHashMap<>();
+    private static boolean lastAi;   // the main keyboard's AI state, for the drag fast path
     static boolean panelShowing, aiSeen;
 
     /** Gboard's toolbar customise panel is open (tools are being rearranged by dragging). */
@@ -598,7 +665,12 @@ public final class Glass {
     private static void apply(View root) {
         trace(root.getTag(TAG_POPUP_ROOT) != null ? "apply popup" : "apply");
         if (!(root instanceof ViewGroup) || root.getWidth() == 0) return;
+        Rect floatBox = new Rect();
+        boolean[] hostFloats = new boolean[1];
+        if (!FloatHost.gate(root, floatBox, hostFloats)) return;   // another root owns the keyboard glass
+        if (root.getTag(TAG_POPUP_ROOT) == null && root.getTag(FloatHost.TAG_HOST) == null) FloatHost.reconcile(root);
         lastApplyAt = android.os.SystemClock.uptimeMillis();
+        if (root.getTag(TAG_POPUP_ROOT) == null) floatAsked.setEmpty();   // this pass answers any pending drag request
         if (root.getHeight() != lastRootH) {
             lastRootH = root.getHeight();
             L.d("root h=" + lastRootH + " padBottom=" + root.getPaddingBottom());
@@ -611,8 +683,17 @@ public final class Glass {
             dump(root, 0);
         }
         if (!Prefs.b(c, Prefs.GLASS_ON)) {
+            if (!HonorGlass.available() && root.getBackground() instanceof BodyDrawable) {
+                GlassWindow.removeUniversalBody(root.getRootView());
+            }
             // glass turned off: Gboard's own label colours back, no backdrop sampling
             Tint.stop();
+            DarkMode.sync(c);
+            PanelClip.off();
+            PulseHalo.off();
+            SlabClip.off(root);
+            Universal.light(c, false);
+            FieldColor.paintAll(0);
             if (HonorGlass.available()) recolor(root);
             else GlassLabels.paintUniversal(root, 0);
             restorePaddingFill(root);
@@ -627,6 +708,7 @@ public final class Glass {
             return;
         }
         if (!Prefs.b(c, Prefs.ADAPT_COLOR)) Tint.stop();
+        DarkMode.sync(c);
         float dp = c.getResources().getDisplayMetrics().density;
         boolean honor = HonorGlass.available();
 
@@ -642,7 +724,11 @@ public final class Glass {
         lenses.clear();
         tracks.clear();
         hideSpaceLabel = Prefs.b(c, Prefs.HIDE_SPACE_LABEL);
-        skinW = keyboardWidth(root);
+        // floating keyboard: a frame inside the full-screen IME window; its width is the skin width
+        // (a small floating keyboard kept Gboard's own frame fill: under 0.6 of the window it wasn't "wide")
+        boolean floating = root.getTag(FloatHost.TAG_HOST) != null ? hostFloats[0]
+                : root.getTag(TAG_POPUP_ROOT) == null && Floating.detect(root, Floating.holder((ViewGroup) root), floatBox);
+        skinW = floating ? floatBox.width() : keyboardWidth(root);
         walk((ViewGroup) root, root, slab, keys, false);
         if (root.getTag(TAG_POPUP_ROOT) == null) detectTheme(keys, !honor && panelShowing);
         boolean dark = dark(c);
@@ -677,6 +763,16 @@ public final class Glass {
             slab.bottom = Math.max(slab.bottom, root.getHeight());
             if (slab.height() > screenH * 0.6f) slab.setEmpty();
         }
+        // Floating: the glass is the floating frame (keys + drag handle), both paths. Honor used the
+        // full width down to the screen's bottom = window blur and body glass over the whole screen;
+        // universal hugged the keys only (the drag handle sat on the bare app).
+        if (floating) slab.set(floatBox);
+        // No slab this pass (transient layouts): hold the last one. An empty shape means "the whole
+        // view" to the window blur and the body material, and the IME window is full screen.
+        if (slab.isEmpty() && root.getTag(TAG_POPUP_ROOT) == null) {
+            Object prev = root.getTag(TAG_SIG + 1);
+            if (prev instanceof Rect && !((Rect) prev).isEmpty()) slab.set((Rect) prev);
+        }
         stripSolidBars((ViewGroup) root);
 
         // few key caps (emoji grid, toolbar panel) = the slab itself must carry the frost
@@ -688,6 +784,7 @@ public final class Glass {
 
         }
         boolean ai = aiSeen || ramblerShowing() || Mic.listening();
+        if (root.getTag(TAG_POPUP_ROOT) == null) lastAi = ai;
         try { headerFills(root, dark, dp); } catch (Throwable t) { L.e("header fills", t); }
         if (root.getTag(TAG_POPUP_ROOT) == null) {     // glow + chips live on the main keyboard only
             try { AiGlow.update(root, slab, ai); } catch (Throwable t) { L.e("ai glow", t); }
@@ -702,17 +799,39 @@ public final class Glass {
             dump(root, 0);
         }
         if (honor) {
-            if (!sig.equals(styled.get(root)) || slabChanged(root, slab)) {
+            // the idle floating layer (apps grid over the docked keyboard) never touches the window
+            if (!FloatHost.idle(root) && (!sig.equals(styled.get(root)) || slabChanged(root, slab))) {
                 // bottom edge runs past the screen: the display's own rounded corner cuts it (no second,
                 // tighter corner of ours inside the screen's curve)
                 RectF ws = slab.isEmpty() ? null : new RectF(slab);
-                if (ws != null && dockedAtBottom(root, slab)) ws.bottom += 600;   // floating keyboard keeps its own corners
-                boolean win = HonorGlass.window(root, c, dark, panel, false, ws, 28 * dp);
-                RectF r = slab.isEmpty() ? null : new RectF(slab);
-                // the body reaches the screen's bottom edge (the keyboard window's): it covers the strip
-                // behind the nav buttons too, and its rim (and the AI rainbow) wraps round the bottom
-                boolean body = applyBody(root, panel, r, dark, dp);
+                if (ws != null && !floating && dockedAtBottom(root, slab)) ws.bottom += 600;   // floating keyboard keeps its own corners
+                if (ws != null) {                                    // the window's shape counts from the window, not the root
+                    int[] rw = new int[2];
+                    root.getLocationInWindow(rw);
+                    ws.offset(rw[0], rw[1]);
+                }
+                boolean win, body;
+                boolean bigWindow = root.getTag(TAG_POPUP_ROOT) != null && root.getWidth() * (long) root.getHeight()
+                        > 0.4 * root.getResources().getDisplayMetrics().widthPixels * (long) root.getResources().getDisplayMetrics().heightPixels;
+                if (bigWindow) Floating.diagnoseWindow(root, keys.size());
+                if (ws == null && (root.getTag(TAG_POPUP_ROOT) == null || bigWindow)) {
+                    // nothing to hug yet: no glass at all (a null shape = the whole full-screen window)
+                    if (!Floating.active()) HonorGlass.windowOff(root);   // a floating layer may own the window
+                    HonorGlass.clear(root);
+                    win = body = true;
+                } else {
+                    win = HonorGlass.window(root, c, dark, panel, false, ws, 28 * dp);
+                    RectF r = slab.isEmpty() ? null : new RectF(slab);
+                    // the body reaches the screen's bottom edge (the keyboard window's): it covers the strip
+                    // behind the nav buttons too, and its rim (and the AI rainbow) wraps round the bottom
+                    body = applyBody(root, panel, r, dark, dp);
+                }
                 root.setTag(TAG_SIG + 1, new Rect(slab));
+                if (root.getTag(TAG_POPUP_ROOT) == null) {
+                    // floating: no clip (it would lag a dragged keyboard by a frame and cut it off)
+                    if (floating) SlabClip.off(root);
+                    else SlabClip.update(root, slab, 28 * dp, dockedAtBottom(root, slab));
+                }
                 if (win && body) { styled.put(root, sig); root.setTag(TAG_RETRY, null); reveal(root); }
                 else {
                     // surface not ready: retry, but one pending retry at a time and at most 8 in a row
@@ -736,18 +855,35 @@ public final class Glass {
             try { universalNavStrip(root, dark, dp); } catch (Throwable t) { L.e("nav strip", t); }
             Drawable bg = root.getBackground();
             BodyDrawable body = bg instanceof BodyDrawable ? (BodyDrawable) bg : null;
+            if (root.getTag(TAG_POPUP_ROOT) != null && root.getWidth() * (long) root.getHeight()
+                    > 0.4 * root.getResources().getDisplayMetrics().widthPixels * (long) root.getResources().getDisplayMetrics().heightPixels)
+                Floating.diagnoseWindow(root, keys.size());
+            if (root.getTag(TAG_POPUP_ROOT) != null) {
+                // a popup window (accent picker: its accents are key views): GlassPopup glasses the
+                // bubble itself; a body slab round the accent keys drew a second, misaligned box inside it
+                if (body != null) { body.resetBlur(); root.setBackground(null); }
+                body = null;
+            } else {
             if (body == null || body.dark != dark) {
-                if (root.getTag(TAG_POPUP_ROOT) == null) navBar(root);
+                navBar(root);
+                if (body != null) body.resetBlur();                  // the old blur drawable leaves with it
                 body = new BodyDrawable(root, dark, dp);
                 root.setBackground(body);
             }
+            boolean docked = !floating && dockedAtBottom(root, slab);   // floating keeps all four corners
+            body.setPanel(panel);
+            body.setDocked(docked);
             body.setSlab(slab);
+            GlassBody.markBody(root, slab);
+            if (floating) SlabClip.off(root);                         // a clip would lag a dragged keyboard
+            else SlabClip.update(root, slab, 26 * dp, docked);
+            }
             reveal(root);
         }
 
         try { glassPills(dark, dp, sig); } catch (Throwable t) { L.e("pills", t); }
         try { glassTabs(root, dark); } catch (Throwable t) { L.e("tabs", t); }
-        try { if (HonorGlass.available()) for (ViewGroup t : tracks) attachSlider(t); } catch (Throwable t) { L.e("slider", t); }
+        try { for (ViewGroup t : tracks) attachSlider(t); } catch (Throwable t) { L.e("slider", t); }   // universal: the category lens (Slider draws it)
 
         try { clipUnderBar((ViewGroup) root, keys, panel); } catch (Throwable t) { L.e("clip under bar", t); }
 

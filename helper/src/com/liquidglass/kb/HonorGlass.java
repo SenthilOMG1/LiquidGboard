@@ -343,16 +343,40 @@ final class HonorGlass {
                 e.setColor(aiEdgeColor);
                 m.setEdgeLightParamEx(e);
             } else if (edge > 0.01f) {
-                EdgeLightParamEx e = new EdgeLightParamEx(235, 5f * edge / 0.7f);
-                // dark glass needs a brighter rim to read as glass at all
-                int ea = (int) Math.min(255, (dark ? 160 : 230) * edge / 0.7f);
+                // Honor's own icon edge light (launcher: thickness 4, maxLinearRatio 1.2, spread 0.65,
+                // #99ffffff): the lit arcs fade out round the shape instead of stopping dead. Ours ran
+                // the colour to full white as the slider rose: the arcs saturated and their ends read as
+                // hard cuts. The slider now mostly widens the light; brightness stays below saturation.
+                float k = edge / 0.7f;
+                EdgeLightParamEx e = new EdgeLightParamEx(235, Math.min(7f, 4f * (0.6f + 0.4f * k)));
+                int ea = (int) Math.min(dark ? 0xc0 : 0xd8, (dark ? 0x99 : 0xb3) * Math.min(1f, 0.5f + 0.5f * k));
                 e.setColor((ea << 24) | 0xffffff);
+                edgeFalloff(e, 1.2f, 0.65f);
                 m.setEdgeLightParamEx(e);
             }
             if (touch >= 0) {
                 m.setEnvironmentLightParamEx(new EnvironmentLightParamEx(tx, ty, touch));
             }
             return m;
+        }
+    }
+
+    private static boolean falloffMissing;
+    private static java.lang.reflect.Method setMaxLinear, setSpread;
+
+    /** EdgeLightParamEx's falloff setters (on MagicOS 11, missing from our compile stub). */
+    private static void edgeFalloff(EdgeLightParamEx e, float maxLinear, float spread) {
+        if (falloffMissing) return;
+        try {
+            if (setMaxLinear == null) {
+                setMaxLinear = EdgeLightParamEx.class.getMethod("setMaxLinearRatio", float.class);
+                setSpread = EdgeLightParamEx.class.getMethod("setSpreadRatio", float.class);
+            }
+            setMaxLinear.invoke(e, maxLinear);
+            setSpread.invoke(e, spread);
+        } catch (Throwable t) {
+            falloffMissing = true;
+            L.d("edge light falloff unavailable: " + t);
         }
     }
 

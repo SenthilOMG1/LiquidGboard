@@ -23,6 +23,8 @@ import java.lang.ref.WeakReference;
  */
 final class PulseHalo extends Drawable {
     private static PulseHalo halo;
+    /** Widest the ring gets past the chip (dp): thin, so it never leaves the keyboard or gets cut by the row. */
+    private static final float REACH = 4.5f;
     private boolean universal;
     private int clipLeft, clipRight;
 
@@ -51,7 +53,19 @@ final class PulseHalo extends Drawable {
     /** Glow round {@code sel} (a chip in the categories row). */
     static void on(View sel) {
         if (!(sel.getParent() instanceof View) || !(((View) sel.getParent()).getParent() instanceof ViewGroup)) return;
-        ViewGroup host = (ViewGroup) ((View) sel.getParent()).getParent();     // chip -> row -> header (taller than the row)
+        ViewGroup host = (ViewGroup) ((View) sel.getParent()).getParent();     // chip -> row -> header
+        // the ring reaches ~4 dp past the chip: climb until a view holds all of it (the header strip
+        // is only as tall as the row, so its bounds cut the glow off flat top and bottom)
+        float need = Math.min(sel.getWidth(), sel.getHeight()) / 2f + REACH * sel.getResources().getDisplayMetrics().density;
+        int[] at = new int[2], hat = new int[2];
+        sel.getLocationInWindow(at);
+        float cyWin = at[1] + sel.getHeight() / 2f;
+        for (int i = 0; i < 6; i++) {
+            host.getLocationInWindow(hat);
+            if (cyWin - need >= hat[1] && cyWin + need <= hat[1] + host.getHeight()) break;
+            if (!(host.getParent() instanceof ViewGroup)) break;
+            host = (ViewGroup) host.getParent();
+        }
         if (halo == null || halo.host != host) {
             if (halo != null) halo.remove();
             halo = new PulseHalo(host);
@@ -73,7 +87,16 @@ final class PulseHalo extends Drawable {
             current.universal = true;
             current.phase = 0.5f;
             host.getOverlay().add(current);
+            current.attached = true;
+        } else if (!current.attached) {                // its pulse stopped it while the keyboard hid: back on
+            host.getOverlay().add(current);
+            current.attached = true;
         }
+        // the row's edges hide a chip scrolled out of view, but the ring itself reaches 13 dp past
+        // its chip: clipped at the row, the first / last category's glow was cut flat on the outside
+        int pad = Math.round(REACH * sel.getResources().getDisplayMetrics().density);
+        left -= pad;
+        right += pad;
         if (current.clipLeft != left || current.clipRight != right) {
             current.clipLeft = left;
             current.clipRight = right;
@@ -87,16 +110,24 @@ final class PulseHalo extends Drawable {
         if (current.cx != x || current.cy != y || current.radius != radius) {
             current.invalidateSelf();  // old position
             current.updateRing(x, y, radius);
-            float reach = current.reach;
+            // bounds hold the widest breath, so the pulse never clips
+            float reach = radius + REACH * sel.getResources().getDisplayMetrics().density;
             current.setBounds((int) Math.floor(x - reach), (int) Math.floor(y - reach),
                     (int) Math.ceil(x + reach), (int) Math.ceil(y + reach));
             current.invalidateSelf();
         }
+        // breathe like the Honor ring (it stops itself once the keyboard hides; Slider clears it with the panel)
+        if (!current.pulse.isStarted() && !Prefs.reducedMotion(sel.getContext())) current.pulse.start();
         return current;
     }
 
     void clearUniversal() {
         remove();
+    }
+
+    /** Glass turned off: no ring, no animation. */
+    static void off() {
+        if (halo != null) halo.stop();
     }
 
     private void stop() {
@@ -105,8 +136,11 @@ final class PulseHalo extends Drawable {
         if (halo == this) halo = null;
     }
 
+    private boolean attached;
+
     private void remove() {
         pulse.cancel();
+        attached = false;
         try { host.getOverlay().remove(this); } catch (Throwable ignored) {}
     }
 
@@ -119,6 +153,7 @@ final class PulseHalo extends Drawable {
 
     @Override public void draw(Canvas c) {
         if (universal) {
+            if (pulse.isRunning()) updateRing(cx, cy, radius);   // this frame's breath
             int saved = c.save();
             c.clipRect(clipLeft, getBounds().top, clipRight, getBounds().bottom);
             c.drawCircle(cx, cy, reach, p);
@@ -135,12 +170,16 @@ final class PulseHalo extends Drawable {
         c.drawCircle(cx, cy, reach, p);
     }
 
+    private float ringX = Float.NaN, ringY, ringR, ringPhase;
+
     private void updateRing(float cx, float cy, float r) {
+        if (cx == ringX && cy == ringY && r == ringR && phase == ringPhase && p.getShader() != null) return;   // same ring: keep its gradient
+        ringX = cx; ringY = cy; ringR = r; ringPhase = phase;
         this.cx = cx;
         this.cy = cy;
         radius = r;
         float dp = host.getResources().getDisplayMetrics().density;
-        reach = r + (7f + 5f * phase) * dp;                       // the ring breathes out and back
+        reach = r + (2.5f + 1.5f * phase) * dp;                   // a thin ring hugging the chip, breathing a little
         int a = (int) (110 + 120 * phase);                              // and brightens with it
         float in = Math.max(0f, (r - 2f * dp) / reach), edge = Math.min(0.99f, r / reach);
         p.setShader(new RadialGradient(cx, cy, reach,

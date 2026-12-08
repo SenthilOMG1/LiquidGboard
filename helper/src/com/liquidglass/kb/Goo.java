@@ -231,7 +231,8 @@ final class Goo {
                 Goo g = active.get(i);
                 try {
                     // watchdog: a lost UP/CANCEL must not keep a key pressed (and this loop alive)
-                    if (g.down && now - g.lastTouchAt > 6000) {
+                    if (g.down && now - g.lastTouchAt > 6000
+                            && (!Haptics.isHeld(g.key) || now - g.downAt > 60000)) {
                         Haptics.expire(g.key);
                         up(g.key);
                     }
@@ -362,7 +363,7 @@ final class Goo {
                     if (detent != lastDetent && now - lastDetentAt > 28) {
                         lastDetent = detent;
                         lastDetentAt = now;
-                        if (HonorGlass.available()) Haptics.detent(key.getContext());
+                        Haptics.detent(key.getContext());   // other phones: Haptics maps it to a standard tick
                     }
                 }
             }
@@ -389,7 +390,7 @@ final class Goo {
                 if (honor) HonorGlass.clear(partner); else universalHide(partner, true);
                 hidden = partner;
                 shownAt = android.os.SystemClock.uptimeMillis();
-                if (honor) Haptics.connect(key.getContext()); // the drops join: a soft thud when you can see it
+                Haptics.connect(key.getContext()); // the drops join: a soft thud when you can see it (both paths draw the bridge)
                 L.d("fused body visible");
             }
             bridgeShown = true;
@@ -568,7 +569,7 @@ final class Goo {
             n.oy.velocity += -bdirY * 3.5f;
             n.start();
         }
-        if (HonorGlass.available()) Haptics.pinchOff(key.getContext());
+        Haptics.pinchOff(key.getContext());
         L.d("bridge pinched off");
     }
 

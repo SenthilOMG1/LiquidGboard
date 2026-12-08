@@ -255,6 +255,7 @@ final class GlassPopup {
             // universal: the bubble is one glass panel (system blur + lens shader), denser than keys
             KeyDrawable kd = new KeyDrawable(target, dark, dp);
             kd.panel = true;
+            kd.noBlur = true;   // the blur ignores Gboard's popup scale (a second, offset box) and never reaches the keys anyway
             kd.panelRadius = Math.min(18 * dp, Math.min(target.getWidth(), target.getHeight()) / 2.4f);
             target.setBackground(kd);
             if (isPicker) GlassPopupMarkers.update(target, dark, dp);
@@ -524,6 +525,8 @@ final class GlassPopup {
         ch.setTag(0x6c6b0025, Boolean.TRUE);
         ch.getViewTreeObserver().addOnPreDrawListener(new android.view.ViewTreeObserver.OnPreDrawListener() {
             @Override public boolean onPreDraw() {
+                android.content.Context mc = ch.getContext();
+                if (!Prefs.b(mc, Prefs.GLASS_ON) || !Prefs.b(mc, Prefs.POPUP_GLASS)) return true;
                 Drawable b = ch.getBackground();
                 if (Boolean.TRUE.equals(ch.getTag(TAG_MARKER_LENS))) { if (b != null) ch.setBackground(null); }   // Gboard's solid dot under the lens
                 else if (b != null && !(b instanceof AccentDot)) ch.setBackground(new AccentDot(col));

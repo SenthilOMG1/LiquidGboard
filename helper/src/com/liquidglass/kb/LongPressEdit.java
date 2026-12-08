@@ -340,6 +340,9 @@ final class LongPressEdit {
             float rr = card ? Math.min(18 * getResources().getDisplayMetrics().density, d / 2.4f) : d / 2f;
             honor = HonorGlass.available()
                     && HonorGlass.apply(this, HonorGlass.Kind.PICKER, new RectF(0, 0, w, h), rr, dark, 0, 0, -1);
+            // the same frost as the accent picker: one look for every long-press popup (the keys
+            // under it read through sharp otherwise: the system blur behind it only reaches the app)
+            if (honor) setBackground(new PickerFrost(new RectF(0, 0, w, h), rr, dark ? 0xe01a1d24 : 0xe0f6f7f9));
             int ls = card ? Math.round(d * 0.78f) : d - Math.round(2 * getResources().getDisplayMetrics().density);
             lens.setLayoutParams(new FrameLayout.LayoutParams(ls, ls, Gravity.CENTER));
             if (!HonorGlass.available()) {

@@ -463,6 +463,6 @@ final class GlassStyle {
         TextView m = mainText(k);
         CharSequence label = m != null ? m.getText() : null;
         return a[0] == cap && a[2].equals(hintsOn) && (HonorGlass.available() ? a[1] == label
-                : android.text.TextUtils.equals((CharSequence) a[1], label) && (Long) a[3] == GlassGeometry.hintInputs(k));
+                : android.text.TextUtils.equals((CharSequence) a[1], label) && a[3] instanceof Long && (Long) a[3] == GlassGeometry.hintInputs(k));
     }
 }

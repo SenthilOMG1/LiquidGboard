@@ -140,6 +140,8 @@ final class GlassCaps {
         float drop;
         /** Popup / accent picker: the whole view is the glass, denser (it floats over other keys). */
         boolean panel;
+        /** No system blur (popups: Gboard draws them scaled, the blur doesn't follow: a second box). */
+        boolean noBlur;
         float panelRadius;
         private RectF pill;
 
@@ -238,7 +240,7 @@ final class GlassCaps {
         }
 
         void resetBlur() {
-            if (blur != null) blur.setBounds(0, 0, 0, 0);
+            if (blur != null) blur.setVisible(false, false);
             blur = null;
             blurTried = false;
             invalidateSelf();
@@ -254,24 +256,51 @@ final class GlassCaps {
                 cap.set(b.exactCenterX() - d / 2f, b.exactCenterY() - d / 2f + drop, b.exactCenterX() + d / 2f, b.exactCenterY() + d / 2f + drop);
             }
             if (pill != null) cap.set(pill);
+            paintGeneration = -1;
+        }
+
+        private int paintGeneration = -1;
+        private final Paint fringe = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        /** Android 12 and GPUs without a working runtime shader use these gradients. */
+        private void updatePaints() {
+            if (paintGeneration == generation) return;
+            Context context = key.getContext();
+            float thickness = GlassTune.thickness(context);
+            float depth = GlassTune.depth(context);
+            float edge = GlassTune.edge(context);
+            float tint = GlassTune.tint(context);
+            float dispersion = GlassTune.dispersion(context);
+            lip.setStrokeWidth(1.4f * dp * thickness);
+            rim.setStrokeWidth(dp);
+            fringe.setStyle(Paint.Style.STROKE);
+            fringe.setStrokeWidth(dp);
+            fringe.setShader(new LinearGradient(cap.left, cap.top, cap.right, cap.bottom,
+                    new int[]{0x194ecbff, 0x00ffffff, 0x19ff78b5}, null, Shader.TileMode.CLAMP));
+            fringe.setAlpha(Math.min(255, Math.round(32 * dispersion)));
             innerEdge.set(cap);
-            innerEdge.inset(1.5f * dp, 1.5f * dp);
+            innerEdge.inset(1.5f * dp * depth, 1.5f * dp * depth);
             outerEdge.set(cap);
             outerEdge.inset(0.5f * dp, 0.5f * dp);
             fill.setShader(new LinearGradient(0, cap.top, 0, cap.bottom,
-                    dark ? 0x2effffff : 0x8cffffff, dark ? 0x12ffffff : 0x59ffffff, Shader.TileMode.CLAMP));
+                    white(dark ? 46 : 140, tint), white(dark ? 18 : 89, tint), Shader.TileMode.CLAMP));
             // Rim lit from the top-left, fading to a faint edge bottom-right: reads as a curved edge
             rim.setShader(new LinearGradient(cap.left, cap.top, cap.right, cap.bottom,
-                    new int[]{dark ? 0x8cffffff : 0xffffffff, dark ? 0x1affffff : 0x66ffffff, dark ? 0x40ffffff : 0xb3ffffff},
+                    new int[]{white(dark ? 140 : 255, edge), white(dark ? 26 : 102, edge), white(dark ? 64 : 179, edge)},
                     new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
             // Light caught inside the bottom edge, like a lens focusing it
-            lip.setShader(new LinearGradient(0, cap.bottom - 8 * dp, 0, cap.bottom,
-                    0x00ffffff, dark ? 0x33ffffff : 0x80ffffff, Shader.TileMode.CLAMP));
+            lip.setShader(new LinearGradient(0, cap.bottom - 8 * dp * depth, 0, cap.bottom,
+                    0x00ffffff, white(dark ? 51 : 128, edge), Shader.TileMode.CLAMP));
             float sr = Math.max(1f, Math.max(cap.width(), cap.height()) * 0.7f);   // radius must be > 0
             spec.setShader(new RadialGradient(cap.left + cap.width() * 0.3f, cap.top, sr,
-                    dark ? 0x30ffffff : 0x73ffffff, 0x00ffffff, Shader.TileMode.CLAMP));
+                    white(dark ? 48 : 115, edge), 0x00ffffff, Shader.TileMode.CLAMP));
             glow.setShader(new RadialGradient(cap.centerX(), cap.centerY(), Math.max(1f, Math.max(cap.width(), cap.height()) * 0.8f),
                     dark ? 0x40ffffff : 0x66ffffff, 0x00ffffff, Shader.TileMode.CLAMP));
+            paintGeneration = generation;
+        }
+
+        private static int white(int alpha, float factor) {
+            return (Math.min(255, Math.round(alpha * factor)) << 24) | 0x00ffffff;
         }
 
         private android.graphics.RuntimeShader shader;
@@ -286,7 +315,9 @@ final class GlassCaps {
         private boolean mergeDirty = true;
 
         void refreshTuning() {
-            if (shader != null && updateTuning()) invalidateSelf();
+            if ((shader != null && updateTuning()) || (paintGeneration >= 0 && paintGeneration != generation)) {
+                invalidateSelf();
+            }
         }
 
         private boolean updateTuning() {
@@ -315,17 +346,20 @@ final class GlassCaps {
         @Override public void draw(Canvas c) {
             if (cap.isEmpty() || hidden) return;
             float r = panel ? panelRadius : capRadius();
-            if (panel && !blurTried) {
+            if (panel && !noBlur && !blurTried) {
                 blurTried = true;
-                blur = createBlur(key, 40, r);   // popups: the system blur behind the bubble
+                blur = createBlur(key, 40, r, true);   // popups: the system blur behind the bubble, round all round
             }
             if (blur != null) {
                 blur.setBounds((int) cap.left, (int) cap.top, (int) cap.right, (int) cap.bottom);
                 blur.draw(c);
-            } else if (panel) {
-                // popup over the keys and no cross-window blur: the letters underneath read straight
-                // through the bubble (long-press "." symbols unreadable). Dense frost instead.
-                if (popupFrost == null) { popupFrost = new Paint(Paint.ANTI_ALIAS_FLAG); popupFrost.setColor(dark ? 0xeb1c1f27 : 0xf0eef0f4); }
+            }
+            if (panel) {
+                // popup over the keys: the system blur behind a keyboard sub-window reaches only the
+                // app, never the keys under it, so letters read straight through (long-press "."
+                // symbols unreadable). The same frost as Honor's picker (PickerFrost); denser with no blur.
+                if (popupFrost == null) popupFrost = new Paint(Paint.ANTI_ALIAS_FLAG);
+                popupFrost.setColor(blur != null ? (dark ? 0xe01a1d24 : 0xe0f6f7f9) : (dark ? 0xeb1c1f27 : 0xf0eef0f4));
                 c.drawRoundRect(cap, r, r, popupFrost);
             }
             if (accent != 0) {                       // Enter / action key: lightly tinted glass, like Honor's ACCENT
@@ -333,7 +367,7 @@ final class GlassCaps {
                 accentPaint.setColor(accent);
                 c.drawRoundRect(cap, r, r, accentPaint);
             }
-            if (Universal.shaders()) {
+            if (Universal.shaders() && c.isHardwareAccelerated()) {
                 int saved = -1;
                 try {
                     // one shader pass per key: SDF lens, compressed rim, dispersion, tilt-lit specular
@@ -387,6 +421,7 @@ final class GlassCaps {
                     L.e("glass shader disabled", t);
                 }
             }
+            updatePaints();
             c.drawRoundRect(cap, r, r, fill);
             c.drawRoundRect(cap, r, r, spec);
             if (press > 0.01f) {
@@ -395,6 +430,7 @@ final class GlassCaps {
             }
             c.drawRoundRect(innerEdge, r - 1.5f * dp, r - 1.5f * dp, lip);
             c.drawRoundRect(outerEdge, r, r, rim);
+            c.drawRoundRect(outerEdge, r, r, fringe);
         }
 
         @Override public boolean isStateful() { return true; }
@@ -410,7 +446,8 @@ final class GlassCaps {
 
         private void animate(final boolean down) {
             if (Goo.owns(key)) return; // the finger-tracked spring owns scale: never fight it
-            if (Prefs.i(key.getContext(), Prefs.JELLY) == 0) return;   // press squish off / Remove animations
+            float amount = Prefs.i(key.getContext(), Prefs.JELLY) / (float) Prefs.defInt(Prefs.JELLY);
+            if (amount == 0f) return;
             if (anim != null) anim.cancel();
             anim = ValueAnimator.ofFloat(press, down ? 1f : 0f);
             anim.setDuration(down ? 90 : 420);
@@ -421,7 +458,7 @@ final class GlassCaps {
                 @Override public void onAnimationUpdate(ValueAnimator a) {
                     if (Goo.recentlyTouched(key)) { a.cancel(); return; }   // the finger spring took over
                     press = (Float) a.getAnimatedValue();
-                    float sq = press;
+                    float sq = press * amount;
                     key.setScaleX(1f + 0.06f * sq);
                     key.setScaleY(1f - 0.08f * sq);
                     invalidateSelf();

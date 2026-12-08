@@ -139,7 +139,8 @@ public final class Patcher {
     public void patchApp(ApkModule m, java.util.Map<String, java.io.File> code) throws Exception {
         AndroidManifestBlock mf = m.getAndroidManifest();
         String old = mf.getPackageName();
-        if (!GBOARD.equals(old)) die("not Gboard: " + old);
+        if (!GBOARD.equals(old)) die("Expected the original Google Gboard (" + GBOARD + "), found " + old
+                + ". Install or select the original Gboard as the patch source.");
         for (java.util.Map.Entry<String, java.io.File> e : code.entrySet())
             m.getZipEntryMap().add(new com.reandroid.archive.FileInputSource(e.getValue(), e.getKey()));
         manifest(mf, old);
@@ -477,33 +478,7 @@ public final class Patcher {
         }
         if (once("flag", owner.get(FP_FLAG))) {
             log.line("[5] Rambler voice + AI Writing Tools flags");
-            String flag = ownerOf(FP_FLAG, "feature flag class");
-            s = get(flag);
-            String fc = Pattern.quote(flag);
-            // value getter: iget-object vX, p0, <flag>-><holder>:<H>  ...  iget-object p0, vX, <H>-><v>:Object ... return-object p0
-            // the value getter: the ()Object method that throws "Invalid flag: "
-            Matcher gm = methodHeader(s, "\\w+\\(\\)Ljava/lang/Object;", FP_FLAG);
-            if (gm == null) die("flag getter");
-            int gEnd = s.indexOf(".end method", gm.end());
-            String body = s.substring(gm.end(), gEnd);
-            // iget-object vX, p0, <flag>-><holder>:<Holder> ... iget-object p0, vX, <Holder>-><v>:Object ... return-object p0
-            Matcher fg = Pattern.compile("^(.*?iget-object (v\\d+), p0, " + fc + "->\\w+:(L[^;]+;).*?)iget-object p0, \\2, \\3->(\\w+):Ljava/lang/Object;(.*?)return-object p0", Pattern.DOTALL).matcher(body);
-            if (!fg.find()) die("flag getter body");
-            Matcher nameField = Pattern.compile("iget-object (\\w+), \\1, " + fc + "->(\\w+):Ljava/lang/String;\\n").matcher(s);
-            if (!nameField.find()) die("flag name field");
-            // two fresh registers (.locals + 2): no existing register is overwritten, whatever the
-            // rest of the method still reads (p registers renumber themselves with .locals)
-            int loc = Integer.parseInt(gm.group(1));
-            if (loc + 2 > 15) die("flag getter registers");   // p0 becomes v(loc+2): must fit 4-bit iget operands
-            String reg = fg.group(2), other = "v" + loc, nameReg = "v" + (loc + 1);
-            String newBody = fg.group(1)
-                    + "iget-object " + other + ", " + reg + ", " + fg.group(3) + "->" + fg.group(4) + ":Ljava/lang/Object;\n\n"
-                    + "    iget-object " + nameReg + ", p0, " + flag + "->" + nameField.group(2) + ":Ljava/lang/String;\n\n"
-                    + "    invoke-static {" + nameReg + ", " + other + "}, Lcom/liquidglass/kb/Flags;->value(Ljava/lang/String;Ljava/lang/Object;)Ljava/lang/Object;\n\n"
-                    + "    move-result-object p0\n" + fg.group(5) + "return-object p0" + body.substring(fg.end());
-            String header = s.substring(0, gm.start(1)) + (loc + 2) + s.substring(gm.end(1), gm.end());
-            s = header + newBody + s.substring(gEnd);
-            put(flag, s);
+            if (!patchFlagGetter()) log.line("    Optional feature flags unavailable on this Gboard version. Keeping Gboard's own flags.");
         }
         if (once("queue", owner.get(FP_LANG_QUEUE))) {
             log.line("[6] language download guard");
@@ -575,9 +550,40 @@ public final class Patcher {
         }
     }
 
+    private boolean patchFlagGetter() throws Exception {
+        String flag = ownerOf(FP_FLAG, "feature flag class");
+        String s = get(flag);
+        String fc = Pattern.quote(flag);
+        // value getter: iget-object vX, p0, <flag>-><holder>:<H>  ...  iget-object p0, vX, <H>-><v>:Object ... return-object p0
+        // the value getter: the ()Object method that throws "Invalid flag: "
+        Matcher gm = methodHeader(s, "\\w+\\(\\)Ljava/lang/Object;", FP_FLAG);
+        if (gm == null) return false;
+        int gEnd = s.indexOf(".end method", gm.end());
+        String body = s.substring(gm.end(), gEnd);
+        // iget-object vX, p0, <flag>-><holder>:<Holder> ... iget-object p0, vX, <Holder>-><v>:Object ... return-object p0
+        Matcher fg = Pattern.compile("^(.*?iget-object (v\\d+), p0, " + fc + "->\\w+:(L[^;]+;).*?)iget-object p0, \\2, \\3->(\\w+):Ljava/lang/Object;(.*?)return-object p0", Pattern.DOTALL).matcher(body);
+        if (!fg.find()) return false;
+        Matcher nameField = Pattern.compile("iget-object (\\w+), \\1, " + fc + "->(\\w+):Ljava/lang/String;\\n").matcher(s);
+        if (!nameField.find()) return false;
+        // two fresh registers (.locals + 2): no existing register is overwritten, whatever the
+        // rest of the method still reads (p registers renumber themselves with .locals)
+        int loc = Integer.parseInt(gm.group(1));
+        if (loc + 2 > 15) return false;   // p0 becomes v(loc+2): must fit 4-bit iget operands
+        String reg = fg.group(2), other = "v" + loc, nameReg = "v" + (loc + 1);
+        String newBody = fg.group(1)
+                + "iget-object " + other + ", " + reg + ", " + fg.group(3) + "->" + fg.group(4) + ":Ljava/lang/Object;\n\n"
+                + "    iget-object " + nameReg + ", p0, " + flag + "->" + nameField.group(2) + ":Ljava/lang/String;\n\n"
+                + "    invoke-static {" + nameReg + ", " + other + "}, Lcom/liquidglass/kb/Flags;->value(Ljava/lang/String;Ljava/lang/Object;)Ljava/lang/Object;\n\n"
+                + "    move-result-object p0\n" + fg.group(5) + "return-object p0" + body.substring(fg.end());
+        String header = s.substring(0, gm.start(1)) + (loc + 2) + s.substring(gm.end(1), gm.end());
+        s = header + newBody + s.substring(gEnd);
+        put(flag, s);
+        return true;
+    }
+
     private void checkRequired() throws PatchException {
         String[][] req = {{"press", "key press effects (haptics)"}, {"inputview", "keyboard view"}, {"key", "key view"},
-                {"ime", "keyboard service"}, {"flag", "feature flags"}, {"signature", "signature check"}};
+                {"ime", "keyboard service"}, {"signature", "signature check"}};
         for (String[] r : req) if (!done.contains(r[0])) die(r[1] + " not found (fingerprint changed in this Gboard build)");
         if (analyticsOff && !done.contains("analytics")) log.line("  analytics client not found in this build: analytics NOT blocked");
         log.line("  " + popupCount + " popup types" + (done.contains("queue") ? "" : ", no download queue (skipped)")

@@ -49,7 +49,7 @@ import java.util.zip.ZipFile;
 public final class MainActivity extends Activity {
     static final String TARGET_PACKAGE = "com.liquidgboard.keyboard";
     /** Version of the keyboard features this installer builds (helper code). Bump with every release. */
-    static final String KEYBOARD_VERSION = "1.02";
+    static final String KEYBOARD_VERSION = "1.03";
     private LinearLayout updateCard;
     private TextView updateText;
     private static final String ACTION_INSTALL = "com.liquidgboard.installer.INSTALL_STATUS";
@@ -92,9 +92,7 @@ public final class MainActivity extends Activity {
         updateCard = card(col, "Update available");
         updateText = text("", 14, 0xffe8ebf2, false);
         updateCard.addView(updateText);
-        Button dl = button("Download the new installer", v -> {
-            try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(Updates.DOWNLOAD))); } catch (Throwable ignored) {}
-        });
+        Button dl = button("Download and install update", v -> SelfUpdate.start(this, updateText));   // in the app; browser only as a fallback
         dl.setBackground(round(0xff3d7bff, 14));
         updateCard.addView(dl);
         updateCard.setVisibility(View.GONE);

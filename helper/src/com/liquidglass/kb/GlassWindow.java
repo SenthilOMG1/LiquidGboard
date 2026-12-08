@@ -235,6 +235,18 @@ final class GlassWindow {
         }
     }
 
+    static void removeUniversalBody(View v) {
+        Drawable bg = v.getBackground();
+        if (bg instanceof BodyDrawable) {
+            ((BodyDrawable) bg).resetBlur();
+            v.setBackground(null);
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) v;
+            for (int i = 0; i < group.getChildCount(); i++) removeUniversalBody(group.getChildAt(i));
+        }
+    }
+
     static void resetSurfaceBlur(View v) {
         resetSurfaceBlur(v, true);
     }
@@ -295,8 +307,8 @@ final class GlassWindow {
                 w.setNavigationBarContrastEnforced(false);
                 w.getDecorView().setBackground(null);
             } catch (Throwable t) { L.e("nav bar", t); }
-            L.d("ime window translucent, crossWindowBlur="
-                    + ((WindowManager) ims.getSystemService(Context.WINDOW_SERVICE)).isCrossWindowBlurEnabled());
+            L.d("ime window translucent, crossWindowBlur=" + (android.os.Build.VERSION.SDK_INT >= 31
+                    && ((WindowManager) ims.getSystemService(Context.WINDOW_SERVICE)).isCrossWindowBlurEnabled()));
         } else {
             View r = root.getRootView();
             if (r != null && r.getBackground() != null

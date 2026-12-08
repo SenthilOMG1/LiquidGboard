@@ -152,7 +152,7 @@ public class SettingsActivity extends Activity {
         if (HonorGlass.available()) toggle(g, Prefs.FOLLOW_SYSTEM, "Follow system transparency",
                 "Same slider and liquid / frosted choice as Settings › Display › Transparency. Now: " + SystemGlass.describe(this));
         if (HonorGlass.available()) toggle(g, Prefs.ADAPT_COLOR, "Adaptive key labels", "Black letters over bright apps, white over dark ones");
-        if (HonorGlass.available()) toggle(g, Prefs.WINDOW_BLUR, "Window blur", "A real blur behind the whole keyboard, shaped to the glass");
+        toggle(g, Prefs.WINDOW_BLUR, "Window blur", "A real blur behind the whole keyboard, shaped to the glass");
         toggle(g, Prefs.KEY_GLASS, "Glass keys", "Every key is its own lens");
         toggle(g, Prefs.POPUP_GLASS, "Glass popups", "Key previews and accent pickers");
         if (HonorGlass.available() || Prefs.b(this, Prefs.UNIVERSAL)) {
@@ -332,7 +332,11 @@ public class SettingsActivity extends Activity {
             box.setVisibility(open ? View.VISIBLE : View.GONE);
             chev[0].animate().rotation(open ? 180f : 0f).setDuration(200).start();
         });
-        slider(box, Prefs.REFRACTION, "Refraction", "How strongly the keys bend what's behind them");
+        boolean nativeGlass = HonorGlass.available();
+        if (nativeGlass || Universal.shaders()) {
+            slider(box, Prefs.REFRACTION, "Refraction", nativeGlass ? "How strongly the keys bend what's behind them"
+                    : "How strongly a pressed key magnifies its letter");
+        }
         slider(box, Prefs.THICKNESS, "Thickness", null);
         slider(box, Prefs.DEPTH, "Depth", null);
         slider(box, Prefs.DISPERSION, "Dispersion", "Rainbow fringe at the edges");
@@ -365,7 +369,7 @@ public class SettingsActivity extends Activity {
         });
     }
 
-    static final String VERSION = "1.02";
+    static final String VERSION = "1.03";
     private static final String REPO = "https://github.com/SenthilOMG1/LiquidGboard";
     private static final String KOFI = "https://ko-fi.com/senthil27";
     private static final String TIKTOK = "https://www.tiktok.com/@sen_t_hil";
@@ -784,8 +788,10 @@ public class SettingsActivity extends Activity {
         sw.setTrackTintList(new ColorStateList(new int[][]{{android.R.attr.state_checked}, {}},
                 new int[]{accent, dark ? 0x59ffffff : 0x59000000}));
         sw.setOnCheckedChangeListener((b, on) -> {
-            if (Prefs.UNIVERSAL.equals(key)) {
-                // every key is rebuilt on the other glass path: restart the keyboard (same process)
+            if (Prefs.UNIVERSAL.equals(key) || Prefs.GLASS_ON.equals(key)
+                    || (Prefs.WINDOW_BLUR.equals(key) && !HonorGlass.available())) {   // universal: its blur is built once per keyboard
+                // every key is rebuilt on the other glass path / with Gboard's own skin back (a live
+                // undo left drawn caps, pills and listeners behind): restart the keyboard (same process)
                 sp.edit().putBoolean(key, on).commit();
                 b.postDelayed(() -> android.os.Process.killProcess(android.os.Process.myPid()), 400);
             } else {
@@ -826,15 +832,20 @@ public class SettingsActivity extends Activity {
         s.setProgressTintList(ColorStateList.valueOf(accent));
         s.setThumbTintList(ColorStateList.valueOf(accent));
         s.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            private boolean dragging;
+
             @Override public void onProgressChanged(SeekBar b, int p, boolean user) {
                 val.setText(String.valueOf(p));
-                if (user && key.equals(Prefs.STRENGTH) && p % 10 == 0) {
-                    sp.edit().putInt(key, p).apply();
+                if (!user) return;
+                boolean preview = key.equals(Prefs.STRENGTH) && p % 10 == 0;
+                if (!dragging || preview) sp.edit().putInt(key, p).apply();
+                if (preview) {
                     Haptics.preview(SettingsActivity.this, "key");
                 }
             }
-            @Override public void onStartTrackingTouch(SeekBar b) {}
+            @Override public void onStartTrackingTouch(SeekBar b) { dragging = true; }
             @Override public void onStopTrackingTouch(SeekBar b) {
+                dragging = false;
                 sp.edit().putInt(key, b.getProgress()).apply();
                 if (key.equals(Prefs.STRENGTH)) Haptics.preview(SettingsActivity.this, "key");
             }
