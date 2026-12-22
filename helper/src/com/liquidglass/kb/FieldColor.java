@@ -15,7 +15,7 @@ import java.util.ArrayList;
 final class FieldColor {
     private FieldColor() {}
 
-    private static final int TAG_ORIG = 0x6c6b0052;               // {text, hint} colours before ours
+    private static final int TAG_ORIG = 0x6c6b0052;               // {text, hint} colour LISTS before ours (all states)
     private static final ArrayList<WeakReference<EditText>> fields = new ArrayList<>();
 
     static void track(EditText f) {
@@ -35,14 +35,17 @@ final class FieldColor {
     static void paint(EditText f, int col) {
         Object o = f.getTag(TAG_ORIG);
         if (col == 0) {
-            if (o instanceof int[]) {
-                f.setTextColor(((int[]) o)[0]);
-                f.setHintTextColor(((int[]) o)[1]);
+            if (o instanceof android.content.res.ColorStateList[]) {
+                // the whole lists back: focused / disabled hint colours too, not the one state seen when styled
+                android.content.res.ColorStateList[] l = (android.content.res.ColorStateList[]) o;
+                if (l[0] != null) f.setTextColor(l[0]);
+                f.setHintTextColor(l[1]);
                 f.setTag(TAG_ORIG, null);
             }
             return;
         }
-        if (!(o instanceof int[])) f.setTag(TAG_ORIG, new int[]{f.getCurrentTextColor(), f.getCurrentHintTextColor()});
+        if (!(o instanceof android.content.res.ColorStateList[]))
+            f.setTag(TAG_ORIG, new android.content.res.ColorStateList[]{f.getTextColors(), f.getHintTextColors()});
         int hint = (col & 0x00ffffff) | 0x8c000000;
         if (f.getCurrentTextColor() != col) f.setTextColor(col);
         if (f.getCurrentHintTextColor() != hint) f.setHintTextColor(hint);

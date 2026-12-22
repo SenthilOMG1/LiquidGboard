@@ -54,31 +54,71 @@ public final class Prefs {
     private Prefs() {}
 
     private static volatile boolean migrated;
+    private static boolean handedOut;      // a preferences instance was given out before the move (locked start)
+    private static long migrateFailedAt;
 
     /**
      * Device-protected storage: Gboard runs before the first unlock after a reboot (direct boot),
      * when normal (credential-encrypted) storage throws. Settings written by older versions are
      * moved over once, as soon as the user has unlocked.
+     *
+     * Android drops its cached preferences instance when a move happens, so anything handed out
+     * before it (cached values, change listeners) belongs to a stale instance: all of it is rebound.
      */
     public static SharedPreferences get(Context c) {
         Context app = c.getApplicationContext();
         Context de = app.createDeviceProtectedStorageContext();
-        if (!migrated) {
-            try {
-                android.os.UserManager um = (android.os.UserManager) app.getSystemService(Context.USER_SERVICE);
-                if (um == null || um.isUserUnlocked()) {
-                    de.moveSharedPreferencesFrom(app, FILE);   // no-op when already moved
-                    migrated = true;
-                }
-            } catch (Throwable ignored) {}
-        }
-        return de.getSharedPreferences(FILE, Context.MODE_PRIVATE);
+        if (!migrated) migrate(app, de);
+        SharedPreferences sp = de.getSharedPreferences(FILE, Context.MODE_PRIVATE);
+        if (!migrated) handedOut = true;
+        return sp;
     }
 
-    private static final java.util.concurrent.ConcurrentHashMap<String, Object> cache = new java.util.concurrent.ConcurrentHashMap<>();
+    private static synchronized void migrate(Context app, Context de) {
+        if (migrated) return;
+        long now = android.os.SystemClock.uptimeMillis();
+        if (migrateFailedAt != 0 && now - migrateFailedAt < 5000) return;   // a failed move: retried, spaced out
+        try {
+            android.os.UserManager um = (android.os.UserManager) app.getSystemService(Context.USER_SERVICE);
+            if (um != null && !um.isUserUnlocked()) return;
+            if (!de.moveSharedPreferencesFrom(app, FILE)) {                  // true also when nothing was there to move
+                migrateFailedAt = now;
+                return;
+            }
+            migrated = true;
+            if (handedOut) rebind(de);
+        } catch (Throwable t) {
+            migrateFailedAt = now;
+        }
+    }
+
+    /** After a move under a running keyboard: fresh values, and every listener on the new instance. */
+    private static void rebind(Context de) {
+        cache = new java.util.concurrent.ConcurrentHashMap<>();
+        SharedPreferences fresh = de.getSharedPreferences(FILE, Context.MODE_PRIVATE);
+        listening = false;
+        for (SharedPreferences.OnSharedPreferenceChangeListener l : external) {
+            try { fresh.registerOnSharedPreferenceChangeListener(l); } catch (Throwable ignored) {}
+        }
+        for (SharedPreferences.OnSharedPreferenceChangeListener l : external) {
+            try { l.onSharedPreferenceChanged(fresh, null); } catch (Throwable ignored) {}   // values may all differ
+        }
+    }
+
+    /**
+     * Read cache. Replaced whole on every change: a reader captures one map and stores into that map
+     * only, so a value read before a change can never land in the map that is current after it.
+     */
+    private static volatile java.util.concurrent.ConcurrentHashMap<String, Object> cache = new java.util.concurrent.ConcurrentHashMap<>();
     private static volatile boolean listening;
-    /** Bumped on every change: a reader that started before it must not cache its (old) value. */
-    private static final java.util.concurrent.atomic.AtomicInteger gen = new java.util.concurrent.atomic.AtomicInteger();
+    private static final java.util.concurrent.CopyOnWriteArrayList<SharedPreferences.OnSharedPreferenceChangeListener> external =
+            new java.util.concurrent.CopyOnWriteArrayList<>();
+
+    /** Listen for changes on the right instance, also across the direct-boot move (use instead of registering on get()). */
+    static void register(Context c, SharedPreferences.OnSharedPreferenceChangeListener l) {
+        if (!external.contains(l)) external.add(l);
+        get(c).registerOnSharedPreferenceChangeListener(l);
+    }
 
     private static void listen(Context c) {
         if (listening) return;
@@ -91,51 +131,77 @@ public final class Prefs {
     private static final SharedPreferences.OnSharedPreferenceChangeListener LISTENER =
             new SharedPreferences.OnSharedPreferenceChangeListener() {
                 @Override public void onSharedPreferenceChanged(SharedPreferences sp, String key) {
-                    gen.incrementAndGet();
-                    cache.clear();
+                    cache = new java.util.concurrent.ConcurrentHashMap<>();
                 }
             };
 
     public static int i(Context c, String k) {
-        Object v = cache.get(k);
+        int r = rawInt(c, k);
+        // system "remove animations": no swell / wobble. Applied on every read, never cached with the
+        // value: it changes in Android's settings, not ours
+        if (k.equals(JELLY) && reducedMotion(c)) r = 0;
+        return r;
+    }
+
+    private static int rawInt(Context c, String k) {
+        java.util.concurrent.ConcurrentHashMap<String, Object> m = cache;
+        Object v = m.get(k);
         if (v instanceof Integer) return (Integer) v;
         listen(c);
-        int g = gen.get();
         int r = get(c).getInt(k, defInt(k));
-        if (k.equals(JELLY) && reducedMotion(c)) r = 0;   // system "remove animations": no swell / wobble
-        if (g == gen.get()) cache.put(k, r);
+        m.put(k, r);
         return r;
     }
 
     public static String s(Context c, String k, String def) {
-        Object v = cache.get(k);
+        java.util.concurrent.ConcurrentHashMap<String, Object> m = cache;
+        Object v = m.get(k);
         if (v instanceof String) return (String) v;
         listen(c);
-        int g = gen.get();
         String r = get(c).getString(k, def);
         if (r == null) r = def;
-        if (g == gen.get()) cache.put(k, r);
+        m.put(k, r);
         return r;
     }
 
     public static boolean b(Context c, String k) {
-        Object v = cache.get(k);
+        java.util.concurrent.ConcurrentHashMap<String, Object> m = cache;
+        Object v = m.get(k);
         if (v instanceof Boolean) return (Boolean) v;
         listen(c);
-        int g = gen.get();
         boolean r = get(c).getBoolean(k, defBool(k));
-        if (g == gen.get()) cache.put(k, r);
+        m.put(k, r);
         return r;
     }
 
-    /** Settings > Accessibility > Remove animations (animator duration scale 0). */
+    private static volatile Boolean reduced;       // null: read again (changed, or never read)
+    private static volatile boolean motionWatched;
+
+    /** Settings > Accessibility > Remove animations (animator duration scale 0). Cached, kept current by an observer. */
     static boolean reducedMotion(Context c) {
+        Boolean r = reduced;
+        if (r != null) return r;
+        watchMotion(c);
         try {
-            return android.provider.Settings.Global.getFloat(c.getContentResolver(),
+            r = android.provider.Settings.Global.getFloat(c.getContentResolver(),
                     android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f;
         } catch (Throwable t) {
-            return false;
+            r = false;
         }
+        if (motionWatched) reduced = r;            // cache only while the observer can clear it
+        return r;
+    }
+
+    private static synchronized void watchMotion(Context c) {
+        if (motionWatched) return;
+        try {
+            c.getApplicationContext().getContentResolver().registerContentObserver(
+                    android.provider.Settings.Global.getUriFor(android.provider.Settings.Global.ANIMATOR_DURATION_SCALE), false,
+                    new android.database.ContentObserver(new android.os.Handler(android.os.Looper.getMainLooper())) {
+                        @Override public void onChange(boolean self) { reduced = null; }
+                    });
+            motionWatched = true;
+        } catch (Throwable ignored) {}
     }
 
     static int defInt(String k) {

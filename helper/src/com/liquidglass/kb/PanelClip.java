@@ -52,15 +52,9 @@ final class PanelClip {
         headBottom = head;
         if (bar == Integer.MAX_VALUE) { release(); return; }
         apply(root);
-        if (root.getTag(TAG_WATCH) == null) {
-            root.setTag(TAG_WATCH, Boolean.TRUE);
-            root.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
-                @Override public boolean onPreDraw() {
-                    try { if (barTop != Integer.MAX_VALUE && root.isShown()) apply(root); } catch (Throwable t) { L.e("panel clip", t); }
-                    return true;
-                }
-            });
-        }
+        FrameWatch.install(root, TAG_WATCH, "panel clip", () -> {
+            if (barTop != Integer.MAX_VALUE && root.isShown()) apply(root);
+        });
     }
 
     /** Glass turned off: every clip goes and the per-frame check stops acting. */
@@ -73,20 +67,37 @@ final class PanelClip {
     private static void release() {
         for (int i = clipped.size() - 1; i >= 0; i--) {
             View v = clipped.get(i).get();
-            if (v != null) { v.setClipBounds(null); v.setTag(TAG_CLIPPED, null); }
+            if (v != null) restore(v);
             clipped.remove(i);
         }
     }
 
+    /** Our clip off, Gboard's own clip (if it had one) back. */
+    private static void restore(View v) {
+        Object o = v.getTag(TAG_CLIPPED);
+        if (o instanceof Object[]) v.setClipBounds((Rect) ((Object[]) o)[0]);
+        v.setTag(TAG_CLIPPED, null);
+    }
+
+    private static boolean inside(View v, View root) {
+        for (Object p = v.getParent(); p instanceof View; p = ((View) p).getParent()) if (p == root) return true;
+        return false;
+    }
+
+    private static final ArrayList<View> seen = new ArrayList<>();   // grids clipped in this pass
+
     private static void apply(ViewGroup root) {
+        seen.clear();
+        scrollers(root, root);
+        // a grid we clipped that no longer qualifies (detached, stopped scrolling, moved out from between the
+        // bars) gets its own clip back: before, a grid whose content came to fit kept cutting off its top.
+        // Only views inside this root: a popup's pass must not undo the keyboard's clips.
         for (int i = clipped.size() - 1; i >= 0; i--) {
             View v = clipped.get(i).get();
-            if (v == null || !v.isAttachedToWindow()) {
-                if (v != null) { v.setClipBounds(null); v.setTag(TAG_CLIPPED, null); }
-                clipped.remove(i);
-            }
+            if (v == null) { clipped.remove(i); continue; }
+            if (!v.isAttachedToWindow() || (inside(v, root) && !seen.contains(v))) { restore(v); clipped.remove(i); }
         }
-        scrollers(root, root);
+        seen.clear();
     }
 
     private static void scrollers(ViewGroup g, ViewGroup root) {
@@ -102,15 +113,15 @@ final class PanelClip {
                 // clip only a grid that actually sits between the bars (never one up in the header)
                 if (to > from && top < barTop && bottom > Math.max(headBottom, 0)) {
                     Rect want = new Rect(0, from, v.getWidth(), to);
-                    if (!want.equals(v.getClipBounds())) v.setClipBounds(want);
                     if (v.getTag(TAG_CLIPPED) == null) {
-                        v.setTag(TAG_CLIPPED, Boolean.TRUE);
+                        v.setTag(TAG_CLIPPED, new Object[]{v.getClipBounds()});   // Gboard's own clip (usually none), put back later
+                        if (!want.equals(v.getClipBounds())) v.setClipBounds(want);
                         clipped.add(new WeakReference<>(v));
                         if (logged.size() < 8 && logged.add(v.getClass().getName()))
                             L.d("panel clip " + v.getClass().getSimpleName() + " top=" + top + " bottom=" + bottom + " head=" + headBottom + " bar=" + barTop);
                     }
-                } else if (v.getTag(TAG_CLIPPED) != null && v.getClipBounds() != null) {
-                    v.setClipBounds(null);
+                    else if (!want.equals(v.getClipBounds())) v.setClipBounds(want);
+                    seen.add(v);
                 }
                 continue;  // the scroller clips its own children
             }

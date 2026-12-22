@@ -125,9 +125,12 @@ final class GlassHeader {
                     k.setBackground(new Probe(k, cap, d / 2f));
                 } else {
                     Drawable bg = k.getBackground();
-                    if (!(bg instanceof KeyDrawable) || ((KeyDrawable) bg).dark != dark) {
-                        k.setBackground(new KeyDrawable(k, dark, dp));
+                    if (!(bg instanceof KeyDrawable) || ((KeyDrawable) bg).dark != dark || !((KeyDrawable) bg).round) {
+                        KeyDrawable kd = new KeyDrawable(k, dark, dp);
+                        kd.round = true;                         // a circle with the confirm key tinted, as on Honor
+                        k.setBackground(kd);
                     }
+                    ((KeyDrawable) k.getBackground()).updateAccent(k == right);
                     GlassStyle.styleUniversalLabels(k, dark);
                 }
             }
@@ -174,7 +177,7 @@ final class GlassHeader {
                 String sig = "accent:" + k.getWidth() + "x" + k.getHeight() + ":" + dark + ":" + generation;
                 if (sig.equals(styled.get(k)) && k.getBackground() instanceof Probe) continue;
                 styled.put(k, sig);
-                float d = Math.min(k.getWidth(), k.getHeight()) - 10 * dp;
+                float d = GlassGeometry.roundSize(k.getWidth(), k.getHeight(), dp);
                 float drop = headerDrop(dp);
                 RectF cap = new RectF((k.getWidth() - d) / 2f, (k.getHeight() - d) / 2f + drop, (k.getWidth() + d) / 2f, (k.getHeight() + d) / 2f + drop);
                 shiftContent(k, drop);
@@ -202,6 +205,10 @@ final class GlassHeader {
         if (v.getVisibility() != View.VISIBLE) return;
         String cls = v.getClass().getName();
         if (cls.endsWith("SoftKeyView")) return;
+        if (KeptFill.clashes(v, color)) {                    // Gboard's own notice pill: its colours belong together
+            GlassLabels.paintUniversal(v, 0);
+            return;
+        }
         if (v instanceof TextView || CategoryRing.isItem(v) || (cls.contains("AccessPoint")
                 && !(cls.endsWith("AccessPointsBar") || cls.endsWith("AccessPointsPanel")))) {
             GlassLabels.paintUniversal(v, color);
@@ -231,20 +238,27 @@ final class GlassHeader {
      */
     /** A header pill's glass re-hugs its content (chip resized, new text, ✕ laid out later). */
     static void rehugPill(View v, boolean dark, float dp) {
+        if (!pillDone.containsKey(v)) return;
+        // Gboard empties a chip (text gone, faded or hidden) but keeps its view: no content, no glass.
+        // It used to be glassed over its whole box then: a round frame with nothing in it.
+        boolean empty = PillContent.empty(v);
         if (!HonorGlass.available()) {
-            if (v.getBackground() instanceof KeyDrawable && pillDone.containsKey(v))
-                ((KeyDrawable) v.getBackground()).setPill(pillShape(v, dp));
+            if (v.getBackground() instanceof KeyDrawable)
+                ((KeyDrawable) v.getBackground()).setPill(empty ? new RectF() : pillShape(v, dp));
             return;
         }
-        if (!pillDone.containsKey(v)) return;
-        String sig = v.getWidth() + "x" + v.getHeight() + dark + generation + pillShape(v, dp).toShortString();
+        RectF r = empty ? null : pillShape(v, dp);
+        String sig = v.getWidth() + "x" + v.getHeight() + dark + generation + (empty ? "empty" : r.toShortString());
         if (sig.equals(pillDone.get(v))) return;
-        RectF r = pillShape(v, dp);
-        HonorGlass.apply(v, HonorGlass.Kind.KEY, r, r.height() / 2f, dark, 0, 0, -1);
+        if (empty) HonorGlass.clear(v);
+        else HonorGlass.apply(v, HonorGlass.Kind.KEY, r, r.height() / 2f, dark, 0, 0, -1);
         v.setTag(TAG_CAP, r);
-        v.setTag(TAG_CAP_R, r.height() / 2f);
-        v.setBackground(new Probe(v, r, r.height() / 2f));
+        v.setTag(TAG_CAP_R, empty ? null : (Object) (r.height() / 2f));
+        Probe marker = new Probe(v, r, empty ? 0 : r.height() / 2f);     // stays on an empty chip too: its glass returns with its content
+        v.setBackground(marker);
+        held.put(v, new Object[]{marker, v.getWidth(), v.getHeight(), generation});
         pillDone.put(v, sig);
+        if (empty && loggedFills.add("emptied " + idName(v))) L.d("header pill emptied by Gboard: glass off " + idName(v));
     }
 
     /** A header pill's glass shape: its content's hug, the emoji search box's matched to the round buttons. */
@@ -254,8 +268,20 @@ final class GlassHeader {
         return r;
     }
 
+    /**
+     * Diameter of a one-icon chip (back arrow, an emoji category), 0 if this is not one. A square view gets a
+     * true circle: hugging its icon made it as wide as the view but only as high as the icon, a squashed oval.
+     */
+    static float chipSize(View v) {
+        float w = v.getWidth(), h = v.getHeight(), dp = v.getResources().getDisplayMetrics().density;
+        if (w == 0 || h == 0 || Math.max(w, h) > Math.min(w, h) * 1.1f || h > 64 * dp) return 0f;
+        return Math.min(w, h) - 2 * dp;
+    }
+
     private static RectF pillRect(View v, float dp) {
         RectF full = new RectF(0, 0, v.getWidth(), v.getHeight());
+        float d = chipSize(v);
+        if (d > 0f) return new RectF((v.getWidth() - d) / 2f, (v.getHeight() - d) / 2f, (v.getWidth() + d) / 2f, (v.getHeight() + d) / 2f);
         if (!(v instanceof ViewGroup) || ((ViewGroup) v).getChildCount() == 0) return full;
         RectF u = new RectF();
         leafUnion((ViewGroup) v, 0f, 0f, u, 0);
@@ -274,7 +300,7 @@ final class GlassHeader {
             RectF b = new RectF(0, 0, ch.getWidth(), ch.getHeight());
             ch.getMatrix().mapRect(b);
             b.offset(ch.getLeft() + ox, ch.getTop() + oy);
-            boolean leaf = ch instanceof TextView || ch instanceof android.widget.ImageView || ch.getClass().getName().endsWith("CardView")
+            boolean leaf = ch instanceof TextView || ch instanceof android.widget.ImageView || GlassSkin.isCard(ch)
                     || !(ch instanceof ViewGroup) || ((ViewGroup) ch).getChildCount() == 0 || depth > 6;
             if (leaf) {
                 if (ch instanceof TextView) {          // the text's own width, not the stretched view
@@ -284,13 +310,15 @@ final class GlassHeader {
                     if (tx == null || tx.length() == 0) continue;
                     float w = t.getPaint().measureText(tx, 0, tx.length()) + t.getTotalPaddingLeft() + t.getTotalPaddingRight();
                     if (w < b.width()) {
-                        int grav = t.getGravity() & android.view.Gravity.HORIZONTAL_GRAVITY_MASK;
+                        // START / END resolved for the text's direction first: START is the right edge in Arabic / Hebrew
+                        int grav = android.view.Gravity.getAbsoluteGravity(t.getGravity(), t.getLayoutDirection())
+                                & android.view.Gravity.HORIZONTAL_GRAVITY_MASK;
                         if (grav == android.view.Gravity.CENTER_HORIZONTAL) b.inset((b.width() - w) / 2f, 0);
-                        else if (grav == android.view.Gravity.RIGHT || grav == android.view.Gravity.END) b.left = b.right - w;
+                        else if (grav == android.view.Gravity.RIGHT) b.left = b.right - w;
                         else b.right = b.left + w;
                     }
                 }
-                if (!(ch instanceof TextView) && !(ch instanceof android.widget.ImageView) && !ch.getClass().getName().endsWith("CardView")
+                if (!(ch instanceof TextView) && !(ch instanceof android.widget.ImageView) && !GlassSkin.isCard(ch)
                         && ch.getBackground() == null && ch.getForeground() == null) continue;   // an empty spacer / focus ring
                 if (u.isEmpty()) u.set(b); else u.union(b);
             } else {
@@ -310,7 +338,7 @@ final class GlassHeader {
      * for its own white chip and vanished on the glass. Photos (the screenshot thumbnail) stay as is.
      */
     private static void paintChip(View v, int col) {
-        if (v.getClass().getName().endsWith("CardView")) return;
+        if (GlassSkin.isCard(v)) return;
         if (v instanceof TextView) {
             TextView t = (TextView) v;
             if (t.getCurrentTextColor() != col) t.setTextColor(col);
@@ -334,6 +362,30 @@ final class GlassHeader {
     private static int headerDumps;
 
     /** Every ~150 ms while drawing: Gboard swaps header chips in without a layout pass we hear about. */
+    /**
+     * Header views whose background we replaced, and what they must show: nothing (a fill inside glass,
+     * like the round x of the Undo tooltip) or our glass marker. Gboard re-binds the header on every
+     * layout switch (letters / ?123 / emoji) and puts its own fill back; the header pass runs at most every
+     * 150 ms, so its dark circle flashed for a few frames and the tooltip seemed to jump. This runs before
+     * every frame is drawn (the glass guard), so Gboard's fill never reaches the screen.
+     */
+    private static final WeakHashMap<View, Object> held = new WeakHashMap<>();
+    private static final Object NONE = new Object();
+
+    static void holdBackgrounds() {
+        if (held.isEmpty()) return;
+        for (java.util.Map.Entry<View, Object> e : held.entrySet()) {
+            View v = e.getKey();
+            if (v == null || !v.isAttachedToWindow() || !v.isShown()) continue;
+            Object[] h = (Object[]) e.getValue();
+            if ((Integer) h[1] != v.getWidth() || (Integer) h[2] != v.getHeight()      // re-laid out, or settings / theme
+                    || (Integer) h[3] != generation) continue;                       // changed: the header pass decides again
+            Drawable want = h[0] == NONE ? null : (Drawable) h[0];
+            Drawable bg = v.getBackground();
+            if (bg != want && !(bg instanceof Probe) && !(bg instanceof KeyDrawable)) v.setBackground(want);
+        }
+    }
+
     static void headerTick(View root) {
         long now = android.os.SystemClock.uptimeMillis();
         if (now - headerTickAt < 150) return;
@@ -358,7 +410,7 @@ final class GlassHeader {
         int col = labelColor(root.getContext());
         if (col != 0) for (View p : pillDone.keySet())
             if (p != null && p.isAttachedToWindow() && p.getBackground() instanceof Probe) paintChip(p, col);
-        if (headerDumps < 30) {
+        if (Glass.DEBUG_TREES && headerDumps < 30) {      // diagnostic only: this walk ran every 150 ms
             StringBuilder b = new StringBuilder();
             shapeOf(hdr, b, 0);
             String s = b.toString();
@@ -399,14 +451,15 @@ final class GlassHeader {
         if (v.getVisibility() != View.VISIBLE || v.getWidth() == 0 || v.getHeight() == 0) return;
         String cls = v.getClass().getName();
         if (cls.contains("AccessPoint")) return;                 // toolbar icons: glassed elsewhere
-        if (cls.endsWith("CardView") || v instanceof android.widget.ImageView) return; // thumbnails clip to their card
+        if (GlassSkin.isCard(v) || v instanceof android.widget.ImageView) return; // thumbnails clip to their card
         Drawable bg = v.getBackground();
         boolean softKey = cls.endsWith("SoftKeyView");
         boolean chipRow = softKey && wideHeaderKey(v);
         if (chipRow) {
             // container of chips: its own paint goes, the chips inside become glass pills
             if (bg != null && !(bg instanceof Probe) && !(bg instanceof KeyDrawable)) v.setBackground(null);
-        } else if (bg instanceof Probe && (v.getTag(TAG_CAP) != null || !softKey) || bg instanceof KeyDrawable || accentKeys.containsKey(v) || softKey) {
+        } else if (bg instanceof Probe && (v.getTag(TAG_CAP) != null || !softKey) 
+                || bg instanceof KeyDrawable && !((KeyDrawable) bg).lens || accentKeys.containsKey(v) || softKey) {
             // already glass, or a key that styleKey glasses right after this pass: never a second
             // glass inside it (was: circle glass inside the ✨ / mic key's square on the first pass)
             insideGlass = true;
@@ -414,17 +467,16 @@ final class GlassHeader {
             String desc = cls.substring(cls.lastIndexOf('.') + 1) + " " + idName(v) + " " + v.getWidth() + "x" + v.getHeight() + " bg=" + dn(bg);
             if (loggedFills.size() < 60 && loggedFills.add(desc)) L.d("header pill " + desc + (insideGlass ? " (paint dropped)" : " -> glass"));
             v.setBackground(null);
+            if (insideGlass) held.put(v, new Object[]{NONE, v.getWidth(), v.getHeight(), generation});                  // kept bare every frame, see holdBackgrounds()
             if (!insideGlass && HonorGlass.available()) {
-                RectF r = pillShape(v, dp);
-                HonorGlass.apply(v, HonorGlass.Kind.KEY, r, r.height() / 2f, dark, 0, 0, -1);
-                v.setTag(TAG_CAP, r);
-                v.setTag(TAG_CAP_R, r.height() / 2f);
-                v.setBackground(new Probe(v, r, r.height() / 2f));
-                pillDone.put(v, v.getWidth() + "x" + v.getHeight() + dark + generation + r.toShortString());
+                pillDone.put(v, "");
+                rehugPill(v, dark, dp);
                 insideGlass = true;
             } else if (!insideGlass) {
                 v.setBackground(KeyDrawable.pill(v, dark, dp, pillShape(v, dp)));
+                held.remove(v);                                  // it was kept bare once: its own glass now
                 pillDone.put(v, "");
+                rehugPill(v, dark, dp);
                 paintChip(v, GlassLabels.universalColor(dark));
                 if (EmojiSearch.is(v)) EmojiSearch.follow(v);
                 insideGlass = true;
@@ -539,7 +591,7 @@ final class GlassHeader {
                 v.setForeground(new RainbowStroke(v, dp));
             }
         }
-        if (!field && pill != null && pillDone.containsKey(v)) shape = pillShape(v, dp);
+        if (!field && pill != null && pillDone.containsKey(v)) shape = PillContent.empty(v) ? new RectF() : pillShape(v, dp);
         if (pill != null && pill.dark == dark && pill.dp == dp) pill.setPill(shape);
         else v.setBackground(KeyDrawable.pill(v, dark, dp, shape));
     }
@@ -555,11 +607,13 @@ final class GlassHeader {
         for (View b : all) {
             if (b == frame || b instanceof TextView || b.getWidth() == 0 || b.getHeight() == 0) continue;
             Drawable bg = b.getBackground();
-            String size = b.getWidth() + "x" + b.getHeight();
-            if (bg instanceof Probe || bg instanceof KeyDrawable) { if (size.equals(b.getTag(0x6c6b0027))) continue; }
+            // everything the material depends on, not just the size: a light/dark switch kept the old material
+            String sig = b.getWidth() + "x" + b.getHeight() + ":" + dark + ":" + generation + ":" + HonorGlass.available() + ":" + dp;
+            if (bg instanceof Probe || bg instanceof KeyDrawable) { if (sig.equals(b.getTag(0x6c6b0027))) continue; }
             else if (bg == null || !hasShape(bg)) continue;
             if (b.getWidth() > frame.getWidth() * 0.95f) continue;           // an inner wrapper, not a button
-            b.setTag(0x6c6b0027, size);
+            b.setTag(0x6c6b0027, sig);
+            if (bg instanceof KeyDrawable) ((KeyDrawable) bg).resetBlur();   // its blur layer leaves with it
             b.setBackground(null);
             if (!HonorGlass.available()) {                       // universal: drawn glass round button
                 KeyDrawable kd = new KeyDrawable(b, dark, dp);
@@ -573,6 +627,12 @@ final class GlassHeader {
             HonorGlass.apply(b, HonorGlass.Kind.KEY, cap, d / 2f, dark, 0, 0, -1);
             b.setBackground(new Probe(b, cap, d / 2f));
             sideDone.put(b, Boolean.TRUE);
+        }
+        if (!HonorGlass.available()) {
+            // drawn glass: labelColor() is Honor's backdrop colour (always 0 here), so the icons kept Gboard's pale grey
+            for (View b : sideDone.keySet())
+                if (b != null && b.isAttachedToWindow()) GlassLabels.paintUniversal(b, GlassLabels.universalColor(dark));
+            return;
         }
         int col = labelColor(frame.getContext());
         if (col != 0) for (View b : sideDone.keySet()) paintSide(b, col);
@@ -623,6 +683,7 @@ final class GlassHeader {
                     if (!tabs.isEmpty() && Prefs.b(root.getContext(), Prefs.GLASS_ON)) {
                         for (WeakReference<View> w : tabs) {
                             View t = w.get();
+                            if (t != null) TabIcon.sync(t);
                             if (t != null && !Boolean.valueOf(t.isActivated() || t.isSelected()).equals(tabState.get(t))) {
                                 glassTabs(root, dark(root.getContext()));
                                 break;
@@ -687,6 +748,8 @@ final class GlassHeader {
     private static final java.util.regex.Pattern THEME_TXT = java.util.regex.Pattern.compile("^themes?$");
 
     static boolean isThemeButton(View v) {
+        // a suggestion is never the Themes button: typing "them" offered "theme", and its cell vanished
+        if (GlassCandidates.isCandidate(v)) return false;
         CharSequence cd = v.getContentDescription();
         if (cd != null && THEME_CD.matcher(cd.toString().trim().toLowerCase(java.util.Locale.ROOT)).matches()) return true;
         // panel tiles: the caption under the icon

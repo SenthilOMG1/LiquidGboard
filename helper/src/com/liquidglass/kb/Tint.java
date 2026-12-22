@@ -115,6 +115,7 @@ final class Tint {
             value = -1f;
             settle();
             lifted = false;
+            liftSince = 0;            // a half-elapsed hold belongs to the old keyboard's backdrop
         }
         if (!started) return;
         View cur = pickView != null ? pickView.get() : null;
@@ -192,6 +193,7 @@ final class Tint {
 
     private static final android.view.Choreographer.FrameCallback FRAME = new android.view.Choreographer.FrameCallback() {
         @Override public void doFrame(long ns) {
+            if (!animating) return;                   // settled meanwhile: a stale callback must not repost
             try {
                 View root = animRoot != null ? animRoot.get() : null;
                 if (root == null || blackLabels == null || !root.isAttachedToWindow()) { settle(); return; }
@@ -218,6 +220,8 @@ final class Tint {
 
     private static void settle() {
         animating = false;
+        try { android.view.Choreographer.getInstance().removeFrameCallback(FRAME); }   // no second callback after a restart
+        catch (RuntimeException ignored) {}       // not on a looper thread: nothing of ours is queued there
         if (blackLabels != null) mix = blackLabels ? 1f : 0f;
         vel = 0f;
     }

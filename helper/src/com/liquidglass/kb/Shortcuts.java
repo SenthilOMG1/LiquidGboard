@@ -85,8 +85,23 @@ final class Shortcuts {
         return best;
     }
 
+    private static final android.os.Handler MAIN = new android.os.Handler(android.os.Looper.getMainLooper());
+
+    /**
+     * Run an editing shortcut for the field the finger let go over. Not inside the touch event: copy and
+     * cut wait on the app (selection, text), and a slow editor stalled the whole release. It runs right
+     * after, only if the same field is still connected.
+     */
     static void perform(View root, int act) {
-        try { perform0(root, act); } catch (Throwable t) { L.e("editing shortcut " + act, t); }
+        final InputMethodService ims = GlassWindow.ims(root.getContext());
+        final InputConnection ic = ims != null ? ims.getCurrentInputConnection() : null;
+        if (ic == null) return;
+        final Context c = root.getContext();
+        MAIN.post(() -> {
+            if (ims.getCurrentInputConnection() != ic) { L.d("editing shortcut " + act + ": field changed, dropped"); return; }
+            try { perform0(c, ims, ic, act); }
+            catch (Throwable t) { L.d("editing shortcut " + act + " failed: " + t.getClass().getSimpleName()); }   // the message could quote the text
+        });
     }
 
     /** A password / PIN field. */
@@ -100,32 +115,36 @@ final class Shortcuts {
         return cls == android.text.InputType.TYPE_CLASS_NUMBER && var == android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD;
     }
 
-    /** true / false, or null when the app can't tell us. */
-    private static Boolean hasSelection(InputConnection ic) {
-        CharSequence sel = ic.getSelectedText(0);
-        if (sel != null) return sel.length() > 0;
-        android.view.inputmethod.ExtractedText et = ic.getExtractedText(new android.view.inputmethod.ExtractedTextRequest(), 0);
-        if (et != null) return et.selectionStart != et.selectionEnd;
-        return null;
+    /** What the app told us about the field: whether something is selected, and its extraction if we asked. */
+    private static final class Field {
+        Boolean selected;                                     // null: the app can't tell
+        android.view.inputmethod.ExtractedText et;            // kept so copyAll doesn't ask again
     }
 
-    private static void perform0(View root, int act) {
-        InputMethodService ims = GlassWindow.ims(root.getContext());
-        InputConnection ic = ims != null ? ims.getCurrentInputConnection() : null;
-        if (ic == null) return;
+    private static Field field(InputConnection ic) {
+        Field f = new Field();
+        CharSequence sel = ic.getSelectedText(0);
+        if (sel != null) { f.selected = sel.length() > 0; return f; }
+        f.et = ic.getExtractedText(new android.view.inputmethod.ExtractedTextRequest(), 0);
+        if (f.et != null) f.selected = f.et.selectionStart != f.et.selectionEnd;
+        return f;
+    }
+
+    private static void perform0(Context ctx, InputMethodService ims, InputConnection ic, int act) {
         switch (act) {
             case SELECT_ALL: ic.performContextMenuAction(android.R.id.selectAll); break;
             case CUT:
             case COPY: {
                 // nothing selected: the whole field (copying "nothing" looked like the shortcut did nothing)
-                Boolean has = hasSelection(ic);
+                Field f = field(ic);
+                Boolean has = f.selected;
                 if (has != null && !has && secret(ims)) break;   // never put a password on the clipboard
                 if (has == null) {
                     // unknown: the app's own action (never select-all + cut blind)
                     ic.performContextMenuAction(act == CUT ? android.R.id.cut : android.R.id.copy);
                 } else if (!has) {
                     if (act == CUT) { ic.performContextMenuAction(android.R.id.selectAll); ic.performContextMenuAction(android.R.id.cut); }
-                    else copyAll(root.getContext(), ic);
+                    else copyAll(ctx, ic, f.et);
                 } else {
                     ic.performContextMenuAction(act == CUT ? android.R.id.cut : android.R.id.copy);
                 }
@@ -135,23 +154,49 @@ final class Shortcuts {
             case UNDO: ctrlZ(ic, false); break;
             case REDO: ctrlZ(ic, true); break;   // Ctrl+Shift+Z: the framework's redo
         }
-        Haptics.fx(root.getContext(), "camera.click_up", true);
+        Haptics.fx(ctx, "camera.click_up", true);
         L.d("editing shortcut " + act);
     }
 
-    /** Copy the field's whole text without moving the cursor or the selection. */
-    private static void copyAll(Context c, InputConnection ic) {
+    /** What we put on the clipboard ourselves (binder transaction limit); longer goes through the app. */
+    private static final int CLIP_MAX = 200000, AROUND = 100000;
+
+    /**
+     * Copy the field's whole text without moving the cursor. When we can see the whole field and it is
+     * small enough, we copy it ourselves. Otherwise (the app gave us only a window of it, or it is too
+     * long for us to carry) the app's own select-all + copy does it, and the cursor goes back. Before,
+     * a long field was cut to 200,000 characters without a word.
+     */
+    private static void copyAll(Context c, InputConnection ic, android.view.inputmethod.ExtractedText et) {
+        if (et == null) et = ic.getExtractedText(new android.view.inputmethod.ExtractedTextRequest(), 0);
         CharSequence all = null;
-        android.view.inputmethod.ExtractedText et = ic.getExtractedText(new android.view.inputmethod.ExtractedTextRequest(), 0);
-        if (et != null && et.text != null) all = et.text;
-        if (all == null) {
-            CharSequence b = ic.getTextBeforeCursor(100000, 0), a = ic.getTextAfterCursor(100000, 0);
-            all = (b != null ? b.toString() : "") + (a != null ? a.toString() : "");
+        int cursor = -1;                                          // where to put the cursor back, -1: unknown
+        if (et != null && et.text != null) {
+            cursor = et.startOffset + et.selectionStart;
+            if (et.startOffset == 0 && et.text.length() <= CLIP_MAX) all = et.text;   // a window from 0 is the field (no size hint asked)
+        } else {
+            CharSequence b = ic.getTextBeforeCursor(AROUND, 0), a = ic.getTextAfterCursor(AROUND, 0);
+            if (b != null && a != null && b.length() < AROUND && a.length() < AROUND) {   // both ends reached: the whole field
+                all = b.toString() + a;
+                cursor = b.length();
+            } else if (b != null && b.length() < AROUND) cursor = b.length();
         }
-        if (all.length() == 0) return;
-        if (all.length() > 200000) all = all.subSequence(0, 200000);   // binder limit for the clipboard
-        android.content.ClipboardManager cm = (android.content.ClipboardManager) c.getSystemService(Context.CLIPBOARD_SERVICE);
-        if (cm != null) cm.setPrimaryClip(android.content.ClipData.newPlainText("text", all));
+        if (all != null) {
+            if (all.length() == 0) return;
+            android.content.ClipboardManager cm = (android.content.ClipboardManager) c.getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) cm.setPrimaryClip(android.content.ClipData.newPlainText("text", all));
+            return;
+        }
+        // the app's own copy of everything; the cursor goes back where it was (if we know where)
+        ic.beginBatchEdit();
+        try {
+            ic.performContextMenuAction(android.R.id.selectAll);
+            ic.performContextMenuAction(android.R.id.copy);
+            if (cursor >= 0) ic.setSelection(cursor, cursor);
+        } finally {
+            ic.endBatchEdit();
+        }
+        L.d("copy all: whole field through the app" + (cursor < 0 ? " (cursor position unknown, left selected)" : ""));
     }
 
     private static void ctrlZ(InputConnection ic, boolean shift) {

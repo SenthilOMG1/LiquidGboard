@@ -85,7 +85,8 @@ final class GlassBody {
             root.getLocationOnScreen(p);
             int screenH = root.getResources().getDisplayMetrics().heightPixels;
             android.view.WindowMetrics wm = root.getContext().getSystemService(android.view.WindowManager.class).getCurrentWindowMetrics();
-            if (wm != null) screenH = wm.getBounds().height();
+            // the window's bottom edge in screen coordinates (its bounds need not start at y=0: windowed / offset displays)
+            if (wm != null) screenH = wm.getBounds().bottom;
             return p[1] + slab.bottom >= screenH - 4;
         } catch (Throwable t) {
             return false;
@@ -104,9 +105,19 @@ final class GlassBody {
         // its top sits on the keyboard's top with the body's own rounded corners (reaching -4000 left
         // square grey corners beside the body's round ones); clipped to the strip, no top rim shows
         RectF shape = new RectF(0, navTop(f), f.getWidth(), f.getHeight() + 600);
-        f.setTag(TAG_HOLD + 1, navSig(f, dark));
-        return HonorGlass.apply(f, lastPanel ? HonorGlass.Kind.PANEL : HonorGlass.Kind.BODY, shape, 28 * dp, dark, 0, 0, -1);
+        String sig = navSig(f, dark);
+        boolean ok = HonorGlass.apply(f, lastPanel ? HonorGlass.Kind.PANEL : HonorGlass.Kind.BODY, shape, 28 * dp, dark, 0, 0, -1);
+        // remember the shape only once it really took: a material surface that wasn't ready is retried by
+        // the periodic nav check (~1/s), at most NAV_TRIES times for one shape (then the next change retries)
+        Object n = f.getTag(TAG_NAV_FAILS);
+        int fails = ok ? 0 : (n instanceof Integer ? (Integer) n : 0) + 1;
+        boolean settle = ok || fails >= NAV_TRIES;          // done with this shape either way: the next one starts at 0
+        f.setTag(TAG_NAV_FAILS, settle ? null : fails);
+        f.setTag(TAG_HOLD + 1, settle ? sig : null);
+        return ok;
     }
+
+    private static final int TAG_NAV_FAILS = 0x6c6b0080, NAV_TRIES = 5;
 
     static String navSig(View f, boolean dark) {
         return generation + ":" + dark + ":" + lastPanel + ":" + f.getWidth() + "x" + f.getHeight() + ":" + Math.round(navTop(f))
@@ -152,11 +163,11 @@ final class GlassBody {
             root.setTag(0x6c6b0023, Boolean.TRUE);
             View host = bodyHost(root);
             if (host != root) HonorGlass.clear(host);              // material briefly lived on inputArea
-            if (root.getBackground() instanceof HonorBodyDrawable) root.setBackground(null);
         }
-        if (root.getBackground() instanceof HonorBodyDrawable) root.setBackground(null);
-        lastPanel = panel;
-        if (root.getTag(TAG_POPUP_ROOT) == null) bodyRootRef = new java.lang.ref.WeakReference<>(root);   // the keyboard, never a popup's own root
+        if (root.getTag(TAG_POPUP_ROOT) == null) {      // the keyboard's state, never a popup's own root
+            lastPanel = panel;
+            bodyRootRef = new java.lang.ref.WeakReference<>(root);
+        }
         boolean ok = HonorGlass.apply(root, panel ? HonorGlass.Kind.PANEL : HonorGlass.Kind.BODY, r, 28 * dp, dark, 0, 0, -1);
         View f = imeNavFrame != null ? imeNavFrame.get() : null;
         if (f != null && f.isAttachedToWindow() && f.getWidth() > 0 && f.getRootView() == root.getRootView()) navStripGlass(f, dark);
@@ -311,9 +322,12 @@ final class GlassBody {
             ViewGroup g = (ViewGroup) v;
             for (int i = 0; i < g.getChildCount(); i++) collectOutside(g.getChildAt(i), root, rootBottom, out);
         }
-        // a container spanning the whole window: its fill would sit behind the strip too
+        // a container spanning the window's width that reaches down behind the strip: its fill would show
+        // through the strip's glass. Only those: an OEM overlay or divider above the keyboard keeps its colour.
         Drawable bg = v.getBackground();
-        if (!belowKeyboard && bg instanceof ColorDrawable && Color.alpha(((ColorDrawable) bg).getColor()) > 0 && !isAncestorOf(v, root)) {
+        boolean behindStrip = v.getWidth() >= root.getWidth() * 0.9f && l[1] + v.getHeight() > rootBottom - 4;
+        if (!belowKeyboard && behindStrip && bg instanceof ColorDrawable && Color.alpha(((ColorDrawable) bg).getColor()) > 0
+                && !isAncestorOf(v, root)) {
             v.setBackground(null);
         }
     }
@@ -321,154 +335,6 @@ final class GlassBody {
     private static boolean isAncestorOf(View a, View b) {
         for (Object p = b.getParent(); p instanceof View; p = ((View) p).getParent()) if (p == a) return true;
         return false;
-    }
-
-    /**
-     * The strip behind the nav buttons, drawn (no system material there): the keyboard glass's tint
-     * over the window blur, and its rim continued down both sides and round the bottom corners. While
-     * AI / Rambler is active the rim takes the same colour and pulse as the glass's AI edge light.
-     */
-    static final class HonorBodyDrawable extends Drawable {
-        private final View host;
-        final boolean dark;
-        boolean panel;
-        float top;
-        private final float dp;
-        private final Paint l0 = new Paint(Paint.ANTI_ALIAS_FLAG), l1 = new Paint(Paint.ANTI_ALIAS_FLAG),
-                mk = new Paint(Paint.ANTI_ALIAS_FLAG), extra = new Paint(Paint.ANTI_ALIAS_FLAG), rim = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final android.graphics.Path path = new android.graphics.Path();
-        private final RectF rf = new RectF();
-        private Boolean layersAt;
-
-        HonorBodyDrawable(View host, boolean dark) {
-            this.host = host;
-            this.dark = dark;
-            this.dp = host.getResources().getDisplayMetrics().density;
-            rim.setStyle(Paint.Style.STROKE);
-            extra.setColor(dark ? 0x2a101217 : 0x30ffffff);   // panels (emoji grid) a touch denser
-        }
-
-        private void layers() {
-            layersAt = Tint.lifted();
-            int[] L = HonorGlass.bodyLayers(host.getContext(), dark);
-            l0.setColor(L[0]);
-            l1.setColor(L[1]);
-            l1.setBlendMode(L[2] == 1 ? android.graphics.BlendMode.LIGHTEN : android.graphics.BlendMode.LUMINOSITY);
-            mk.setColor(L[3]);
-        }
-
-        @Override public void draw(Canvas c) {
-            Rect b = getBounds();
-            if (b.isEmpty()) return;
-            if (layersAt == null || layersAt != Tint.lifted()) layers();
-            float R = 28 * dp;
-            rf.set(b.left, Math.max(b.top, top), b.right, b.bottom);
-            path.reset();
-            path.addRoundRect(rf, R, R, android.graphics.Path.Direction.CW);
-            c.drawPath(path, l0);
-            c.drawPath(path, l1);
-            c.drawPath(path, mk);
-            if (panel) c.drawPath(path, extra);
-            // rim round the whole shape, bottom included; the AI rainbow takes it over
-            int ai = HonorGlass.aiEdgeColor;
-            float in = 1.2f * dp;
-            rf.inset(in, in);
-            if (ai != 0) {
-                float th = Math.max(2f, HonorGlass.aiEdgeThickness) * dp * 0.55f;
-                rim.setColor(ai);
-                rim.setAlpha((int) (Color.alpha(ai) * 0.35f));
-                rim.setStrokeWidth(th * 2.2f);
-                c.drawRoundRect(rf, R - in, R - in, rim);
-                rim.setColor(ai);
-                rim.setStrokeWidth(th);
-                c.drawRoundRect(rf, R - in, R - in, rim);
-            } else {
-                rim.setColor(dark ? 0x40ffffff : 0x66ffffff);
-                rim.setStrokeWidth(1.2f * dp);
-                c.drawRoundRect(rf, R - in, R - in, rim);
-            }
-        }
-
-        @Override public void setAlpha(int a) {}
-        @Override public void setColorFilter(android.graphics.ColorFilter cf) {}
-        @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
-    }
-
-    static final class StripDrawable extends Drawable {
-        private final View host;
-        private final boolean dark;
-        private final float dp;
-        private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG), rim = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint l1 = new Paint(Paint.ANTI_ALIAS_FLAG), mk = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final android.graphics.Path path = new android.graphics.Path();
-
-        StripDrawable(View host, boolean dark) {
-            this.host = host;
-            this.dark = dark;
-            this.dp = host.getResources().getDisplayMetrics().density;
-            layers();
-            rim.setStyle(Paint.Style.STROKE);
-            rim.setStrokeCap(Paint.Cap.ROUND);
-        }
-
-        @Override public void draw(Canvas c) {
-            Rect b = getBounds();
-            if (b.isEmpty()) return;
-            float R = Math.min(28 * dp, b.height());
-            // fill: the strip, bottom corners rounded like the screen
-            path.reset();
-            path.moveTo(b.left, b.top);
-            path.lineTo(b.left, b.bottom - R);
-            path.quadTo(b.left, b.bottom, b.left + R, b.bottom);
-            path.lineTo(b.right - R, b.bottom);
-            path.quadTo(b.right, b.bottom, b.right, b.bottom - R);
-            path.lineTo(b.right, b.top);
-            path.close();
-            if (layersAt != Tint.lifted()) layers();
-            c.drawPath(path, fill);                                  // the glass recipe's layers, in its order
-            c.drawPath(path, l1);
-            c.drawPath(path, mk);
-            // rim: down the left, round the bottom, up the right (no top edge: no seam)
-            int ai = HonorGlass.aiEdgeColor;
-            float in = 1.2f * dp;
-            path.reset();
-            path.moveTo(b.left + in, b.top);
-            path.lineTo(b.left + in, b.bottom - R);
-            path.quadTo(b.left + in, b.bottom - in, b.left + R, b.bottom - in);
-            path.lineTo(b.right - R, b.bottom - in);
-            path.quadTo(b.right - in, b.bottom - in, b.right - in, b.bottom - R);
-            path.lineTo(b.right - in, b.top);
-            if (ai != 0) {
-                float th = Math.max(2f, HonorGlass.aiEdgeThickness) * dp * 0.55f;
-                rim.setColor(ai);
-                rim.setAlpha((int) (Color.alpha(ai) * 0.35f));
-                rim.setStrokeWidth(th * 2.2f);                       // soft glow
-                c.drawPath(path, rim);
-                rim.setColor(ai);
-                rim.setStrokeWidth(th);                              // bright core
-                c.drawPath(path, rim);
-            } else {
-                rim.setColor(dark ? 0x40ffffff : 0x66ffffff);        // the glass's own quiet edge light
-                rim.setStrokeWidth(1.2f * dp);
-                c.drawPath(path, rim);
-            }
-        }
-
-        private boolean layersAt;
-
-        /** Same colour stack as the keyboard's BODY glass (milk / smoke, lighten / luminosity, mask). */
-        private void layers() {
-            layersAt = Tint.lifted();
-            int[] L = HonorGlass.bodyLayers(host.getContext(), dark);
-            fill.setColor(L[0]);
-            l1.setColor(L[1]);
-            l1.setBlendMode(L[2] == 1 ? android.graphics.BlendMode.LIGHTEN : android.graphics.BlendMode.LUMINOSITY);
-            mk.setColor(L[3]);
-        }
-
-        @Override public void setAlpha(int a) {}
-        @Override public void setColorFilter(android.graphics.ColorFilter cf) {}
-        @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
     }
 
     /** Real cross-window blur, or null when blur is off (battery saver) or not allowed. */
@@ -572,7 +438,7 @@ final class GlassBody {
             }
             if ((!sameBounds || frostChanged) && !slab.isEmpty()) updateFrost(frostK);
             if (slab.isEmpty()) resetBlur();
-            else if (windowBlur != null) windowBlur.request(r, radiusPx, flat ? 0f : 26 * dp);
+            else if (windowBlur != null) windowBlur.request(r, radiusPx, flat ? 0f : 26 * dp, docked);
             tintFactor = tintK;
             edgeFactor = edgeK;
 
@@ -605,7 +471,7 @@ final class GlassBody {
                     : baseAlpha + (255 - baseAlpha) * (factor - 1f) * 2f));
             int bottom = dark ? 0xff222630 : 0xffe6e9ef;
             if (flat) {
-                frost.setColor(dark ? 0xff121419 : bottom);
+                frost.setColor(bottom);   // the slab's own bottom colour: no darker band at the join
                 frost.setAlpha(alpha);
                 return;
             }
@@ -655,19 +521,20 @@ final class GlassBody {
                             && wm != null && wm.isCrossWindowBlurEnabled()) {
                         windowBlur = new FrostWindow(host, this);
                         slab.round(blurBounds);
-                        windowBlur.request(blurBounds, blurRadius, r);
+                        windowBlur.request(blurBounds, blurRadius, r, docked);
                     }
                 }
                 Log.i(TAG, "body blur=" + (blur != null) + " slab=" + slab);
             } else if (windowBlur != null && windowBlur.idle()) {
                 // the frost window closes whenever the keyboard hides: reopen it on the next show
                 slab.round(blurBounds);
-                windowBlur.request(blurBounds, blurRadius, r);
+                windowBlur.request(blurBounds, blurRadius, r, docked);
             }
             if (blur != null) {
                 blur.setBounds((int) slab.left, (int) slab.top, (int) slab.right, (int) slab.bottom);
                 blur.draw(c);
-            } else if (blurRadius > 0 && (windowBlur == null || !windowBlur.showing())) {
+            } else if (blurRadius > 0 && (windowBlur == null || !windowBlur.showing())
+                    && !(flat && FrostWindow.anyShowing())) {   // the slab's blur window already runs under this strip
                 c.drawPath(clip, frost);
                 if (!flat) c.drawPath(clip, frostSheen);
             }

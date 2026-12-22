@@ -16,12 +16,15 @@ final class Perf {
     private static final int EVENT_ANIM_BOOST = 4482;
     private static Object uni;
     private static java.lang.reflect.Method event;
-    private static boolean tried, on, disabled;
+    private static boolean tried, on;
+    private static volatile boolean disabled;   // written on the worker, read on the UI thread
+    private static Boolean present;             // UI thread: the UniPerf class exists at all (no binder call)
     private static String[] targets;
     private static final Handler H = new Handler(Looper.getMainLooper());
     private static final Runnable STOP = new Runnable() {
         @Override public void run() {
             on = false;
+            if (disabled) return;                       // its worker is gone
             bg().post(new Runnable() { @Override public void run() { send(-1); } });
         }
     };
@@ -43,6 +46,11 @@ final class Perf {
 
     static void hold(long ms) {
         if (disabled) return;
+        if (present == null) {                          // not an Honor phone: no worker thread at all
+            try { Class.forName("com.hihonor.android.iawareperf.UniPerfEx", false, Perf.class.getClassLoader()); present = true; }
+            catch (Throwable t) { present = false; }
+            if (!present) { disabled = true; return; }
+        }
         long now = android.os.SystemClock.uptimeMillis();
         long until = now + Math.min(ms, 4500);
         if (!on) {
@@ -65,18 +73,25 @@ final class Perf {
                 event = c.getMethod("uniPerfEvent", int.class, String.class, int[].class);
                 targets = new String[]{"targetPid=" + Process.myPid(), "targetPid=" + renderThreadTid()};
             }
-            if (uni == null) { disabled = true; return; }
+            if (uni == null) { off(); return; }
             int ret = 0;
             for (String t : targets) ret |= (Integer) event.invoke(uni, EVENT_ANIM_BOOST, t, new int[]{payload});
             if (payload == 0 && !logged) {
                 logged = true;
                 L.d("uniperf boost " + java.util.Arrays.toString(targets) + " ret=" + ret);
-                if (ret < 0) disabled = true;
+                if (ret < 0) off();
             }
         } catch (Throwable t) {
-            L.d("uniperf unavailable: " + t);
-            disabled = true;
+            L.d("uniperf unavailable: " + t.getClass().getSimpleName());
+            off();
         }
+    }
+
+    /** Refused for good (on the worker): stop asking, and let the worker thread end. */
+    private static void off() {
+        disabled = true;
+        Looper l = Looper.myLooper();
+        if (l != null && l != Looper.getMainLooper()) l.quitSafely();
     }
 
     private static boolean logged;

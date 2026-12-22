@@ -15,6 +15,7 @@ read -r -a D8 <<<"$(tool "$BT/d8")"; read -r -a APKSIGNER <<<"$(tool "$BT/apksig
 W="$ROOT/work-installer"; rm -rf "$W"; mkdir -p "$W/classes" "$W/dex" "$W/flat" "$W/assets" "$(dirname "$OUT")"
 cp "$HELPER" "$W/assets/helper.dex"
 cp -r "$ROOT/app/assets/." "$W/assets/"     # icon layers for the patched keyboard
+cp "$ROOT/../NOTICE" "$W/assets/"; cp -r "$ROOT/../licenses" "$W/assets/"     # the bundled libraries' licences travel with the APK
 
 echo "== resources"
 "$BT/aapt2" compile --dir "$ROOT/app/res" -o "$W/flat/res.zip"
@@ -55,7 +56,7 @@ fi
 if [ ! -f "$KS" ]; then
   mkdir -p "$(dirname "$KS")"
   keytool -genkeypair -keystore "$KS" -alias installer -keyalg RSA -keysize 4096 -validity 36500 -dname "CN=LiquidGboard Installer" \
-    ${LIQUIDGBOARD_KS_PASS:+-storepass "$LIQUIDGBOARD_KS_PASS" -keypass "$LIQUIDGBOARD_KS_PASS"}
+    ${LIQUIDGBOARD_KS_PASS:+-storepass:env LIQUIDGBOARD_KS_PASS -keypass:env LIQUIDGBOARD_KS_PASS}
 fi
 "${APKSIGNER[@]}" sign --ks "$KS" --ks-key-alias installer ${LIQUIDGBOARD_KS_PASS:+--ks-pass env:LIQUIDGBOARD_KS_PASS --key-pass env:LIQUIDGBOARD_KS_PASS} --out "$OUT" "$W/aligned.apk"
 echo "== done: $OUT"

@@ -44,27 +44,20 @@ final class EmojiSearch {
         // a category chip itself when laid out, else the row
         if (row instanceof android.view.ViewGroup && ((android.view.ViewGroup) row).getChildCount() > 0) {
             View chip = ((android.view.ViewGroup) row).getChildAt(0);
+            float round = GlassHeader.chipSize(chip);                 // exactly the circles' size
+            if (round > 0) return round;
             if (chip.getHeight() > 0) return Math.min(chip.getWidth(), chip.getHeight());
         }
         return row.getHeight();
     }
 
     static void follow(final View box) {
-        if (box.getTag(TAG_FOLLOW) != null) return;
-        box.setTag(TAG_FOLLOW, Boolean.TRUE);
-        L.d("emoji search box: glass follows its size");
         // checked before every frame while it is on screen: the word fades in after the box widens
         // (no layout change then), and pillRect skips nearly invisible text
-        box.getViewTreeObserver().addOnPreDrawListener(new android.view.ViewTreeObserver.OnPreDrawListener() {
-            @Override public boolean onPreDraw() {
-                try {
-                    if (box.isShown() && Prefs.b(box.getContext(), Prefs.GLASS_ON))
-                        GlassHeader.rehugPill(box, Glass.dark(box.getContext()), box.getResources().getDisplayMetrics().density);
-                } catch (Throwable e) {
-                    L.e("emoji search glass", e);
-                }
-                return true;
-            }
+        boolean added = FrameWatch.install(box, TAG_FOLLOW, "emoji search glass", () -> {
+            if (box.isShown() && Prefs.b(box.getContext(), Prefs.GLASS_ON))
+                GlassHeader.rehugPill(box, Glass.dark(box.getContext()), box.getResources().getDisplayMetrics().density);
         });
+        if (added) L.d("emoji search box: glass follows its size");
     }
 }

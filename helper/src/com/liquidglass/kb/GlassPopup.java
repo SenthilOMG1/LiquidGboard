@@ -59,31 +59,31 @@ final class GlassPopup {
     }
 
     private static final class PopupObserver implements ViewTreeObserver.OnPreDrawListener,
-            ViewTreeObserver.OnWindowVisibilityChangeListener, View.OnAttachStateChangeListener {
+            View.OnAttachStateChangeListener {
         private final View view;
         private ViewTreeObserver tree;
+        private Object visToken;
         private boolean showing;
 
         PopupObserver(View view) { this.view = view; }
 
         @Override public void onViewAttachedToWindow(View v) {
             if (!HonorGlass.available()) UniversalSurface.watch(v);
-            tree = v.getViewTreeObserver();
+            ViewTreeObserver now = v.getViewTreeObserver();
+            if (tree == now && now.isAlive()) return;              // already registered on this window
+            tree = now;
             tree.addOnPreDrawListener(this);
-            tree.addOnWindowVisibilityChangeListener(this);
+            visToken = WindowWatch.add(tree, v, vis -> { if (vis != View.VISIBLE) exit(); });
         }
 
         @Override public void onViewDetachedFromWindow(View v) {
             if (tree != null && tree.isAlive()) {
                 tree.removeOnPreDrawListener(this);
-                tree.removeOnWindowVisibilityChangeListener(this);
+                WindowWatch.remove(tree, visToken);
             }
             tree = null;
+            visToken = null;
             exit();
-        }
-
-        @Override public void onWindowVisibilityChanged(int visibility) {
-            if (visibility != View.VISIBLE) exit();
         }
 
         private void exit() {
@@ -138,11 +138,13 @@ final class GlassPopup {
                 View tv = (View) t;
                 GlassPopupMarkers.restore(tv);
                 if (honor) { HonorGlass.clear(tv); HonorGlass.windowOff(v); }
-                if (ours(tv.getBackground())) tv.setBackground(null);
-                Object ob = tv.getTag(TAG_POPUP_ORIG_BG);
-                if (ob instanceof Drawable && tv.getBackground() == null) tv.setBackground((Drawable) ob);   // Gboard's own bubble back
-                tv.setTag(TAG_POPUP_ORIG_BG, null);
+                if (ours(tv.getBackground())) {
+                    if (tv.getBackground() instanceof KeyDrawable) ((KeyDrawable) tv.getBackground()).resetBlur();
+                    tv.setBackground(null);
+                }
+                if (tv != v) restoreOwned(tv, honor);   // the markers inside the bubble
             }
+            restoreOwned(v, honor);                   // every background we took (bubble, fallback root, markers, keys) back
             v.setTag(0x6c6b0026, null);
             v.setTag(TAG_PREVIEW_SHAPE, null);
             styled.remove(v);
@@ -179,7 +181,7 @@ final class GlassPopup {
                 long now = android.os.SystemClock.uptimeMillis();
                 Object seen = v.getTag(TAG_PICKER_SEEN);
                 if (!(seen instanceof Long) || now - (Long) seen > 250) {
-                    v.setTag(TAG_PICKER_KEY, Haptics.pressedKey());   // this show's key (the finger then slides)
+                    setPickerKey(v);   // this show's key (the finger then slides)
                     v.setTag(TAG_PICKER_WIN, null);
                     v.setTag(0x6c6b0024, null);                        // a fresh show gets its own retries
                     pickerMaterial(v, dark, dp);
@@ -216,25 +218,31 @@ final class GlassPopup {
         if (bubble == null && v.getWidth() * v.getHeight() > screenArea * 0.4f) {
             // full-screen overlay (toolbar tile drag): glass only the item being dragged
             bubble = smallestKey(v);
-            if (bubble == null) bubble = smallestWithBackground(v, screenArea);
-            if (bubble == null) { L.d("drag overlay: nothing to glass"); return; }
+            if (bubble == null) bubble = framedItem(v, screenArea);
+            if (bubble == null) {
+                styled.remove(v);              // not styled: the dragged item may appear without a resize, look again
+                L.d("drag overlay: nothing to glass");
+                return;
+            }
         }
         View root = v.getRootView();
         if (root != null && root != v) {
-            if (honor || (root.getBackground() != null && !(root.getBackground() instanceof GlassBody.BodyDrawable))) root.setBackground(null);
+            if (honor || (root.getBackground() != null && !(root.getBackground() instanceof GlassBody.BodyDrawable))) {
+                own(v, root, false);
+                root.setBackground(null);
+            }
             makeWindowTranslucent(root);
         }
         if (bubble != null) {
-            if (bubble.getBackground() != null && !ours(bubble.getBackground()) && bubble.getTag(TAG_POPUP_ORIG_BG) == null)
-                bubble.setTag(TAG_POPUP_ORIG_BG, bubble.getBackground());   // restored if popup glass is turned off
+            own(v, bubble, false);                    // restored if popup glass is turned off
             if (honor) bubble.setBackground(null);
         }
         View target = bubble != null ? bubble : v;
         if (!honor && prevT instanceof View && prevT != target) GlassPopupMarkers.restore((View) prevT);
-        if (bubble == null) stripPopup(v, !honor && isPicker);
+        if (bubble == null) { own(v, v, true); stripPopup(v, !honor && isPicker); }
         v.setTag(0x6c6b0026, target);                 // the visible bubble (long-press editing anchors to it too)
         v.setTag(TAG_TARGET_SIZE, target.getWidth() + "x" + target.getHeight());
-        if (isPicker) { v.setTag(TAG_PICKER_KEY, Haptics.pressedKey()); v.setTag(TAG_PICKER_SEEN, android.os.SystemClock.uptimeMillis()); }
+        if (isPicker) { setPickerKey(v); v.setTag(TAG_PICKER_SEEN, android.os.SystemClock.uptimeMillis()); }
         if (HonorGlass.available()) {
             boolean picker = v.getClass().getName().contains("Rectangular"); // long-press accent / alternates picker
             float radius = Math.min(18 * dp, Math.min(target.getWidth(), target.getHeight()) / 2.4f);
@@ -282,7 +290,14 @@ final class GlassPopup {
         View live = Haptics.pressedKey();
         if (live != null && live.isShown()) return live;
         Object k = popup.getTag(TAG_PICKER_KEY);
-        return k instanceof View ? (View) k : null;
+        return k instanceof java.lang.ref.WeakReference ? (View) ((java.lang.ref.WeakReference<?>) k).get() : null;
+    }
+
+    /** This show's key, weakly: Gboard keeps its hidden picker across layout changes, and a strong tag
+     *  kept the old keyboard's key (and its whole tree) alive with it. */
+    private static void setPickerKey(View popup) {
+        View k = Haptics.pressedKey();
+        popup.setTag(TAG_PICKER_KEY, k != null ? new java.lang.ref.WeakReference<>(k) : null);
     }
 
     /** Corner radius of the picker panel in SCREEN pixels: the frost, the blur and the dim's
@@ -356,6 +371,53 @@ final class GlassPopup {
     }
 
     /** A background we put there ourselves (never stripped or saved as Gboard's). */
+    private static final int TAG_OWNED = 0x6c6b0084;      // on a popup: the views whose backgrounds we took
+
+    /**
+     * Before popup glass first takes a view's background (or puts material on it), remember Gboard's own.
+     * {@code deep}: the whole subtree too (the fallback strip clears every frame inside). A view is
+     * recorded once, with what it had before we ever touched it; restoreOwned() puts it all back.
+     * The record lives on {@code popup} (the popup view, or its bubble for the markers inside it: the
+     * disable path reads both).
+     */
+    @SuppressWarnings("unchecked")
+    private static void own(View popup, View x, boolean deep) {
+        Object o = popup.getTag(TAG_OWNED);
+        java.util.ArrayList<Object[]> list;
+        if (o instanceof java.util.ArrayList) list = (java.util.ArrayList<Object[]>) o;
+        else { list = new java.util.ArrayList<>(); popup.setTag(TAG_OWNED, list); }
+        if (x.getTag(TAG_POPUP_ORIG_BG) == null) {
+            Drawable bg = x.getBackground();
+            Object[] e = {x, ours(bg) || bg instanceof AccentDot ? null : bg};
+            x.setTag(TAG_POPUP_ORIG_BG, e);
+            list.add(e);
+        }
+        if (deep && x instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) x;
+            for (int i = 0; i < g.getChildCount(); i++) own(popup, g.getChildAt(i), true);
+        }
+    }
+
+    /** Popup glass off: Gboard's own backgrounds back on every view we changed, our material off them. */
+    @SuppressWarnings("unchecked")
+    private static void restoreOwned(View popup, boolean honor) {
+        Object o = popup.getTag(TAG_OWNED);
+        if (!(o instanceof java.util.ArrayList)) return;
+        for (Object[] e : (java.util.ArrayList<Object[]>) o) {
+            View x = (View) e[0];
+            if (honor) HonorGlass.clear(x);
+            Drawable cur = x.getBackground();
+            // ours, or emptied by us: put Gboard's back. Something new from Gboard since: leave it
+            if (cur == null || ours(cur) || cur instanceof AccentDot) {
+                if (cur instanceof KeyDrawable) ((KeyDrawable) cur).resetBlur();
+                x.setBackground((Drawable) e[1]);
+            }
+            x.setTag(TAG_POPUP_ORIG_BG, null);
+            x.setTag(TAG_DONE + 3, null);   // (TAG_MARKER_LENS stays: markerDot rewrites it before the marker watch acts again)
+        }
+        popup.setTag(TAG_OWNED, null);
+    }
+
     static boolean ours(Drawable d) {
         return d instanceof KeyDrawable || d instanceof PickerFrost;
     }
@@ -521,17 +583,12 @@ final class GlassPopup {
             if (HonorGlass.available()) HonorGlass.clear(ch);
             if (!(ch.getBackground() instanceof AccentDot)) ch.setBackground(new AccentDot(col));
         }
-        if (ch.getTag(0x6c6b0025) != null) return;
-        ch.setTag(0x6c6b0025, Boolean.TRUE);
-        ch.getViewTreeObserver().addOnPreDrawListener(new android.view.ViewTreeObserver.OnPreDrawListener() {
-            @Override public boolean onPreDraw() {
-                android.content.Context mc = ch.getContext();
-                if (!Prefs.b(mc, Prefs.GLASS_ON) || !Prefs.b(mc, Prefs.POPUP_GLASS)) return true;
-                Drawable b = ch.getBackground();
-                if (Boolean.TRUE.equals(ch.getTag(TAG_MARKER_LENS))) { if (b != null) ch.setBackground(null); }   // Gboard's solid dot under the lens
-                else if (b != null && !(b instanceof AccentDot)) ch.setBackground(new AccentDot(col));
-                return true;
-            }
+        FrameWatch.install(ch, 0x6c6b0025, "picker marker", () -> {
+            android.content.Context mc = ch.getContext();
+            if (!Prefs.b(mc, Prefs.GLASS_ON) || !Prefs.b(mc, Prefs.POPUP_GLASS)) return;
+            Drawable b = ch.getBackground();
+            if (Boolean.TRUE.equals(ch.getTag(TAG_MARKER_LENS))) { if (b != null) ch.setBackground(null); }   // Gboard's solid dot under the lens
+            else if (b != null && !(b instanceof AccentDot)) ch.setBackground(new AccentDot(col));
         });
     }
 
@@ -548,6 +605,7 @@ final class GlassPopup {
             if (ch instanceof TextView || ch instanceof ImageView || ch instanceof ViewGroup && ((ViewGroup) ch).getChildCount() > 0) continue;
             if (ch.getVisibility() != View.VISIBLE || ch.getWidth() == 0) continue;
             if (ch.getBackground() == null && ch.getTag(TAG_DONE + 3) == null) continue;
+            own(bubble, ch, false);
             if (!(ch.getBackground() instanceof AccentDot)) ch.setBackground(null);
             ch.setTag(TAG_DONE + 3, Boolean.TRUE);
             if (!picker) { if (HonorGlass.available()) HonorGlass.clear(ch); continue; }
@@ -556,8 +614,13 @@ final class GlassPopup {
         }
     }
 
-    /** The dragged toolbar tile when it isn't a key view: the smallest visible framed child. */
-    private static View smallestWithBackground(View v, int screenArea) {
+    /**
+     * Fallback for a drag overlay with no key in it: the outermost framed view (under 30 % of the screen)
+     * in each branch, and of those the largest, so a tile wins over its own icon circle and a small badge.
+     * (It was named "smallest", which it never was. Whether the absolute smallest is ever better needs a
+     * real drag-overlay tree from a device: audit #52.)
+     */
+    private static View framedItem(View v, int screenArea) {
         View best = null;
         if (v instanceof ViewGroup) {
             ViewGroup g = (ViewGroup) v;
@@ -565,7 +628,7 @@ final class GlassPopup {
                 View ch = g.getChildAt(i);
                 if (ch.getVisibility() != View.VISIBLE || ch.getWidth() == 0) continue;
                 View r = ch.getBackground() != null && ch.getWidth() * ch.getHeight() < screenArea * 0.3f
-                        && !(ch instanceof TextView) ? ch : smallestWithBackground(ch, screenArea);
+                        && !(ch instanceof TextView) ? ch : framedItem(ch, screenArea);
                 if (r != null && (best == null || r.getWidth() * r.getHeight() > best.getWidth() * best.getHeight())) best = r;
             }
         }

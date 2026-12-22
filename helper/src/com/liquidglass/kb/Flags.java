@@ -93,7 +93,7 @@ public final class Flags {
             if (value != null && forced.getClass() != value.getClass()) return value; // type must match the flag
             if (forced instanceof String && value instanceof String && !((String) value).isEmpty()) return value;
             Context c = context();
-            if (c == null) return forced; // too early for prefs: defaults are on
+            if (c == null) { noContext(); return value; }   // too early to read the user's choices: Gboard's own value
             int group = (Integer) o[0];
             if (group == RAMBLER && !Prefs.b(c, Prefs.RAMBLER)) return value;
             if (group == RAMBLER_PRO && !(Prefs.b(c, Prefs.RAMBLER) && Prefs.b(c, Prefs.RAMBLER_PRO))) return value;
@@ -119,12 +119,15 @@ public final class Flags {
      * speech pack in a loop; let each (language, request) through once per process.
      */
     /**
-     * Gboard's Google-signature check (patched): true only for LiquidGboard's own package (re-signed,
-     * so the real check would fail) and Gboard's original name; every other package gets the real check.
+     * Gboard's Google-signature check (patched): true only for the running keyboard's own package
+     * (re-signed, so the real check would fail); every other package, Gboard's stock name included,
+     * gets the real certificate check. (The stock name was trusted by name until audit #66: side by
+     * side, any app installed under that name passed. Stock Gboard's only callers are its self-check,
+     * with getPackageName(), and the debug bridge's allowlist, which doesn't hold the stock name.)
      */
     public static boolean trusted(android.content.Context c, String pkg) {
         try {
-            return pkg != null && c != null && (pkg.equals(c.getPackageName()) || pkg.equals("com.google.android.inputmethod.latin"));
+            return pkg != null && c != null && pkg.equals(c.getPackageName());
         } catch (Throwable t) {
             return false;
         }
@@ -148,15 +151,40 @@ public final class Flags {
         }
     }
 
+    /** From the keyboard service's onCreate (DarkMode.force): an application context, no reflection needed. */
+    static void init(Context c) {
+        if (ctx == null && c != null) {
+            Context app = c.getApplicationContext();
+            ctx = app != null ? app : c;
+            gotContext();
+        }
+    }
+
+    private static volatile java.lang.reflect.Method currentApp;
+    private static volatile boolean noReflection;
+    private static volatile int earlyReads;
+
+    /** Counted, not logged: logging here would load the whole helper during Gboard's own startup. */
+    private static void noContext() {
+        earlyReads++;
+    }
+
+    private static void gotContext() {
+        int n = earlyReads;
+        if (n > 0) { earlyReads = 0; L.d("flags: " + n + " read(s) before the app context kept Gboard's own values"); }
+    }
+
     private static Context context() {
         Context c = ctx;
-        if (c != null) return c;
+        if (c != null || noReflection) return c;
         try {
-            Application a = (Application) Class.forName("android.app.ActivityThread")
-                    .getMethod("currentApplication").invoke(null);
+            java.lang.reflect.Method m = currentApp;
+            if (m == null) currentApp = m = Class.forName("android.app.ActivityThread").getMethod("currentApplication");
+            Application a = (Application) m.invoke(null);
             if (a != null) ctx = a;
             return a;
         } catch (Throwable t) {
+            noReflection = true;           // hidden API gone / blocked: don't retry on every flag read (init() still can)
             return null;
         }
     }

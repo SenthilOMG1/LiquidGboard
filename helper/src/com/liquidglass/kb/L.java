@@ -30,35 +30,46 @@ public final class L {
         }
     }
 
+    private static final int MAX_FILE = 512 * 1024, MAX_PENDING = 64 * 1024;
+
     private static android.os.Handler io;
+    private static StringBuilder pending = new StringBuilder();   // lines waiting for the writer
+    private static int dropped;                                   // lines refused while the storage was stalled
 
-    /** Never blocks the caller: the write happens on a background thread. */
-    private static int lines;
-
+    /** Never blocks the caller: lines queue here and one background write takes them all. */
     public static void d(String msg) {
         if (Glass.DEBUG_TREES) Log.i("LiquidKb", msg);
         if (file == null) return;
         String ts;
         try { synchronized (FMT) { ts = FMT.format(new Date()); } } catch (Throwable t) { ts = "?"; }
-        final String line = ts + " " + msg + "\n";
         synchronized (L.class) {
             if (io == null) {
                 android.os.HandlerThread t = new android.os.HandlerThread("lkb-log");
                 t.start();
                 io = new android.os.Handler(t.getLooper());
             }
+            if (pending.length() > MAX_PENDING) { dropped++; return; }
+            boolean first = pending.length() == 0;   // otherwise a write is already on its way
+            pending.append(ts).append(' ').append(msg).append('\n');
+            if (first) io.post(L::write);
         }
-        io.post(new Runnable() {
-            @Override public void run() {
-                try {
-                    if (++lines % 200 == 0 && file.length() > 512 * 1024) file.delete(); // keep it small
-                } catch (Throwable ignored) {}
-                try (FileWriter w = new FileWriter(file, true)) {
-                    w.write(line);
-                } catch (Throwable ignored) {
-                }
-            }
-        });
+    }
+
+    private static void write() {
+        String batch;
+        synchronized (L.class) {
+            if (dropped > 0) pending.append("(").append(dropped).append(" log lines dropped: slow storage)\n");
+            dropped = 0;
+            batch = pending.toString();
+            pending = new StringBuilder();
+        }
+        try {
+            if (file.length() > MAX_FILE) file.delete();   // keep it small
+        } catch (Throwable ignored) {}
+        try (FileWriter w = new FileWriter(file, true)) {
+            w.write(batch);
+        } catch (Throwable ignored) {
+        }
     }
 
     public static void e(String msg, Throwable t) {

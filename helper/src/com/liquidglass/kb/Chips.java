@@ -43,8 +43,8 @@ final class Chips {
     private static ClipboardManager cm;
     private static ViewGroup host;
     private static TextView chip;
-    private static int lastShown;
-    private static long attachedAt;   // hash only: the clip text itself is never kept
+    private static long lastShown;    // the offered copy's timestamp: neither its text nor a hash of it is kept
+    private static long attachedAt;
     private static final Runnable HIDE = new Runnable() {
         @Override public void run() { hide(true); }
     };
@@ -93,6 +93,14 @@ final class Chips {
         }
     }
 
+    /** A finger went down on the keyboard: anywhere but on the chip means "carry on typing", so it makes way. */
+    static void touched(View root, float x, float y) {
+        if (chip == null || host != root) return;
+        Rect r = new Rect();
+        chip.getHitRect(r);
+        if (!r.contains((int) x, (int) y)) hide(true);
+    }
+
     static void recolor(View root, boolean dark) {
         if (host == root && chip != null)
             GlassLabels.paintUniversal(chip, GlassLabels.universalColor(dark));
@@ -102,33 +110,47 @@ final class Chips {
         // keyboard hidden or smart chips turned off: the clipboard is not read at all
         if (host == null || !host.isShown() || cm == null || !Prefs.b(host.getContext(), Prefs.SMART_CLIP)) return;
         try {
+            // the description first: it says whether the clip is sensitive without handing over its content
+            ClipDescription d = cm.getPrimaryClipDescription();
+            long id = d != null ? d.getTimestamp() : 0;     // one copy = one timestamp
+            // a new or cleared clip retires the old chip at once: a tap must never paste what is no longer copied
+            if (justCopied && chip != null && (d == null || id != lastShown)) hide(true);
+            if (d == null) return;
+            // password managers mark clips sensitive: never read them. The flag is honoured by Android 13+,
+            // but apps set it on 12 as well, so it is checked on every version
+            android.os.PersistableBundle ex = d.getExtras();
+            if (ex != null && ex.getBoolean("android.content.extra.IS_SENSITIVE", false)) return;
+            if (!justCopied && (id == lastShown || System.currentTimeMillis() - id > FRESH_MS)) return;
+            if (justCopied && id == lastShown && chip != null) return;   // the same copy reported twice: already showing
             ClipData clip = cm.getPrimaryClip();
             if (clip == null || clip.getItemCount() == 0) return;
-            ClipDescription d = clip.getDescription();
-            // password managers mark clips sensitive (Android 13+): never parse or show those
-            if (d != null && Build.VERSION.SDK_INT >= 33 && d.getExtras() != null
-                    && d.getExtras().getBoolean("android.content.extra.IS_SENSITIVE", false)) return;
-            if (!justCopied && d != null && Build.VERSION.SDK_INT >= 26
-                    && System.currentTimeMillis() - d.getTimestamp() > FRESH_MS) return;
-            CharSequence cs = clip.getItemAt(0).coerceToText(host.getContext());
-            if (cs == null) return;
+            // plain text only: coerceToText() would read a content URI through its provider on this thread
+            CharSequence cs = clip.getItemAt(0).getText();
+            if (cs == null || cs.length() > 2000) return;
             String text = cs.toString().trim();
-            if (text.isEmpty() || text.length() > 600 || text.hashCode() == lastShown) return;
+            if (text.isEmpty() || text.length() > 600) return;
             Found f = detect(text);
             if (f == null) return;
-            lastShown = text.hashCode();
+            // password fields: Gboard's own clipboard suggestion pastes the whole clip; our chip would
+            // cover it (it hides the toolbar). Only a code may still offer itself there (numeric PIN / OTP boxes)
+            if (passwordField() && f.kind != Kind.OTP) return;
+            lastShown = id;
             show(f);
         } catch (Throwable t) {
-            L.e("chips check", t);
+            L.d("chips check failed: " + t.getClass().getSimpleName());   // never the message: it can carry the clip's URI
         }
     }
 
     static Found detect(String t) {
-        String flat = t.replace('\n', ' ');
+        String flat = t.replace('\n', ' ').trim();
+        // one token (no spaces): a password, a long word, a username... Only a WHOLE-clip match may make
+        // a chip, so the chip always pastes exactly what was copied (it used to pull "12345678" out of
+        // "Hello12345678" as a phone number, or treat "file.name" as a link)
+        boolean oneToken = !flat.matches("(?s).*\\s.*");
         // OTP: the whole clip is a code (4-6 digits; 7-8 digit clips are usually phone numbers), or a
         // short message that talks about a code: the best candidate near a hint word wins
         if (flat.matches("\\d{4,6}") && !flat.matches("(19|20)\\d\\d")) return new Found(Kind.OTP, flat, "🔑  " + spaced(flat));   // a bare year is not a code
-        if (flat.length() < 260 && OTP_HINT.matcher(flat).find()) {
+        if (!oneToken && flat.length() < 260 && OTP_HINT.matcher(flat).find()) {
             java.util.ArrayList<int[]> urls = new java.util.ArrayList<>();
             Matcher um = Patterns.WEB_URL.matcher(flat);
             while (um.find()) urls.add(new int[]{um.start(), um.end()});
@@ -164,19 +186,16 @@ final class Chips {
             }
             if (best != null) return new Found(Kind.OTP, best, "🔑  " + spaced(best));
         }
-        Matcher e = Patterns.EMAIL_ADDRESS.matcher(flat);
-        if (e.find() && e.group().length() > flat.length() * 0.6) return new Found(Kind.EMAIL, e.group(), "✉  " + e.group());
-        Matcher u = Patterns.WEB_URL.matcher(flat);
-        if (u.find() && (flat.startsWith("http") || u.group().contains("/") || u.group().length() > flat.length() * 0.6)) {
-            String url = u.group();
-            String host = Uri.parse(url.startsWith("http") ? url : "https://" + url).getHost();
-            return new Found(Kind.LINK, url, "🔗  " + (host != null ? host.replaceFirst("^www\\.", "") : url));
+        // the rest only when the whole clip IS the address / link / number
+        if (Patterns.EMAIL_ADDRESS.matcher(flat).matches()) return new Found(Kind.EMAIL, flat, "✉  " + flat);
+        if (oneToken && Patterns.WEB_URL.matcher(flat).matches()
+                && (flat.matches("(?i)^https?://.*") || flat.matches("(?i)^www\\..*") || flat.contains("/"))) {
+            String host = Uri.parse(flat.matches("(?i)^https?://.*") ? flat : "https://" + flat).getHost();
+            return new Found(Kind.LINK, flat, "🔗  " + (host != null ? host.replaceFirst("^www\\.", "") : flat));
         }
-        Matcher p = Patterns.PHONE.matcher(flat);
-        if (p.find()) {
-            String num = p.group().trim();
-            int digits = num.replaceAll("\\D", "").length();
-            if (digits >= 7 && digits <= 15 && num.length() > flat.length() * 0.5) return new Found(Kind.PHONE, num, "📞  " + num);
+        if (flat.matches("[+()\\d\\s.\\-]{7,24}") && Patterns.PHONE.matcher(flat).matches()) {
+            int digits = flat.replaceAll("\\D", "").length();
+            if (digits >= 7 && digits <= 15) return new Found(Kind.PHONE, flat, "📞  " + flat);
         }
         return null;
     }
@@ -268,7 +287,7 @@ final class Chips {
                 L.d("chip pasted " + f.kind);
             }
         } catch (Throwable t) {
-            L.e("chip paste", t);
+            L.d("chip paste failed: " + t.getClass().getSimpleName());   // never the message: it could quote the text
         }
         hide(true);
     }
@@ -316,6 +335,24 @@ final class Chips {
                 if (v.getParent() != null) ((ViewGroup) v.getParent()).removeView(v);
             }
         }).start();
+    }
+
+    /** The focused field takes a password (any kind): text, web, visible or numeric. */
+    private static boolean passwordField() {
+        try {
+            InputMethodService s = host != null ? ims(host.getContext()) : null;
+            android.view.inputmethod.EditorInfo ei = s != null ? s.getCurrentInputEditorInfo() : null;
+            if (ei == null) return false;
+            int type = ei.inputType, cls = type & android.text.InputType.TYPE_MASK_CLASS;
+            int var = type & android.text.InputType.TYPE_MASK_VARIATION;
+            if (cls == android.text.InputType.TYPE_CLASS_TEXT)
+                return var == android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+                        || var == android.text.InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
+                        || var == android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD;
+            return cls == android.text.InputType.TYPE_CLASS_NUMBER && var == android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD;
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     private static InputMethodService ims(Context c) {

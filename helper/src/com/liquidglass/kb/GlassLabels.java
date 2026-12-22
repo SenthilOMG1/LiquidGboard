@@ -67,9 +67,19 @@ final class GlassLabels {
         }
     }
 
+    private static TextView universalMain;
+
+    /** One key: its letter in full strength, the small long-press symbol beside it softer (as with Honor's glass). */
+    static void paintUniversalKey(View key, int color) {
+        universalMain = color != 0 && key instanceof ViewGroup && !GlassCandidates.isCandidate(key) ? mainText(key) : null;
+        try { paintUniversal(key, color); } finally { universalMain = null; }
+    }
+
     static void paintUniversal(View v, int color) {
         if (v instanceof TextView) {
             TextView text = (TextView) v;
+            if (color != 0 && universalMain != null && text != universalMain && text.getTextSize() < universalMain.getTextSize() * 0.8f)
+                color = (color & 0x00ffffff) | 0xb0000000;
             ownTextColor(text, TAG_UNIVERSAL_COLOR, color, false);
             if (text instanceof android.widget.EditText) ownTextColor(text, TAG_HINT_COLOR, color, true);
         } else if (v instanceof ImageView) {
@@ -84,7 +94,9 @@ final class GlassLabels {
                 icon.setColorFilter(color, android.graphics.PorterDuff.Mode.SRC_IN);
                 v.setTag(TAG_UNIVERSAL_COLOR, new UniversalColor(ours ? saved.original : current, icon.getColorFilter(), color));
             }
-        } else if (v instanceof ViewGroup && (color == 0 || !v.getClass().getName().endsWith("CardView"))) {
+        } else if (v instanceof ViewGroup && (color == 0 || !GlassSkin.isCard(v))) {
+            // page dots: which one is brighter says which page this is, one colour for all hid that
+            if (color != 0 && v.getClass().getName().endsWith("PageIndicatorView")) return;
             ViewGroup group = (ViewGroup) v;
             for (int i = 0; i < group.getChildCount(); i++) paintUniversal(group.getChildAt(i), color);
         }
@@ -108,6 +120,7 @@ final class GlassLabels {
             if (!(o instanceof ArrayList)) return;
             int col = labelColor(root.getContext());
             for (Object k : (ArrayList<?>) o) { paintLabels((View) k, col); ((View) k).setTag(TAG_LBL, col != 0 ? Boolean.TRUE : null); }
+            NoticeText.recolor();
             FieldColor.paintAll(col);                                   // Translate / search fields follow the labels
             root.invalidate();
         } catch (Throwable t) {
@@ -125,6 +138,9 @@ final class GlassLabels {
     }
 
     private static final int TAG_PAINTED = 0x6c6b0028;
+    // Gboard's complete originals, so turning adaptive colour off restores pressed / disabled states and
+    // an icon's own filter, not one flat colour (TAG_ORIG_COLOR stays the plain int the theme vote reads)
+    private static final int TAG_ORIG_LIST = 0x6c6b0081, TAG_ORIG_FILTER = 0x6c6b0082;
 
     private static void paintLabels0(View v, int colIn) {
         if (v instanceof TextView) {
@@ -136,11 +152,17 @@ final class GlassLabels {
                 Object mine = t.getTag(TAG_PAINTED);
                 boolean ours = (mine instanceof Integer && cur == (Integer) mine)                 // last colour we set (mid-glide greys too)
                         || cur == 0xff000000 || cur == 0xffffffff || cur == 0x8c000000 || cur == 0x8cffffff;
-                if (orig == null ? !ours || cur != col : (cur != col && !ours && cur != (Integer) orig)) t.setTag(TAG_ORIG_COLOR, cur);
+                if (orig == null ? !ours || cur != col : (cur != col && !ours && cur != (Integer) orig)) {
+                    t.setTag(TAG_ORIG_COLOR, cur);
+                    t.setTag(TAG_ORIG_LIST, t.getTextColors());
+                }
                 if (cur != col) { t.setTextColor(col); t.setTag(TAG_PAINTED, col); }
             } else if (orig != null) {
-                if (cur != (Integer) orig) t.setTextColor((Integer) orig);
+                Object list = t.getTag(TAG_ORIG_LIST);
+                if (list instanceof android.content.res.ColorStateList) t.setTextColor((android.content.res.ColorStateList) list);
+                else if (cur != (Integer) orig) t.setTextColor((Integer) orig);
                 t.setTag(TAG_ORIG_COLOR, null);
+                t.setTag(TAG_ORIG_LIST, null);
             }
         } else if (v instanceof ImageView) {
             ImageView iv = (ImageView) v;
@@ -148,18 +170,21 @@ final class GlassLabels {
             Object had = iv.getTag(TAG_ORIG_COLOR);
             if (col != 0) {
                 if (!Integer.valueOf(col).equals(had)) {
+                    if (had == null) iv.setTag(TAG_ORIG_FILTER, new Object[]{iv.getColorFilter()});   // Gboard's own (may be null)
                     iv.setColorFilter(col, android.graphics.PorterDuff.Mode.SRC_IN);
                     iv.setTag(TAG_ORIG_COLOR, col);
                 }
             } else if (had != null) {
-                iv.clearColorFilter();
+                Object f = iv.getTag(TAG_ORIG_FILTER);
+                iv.setColorFilter(f instanceof Object[] ? (android.graphics.ColorFilter) ((Object[]) f)[0] : null);
                 iv.setTag(TAG_ORIG_COLOR, null);
+                iv.setTag(TAG_ORIG_FILTER, null);
             }
         } else if (v instanceof ViewGroup) {
             ViewGroup g = (ViewGroup) v;
             for (int i = 0; i < g.getChildCount(); i++) {
                 View ch = g.getChildAt(i);
-                if (ch.getClass().getName().endsWith("CardView")) continue; // clipboard thumbnails keep their pixels
+                if (GlassSkin.isCard(ch)) continue; // clipboard thumbnails keep their pixels
                 paintLabels0(ch, colIn);
             }
         }
@@ -183,6 +208,9 @@ final class GlassLabels {
             if (t == null || t.getText() == null || t.getText().length() == 0) continue;
             int col = themeLabelColor(t, honor);
             double lum = (0.2126 * Color.red(col) + 0.7152 * Color.green(col) + 0.0722 * Color.blue(col)) / 255.0;
+            // mid grey (some Bangla keys, #73757f) belongs to neither theme: counted as "light theme" it
+            // turned the whole keyboard flat white. It doesn't vote; the next keys decide.
+            if (lum > 0.3 && lum < 0.6) continue;
             if (lum > 0.5) votesDark++;
             votes++;
             lastCol = col;

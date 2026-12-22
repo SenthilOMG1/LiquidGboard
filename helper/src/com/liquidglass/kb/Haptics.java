@@ -104,7 +104,10 @@ public final class Haptics {
     public static void touch(View root, android.view.MotionEvent ev) {
         try {
             int a = ev.getActionMasked();
-            if (a == android.view.MotionEvent.ACTION_DOWN) touchRoot = new java.lang.ref.WeakReference<>(root);
+            if (a == android.view.MotionEvent.ACTION_DOWN) {
+                touchRoot = new java.lang.ref.WeakReference<>(root);
+                Chips.touched(root, ev.getX(), ev.getY());
+            }
             int idx = ev.getActionIndex();
             int id = ev.getPointerId(idx);
             if (a == android.view.MotionEvent.ACTION_DOWN) dismissStart(root, ev.getX(), ev.getY());
@@ -115,6 +118,8 @@ public final class Haptics {
                 View k = keyAt(root, ev.getX(idx), ev.getY(idx));
                 long now = SystemClock.uptimeMillis();
                 if (k != null || a == android.view.MotionEvent.ACTION_DOWN) { touchedKey = k; touchedAt = now; }
+                if (k != null) keyDown();
+                fingerOnKeyboardAt = now;
                 if (a == android.view.MotionEvent.ACTION_DOWN) {
                     // a new gesture: anything left from a lost UP is stale (watchdog / isHeld rely on this)
                     for (int i = 0; i < downKey.size(); i++) {         // release keys whose UP never came
@@ -125,19 +130,22 @@ public final class Haptics {
                     glideKey = k; glideOn = false; deleteRun = 0; limitPlayed = false; deleteDownAt = 0;
                 }
                 View prev = downKey.get(id);
-                if (prev != null && prev != k) Goo.up(prev);   // pointer id reused without an UP
                 downKey.put(id, k);
+                if (prev != null && prev != k && downKey.indexOfValue(prev) < 0) Goo.up(prev);   // pointer id reused without an UP
                 if (k != null) Goo.down(root, k, ev.getX(idx), ev.getY(idx));
                 if (isDelete(k)) deleteDownAt = now;   // a second finger on a letter must not stop held-delete ticks
                 downAt.put(id, new float[]{ev.getX(idx), ev.getY(idx), now});
             } else if (a == android.view.MotionEvent.ACTION_UP || a == android.view.MotionEvent.ACTION_POINTER_UP) {
                 View k = downKey.get(id);
-                if (k != null) Goo.up(k);
-                if (isDelete(k)) deleteDownAt = 0;
                 float[] d = downAt.get(id);
                 downKey.remove(id);
                 downAt.remove(id);
-                if (k == null || d == null) return;
+                // the key lets go only with its last finger (two thumbs on the space bar: lifting one kept
+                // the other's press, its moves were ignored once the spring had been released)
+                boolean stillHeld = k != null && downKey.indexOfValue(k) >= 0;
+                if (k != null && !stillHeld) Goo.up(k);
+                if (isDelete(k) && !stillHeld) deleteDownAt = 0;
+                if (k == null || d == null || stillHeld) return;   // no "out" click while another finger is on it
                 float dx = ev.getX(idx) - d[0], dy = ev.getY(idx) - d[1];
                 float slop = 24 * root.getResources().getDisplayMetrics().density;
                 long held = SystemClock.uptimeMillis() - (long) d[2];
@@ -209,6 +217,11 @@ public final class Haptics {
      * character arrives here: tick like the camera zoom slider's detents. Bigger jumps (Gboard
      * speeds up to whole words) get a firmer detent.
      */
+    /** As the installer hooks it: onUpdateSelection's first three arguments in a row (any register number works). */
+    public static void selection(int oldStart, int oldEnd, int newStart) {
+        selection(oldStart, newStart);
+    }
+
     public static void selection(int oldStart, int newStart) {
         caret = newStart;
         try {
@@ -240,6 +253,7 @@ public final class Haptics {
     private static boolean swipeArmed;
     private static float swipeX, swipeY;
     private static long swipeAt;
+    private static final long SWIPE_AFTER_TYPING_MS = 700, SWIPE_MAX_MS = 600;
 
     private static void dismissStart(View root, float x, float y) {
         swipeArmed = false;
@@ -251,6 +265,9 @@ public final class Haptics {
         hdr.getDrawingRect(r);
         try { ((android.view.ViewGroup) root).offsetDescendantRectToMyCoords(hdr, r); } catch (Throwable t) { return; }
         if (y < r.top || y > r.bottom) return;
+        // mid-typing: a finger that lands a little high (the top letter row is right below the bar) and
+        // slides down is a sloppy tap or a glide, not "hide". This touch is not counted yet, so it is the previous one
+        if (android.os.SystemClock.uptimeMillis() - fingerOnKeyboardAt < SWIPE_AFTER_TYPING_MS) return;
         swipeArmed = true;
         swipeX = x;
         swipeY = y;
@@ -261,12 +278,14 @@ public final class Haptics {
         float dp = root.getResources().getDisplayMetrics().density;
         float dy = y - swipeY, dx = Math.abs(x - swipeX);
         // a dismiss is a quick flick; a press held first is a long-press / drag (moving a toolbar item)
-        if (dy < 12 * dp && android.os.SystemClock.uptimeMillis() - swipeAt > 300) { swipeArmed = false; return; }
+        long held = android.os.SystemClock.uptimeMillis() - swipeAt;
+        if ((dy < 12 * dp && held > 300) || held > SWIPE_MAX_MS) { swipeArmed = false; return; }   // a slow drift never closes
         if (dy > 48 * dp && dx < dy * 0.6f) {
             swipeArmed = false;
             android.inputmethodservice.InputMethodService ims = GlassWindow.ims(root.getContext());
             if (ims != null) {
                 fx(root.getContext(), "camera.click_up", true);
+                L.d("swipe down: keyboard hidden");
                 ims.requestHideSelf(0);
             }
         }
@@ -294,8 +313,31 @@ public final class Haptics {
         return c != null && gboardVibrates && Prefs.b(c, Prefs.HAPTICS_ON);
     }
 
-    /** Gboard asked for a key haptic at least once: its "vibrate on keypress" is on. */
+    /**
+     * Gboard's "vibrate on keypress" as seen from what it does: it asks for a haptic on every key press
+     * while that is on. Set by each request; cleared after MISS_LIMIT key presses in a row that got
+     * none (it was switched off while the keyboard ran: before, our own effects carried on). Reading
+     * its preference would need its private key name, which differs between Gboard versions.
+     */
     private static boolean gboardVibrates;
+    private static boolean awaitingAsk;
+    private static int misses;
+    private static final int MISS_LIMIT = 3;
+
+    private static void gboardAsked() {
+        gboardVibrates = true;
+        awaitingAsk = false;
+        misses = 0;
+    }
+
+    /** A key went down: did the previous key press get its haptic request? */
+    private static void keyDown() {
+        if (awaitingAsk && ++misses >= MISS_LIMIT && gboardVibrates) {
+            gboardVibrates = false;
+            L.d("gboard key vibration looks off: own effects paused");
+        }
+        awaitingAsk = true;
+    }
 
     static boolean fx(Context c, String name) {
         return fx(c, name, false);
@@ -475,7 +517,7 @@ public final class Haptics {
                 default:
                     k = null;
             }
-            if (k != null && k != Kind.HANDLE) gboardVibrates = true;
+            if (k != null && k != Kind.HANDLE) gboardAsked();
             if (k != null && duplicate(k)) return true;
             boolean ok = k != null && playKind(c, k, 100);
             if (ok) {
@@ -512,6 +554,13 @@ public final class Haptics {
         return touchedAt;
     }
 
+    /** When a finger last went down on the keyboard. Never reset (touchedAt is, on hide / expiry). */
+    private static volatile long fingerOnKeyboardAt;
+
+    static long lastKeyboardTouchAt() {
+        return fingerOnKeyboardAt;
+    }
+
     /** Any finger still on the keyboard (long glide, held delete). */
     static boolean fingerDown() {
         return downKey.size() > 0;
@@ -529,7 +578,7 @@ public final class Haptics {
             if (!Prefs.b(v.getContext(), Prefs.HAPTICS_ON)) return false;
             int scale = Math.max(30, Math.min(100, strength <= 0 ? 70 : strength));
             Kind kk = classify(v);
-            gboardVibrates = true;
+            gboardAsked();
             if (duplicate(kk)) return true;
             boolean ok = playKind(v.getContext(), kk, scale);
             if (ok && !silenced(v.getContext(), kk)) lastDownAt = SystemClock.uptimeMillis();

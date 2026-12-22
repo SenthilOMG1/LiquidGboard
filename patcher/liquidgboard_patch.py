@@ -71,9 +71,12 @@ pny.write_text(s)
 
 print('[2] glass + touch hooks on InputView')
 iv = one('smali*/com/google/android/libraries/inputmethod/inputview/InputView.smali'); t = iv.read_text()
-mo = re.search(r'(\.method public final dispatchTouchEvent\(Landroid/view/MotionEvent;\)Z\n    \.locals \d+\n)', t)
+mo = re.search(r'(\.method public final dispatchTouchEvent\(Landroid/view/MotionEvent;\)Z\n    \.locals )(\d+)\n', t)
 if not mo: die('InputView.dispatchTouchEvent')
-t = t.replace(mo.group(1), mo.group(1) + f'\n    invoke-static {{p0, p1}}, {H}->touch(Landroid/view/View;Landroid/view/MotionEvent;)V\n', 1)
+# same hook as the installer: long-press editing may take the gesture, then Gboard doesn't see it
+t = (t[:mo.start()] + mo.group(1) + str(max(1, int(mo.group(2)))) + '\n'
+     + f'\n    invoke-static/range {{p0 .. p1}}, {H}->touchConsume(Landroid/view/View;Landroid/view/MotionEvent;)Z\n\n    move-result v0\n\n'
+     + '    if-eqz v0, :lkb_touch\n\n    const/4 v0, 0x1\n\n    return v0\n\n    :lkb_touch\n' + t[mo.end():])
 t += f'''
 .method protected onAttachedToWindow()V
     .locals 0
@@ -142,8 +145,11 @@ print('[5c] signature check: Gboard refuses to run when not signed by Google (ry
 ry = one('smali*/ryi.smali'); t = ry.read_text()
 hdr3 = '.method public static a(Landroid/content/Context;Ljava/lang/String;)Z\n    .locals 6\n'
 if hdr3 not in t: die('signature verifier ryi.a')
-if hdr3 + '\n    const/4 v0, 0x1\n\n    return v0' not in t:
-    ry.write_text(t.replace(hdr3, hdr3 + '\n    const/4 v0, 0x1\n\n    return v0\n', 1))
+# only this keyboard's own package is trusted; every other package keeps Gboard's real certificate check
+trusted = 'Lcom/liquidglass/kb/Flags;->trusted(Landroid/content/Context;Ljava/lang/String;)Z'
+if trusted not in t:
+    ry.write_text(t.replace(hdr3, hdr3 + f'\n    invoke-static/range {{p0 .. p1}}, {trusted}\n\n    move-result v0\n\n'
+                            '    if-eqz v0, :lkb_sig_real\n\n    const/4 v0, 0x1\n\n    return v0\n\n    :lkb_sig_real\n', 1))
 
 print('[6] package id', NEW)
 x = m.read_text()
@@ -187,19 +193,14 @@ x = re.sub(r'android:versionCode="\d+"', f'android:versionCode="{vc}"', x, count
     else x.replace('<manifest ', f'<manifest android:versionCode="{vc}" ', 1)
 m.write_text(x)
 
-print('[9] settings: LiquidGboard entry on top, Theme entry removed (glass replaces themes)')
+print('[9] settings: Mods entry on top, Theme entry removed (glass replaces themes)')
 sx = D / 'res/xml/settings.xml'; t = sx.read_text()
 # reuse the Theme entry's icon for ours (resource names differ: obfuscated in stock Gboard)
 _ti = re.search(r'<[^>]*ThemeListingFragment[^>]*>', t)
 _icon = re.search(r'android:icon="([^"]+)"', _ti.group(0)).group(1) if _ti and 'android:icon=' in _ti.group(0) else '@android:drawable/ic_menu_preferences'
 entry = ('''    <androidx.preference.PreferenceCategory>
-        <com.google.android.libraries.inputmethod.settings.widget.HeaderPreference android:icon="''' + _icon + '''" android:persistent="false" android:title="LiquidGboard" android:summary="Liquid glass, haptics and smart features" android:selectable="true" android:key="liquid_glass_entry">
+        <com.google.android.libraries.inputmethod.settings.widget.HeaderPreference android:icon="''' + _icon + '''" android:persistent="false" android:title="Mods" android:summary="LiquidGboard: glass, haptics, Rambler and more" android:selectable="true" android:key="liquid_glass_entry">
             <intent android:targetPackage="''' + NEW + '''" android:action="android.intent.action.MAIN" android:targetClass="com.liquidglass.kb.SettingsActivity" />
-        </com.google.android.libraries.inputmethod.settings.widget.HeaderPreference>
-        <com.google.android.libraries.inputmethod.settings.widget.HeaderPreference android:icon="''' + _icon + '''" android:persistent="false" android:title="Rambler &amp; AI" android:summary="Next-gen voice typing and AI Writing Tools" android:selectable="true" android:key="liquid_ai_entry">
-            <intent android:targetPackage="''' + NEW + '''" android:action="android.intent.action.MAIN" android:targetClass="com.liquidglass.kb.SettingsActivity">
-                <extra android:name="section" android:value="ai" />
-            </intent>
         </com.google.android.libraries.inputmethod.settings.widget.HeaderPreference>
     </androidx.preference.PreferenceCategory>
 ''')

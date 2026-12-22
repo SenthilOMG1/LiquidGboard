@@ -35,15 +35,13 @@ final class GlassGeometry {
         k.setTag(TAG_HINT, null);
     }
 
-    /** Point inside the rounded cap, at least {@code e} from its edge (corners included). */
-    private static boolean inRound(float x, float y, RectF cap, float rad, float e) {
-        float l = cap.left + e, t = cap.top + e, r = cap.right - e, b = cap.bottom - e;
-        if (x < l || x > r || y < t || y > b) return false;
-        float rr = Math.max(0f, rad - e);
-        float cx = x < l + rr ? l + rr : (x > r - rr ? r - rr : x);
-        float cy = y < t + rr ? t + rr : (y > b - rr ? b - rr : y);
-        float ddx = x - cx, ddy = y - cy;
-        return ddx * ddx + ddy * ddy <= rr * rr + 0.01f;
+    /**
+     * Diameter of a round toolbar button. The row's height decides, so every button in the row is the same
+     * size: the first and last keys are a little narrower than the others and used to get smaller circles.
+     * Only a key too narrow for that circle gets a smaller one (4 dp stay free between neighbours).
+     */
+    static float roundSize(float width, float height, float dp) {
+        return Math.max(0f, Math.min(height - 10 * dp, width - 4 * dp));
     }
 
     private static android.graphics.Bitmap inkBitmap;
@@ -139,16 +137,16 @@ final class GlassGeometry {
             for (View k : row) ROW_CY.put(k, band);
         }
         if (rowLogs < 12) {
-            // diagnostic: each row's keys (label, window top, height, label centre) and its level
+            // diagnostic: each row's keys (resource id, window top, height, label centre) and its level.
+            // Never the label text: a short row can hold a suggestion, i.e. a word the user typed.
             StringBuilder b = new StringBuilder();
             for (ArrayList<View> row : rows) {
                 b.append(" | n=").append(row.size());
                 if (row.size() > 7) { float[] bd = ROW_CY.get(row.get(0)); b.append(" lv=").append(bd != null ? Math.round(bd[0]) : -1); continue; }
                 for (View k : row) {
-                    TextView t = mainText(k);
                     float[] c = labelCentre(k);
                     float[] bd = ROW_CY.get(k);
-                    b.append(" [").append(t != null && t.getText() != null ? t.getText() : "-").append(" y=").append(Math.round(top.get(k))).append(" h=").append(k.getHeight())
+                    b.append(" [").append(Glass.idName(k)).append(" y=").append(Math.round(top.get(k))).append(" h=").append(k.getHeight())
                             .append(" cy=").append(c != null ? Math.round(top.get(k) + c[1]) : -1).append(" lv=").append(bd != null ? Math.round(bd[0]) : -1).append(']');
                 }
             }

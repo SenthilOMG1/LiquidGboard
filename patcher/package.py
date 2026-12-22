@@ -19,7 +19,12 @@ resmap = json.load(open(RESMAP))
 # rebuilt path -> (id, config)
 where = {path: (rid, cfg) for rid, cfgs in json.load(open(RESMAP_NEW)).items() for cfg, path in cfgs.items()}
 KEEP_REBUILT = {'settings', 'settings_legacy'}
-names = [i.filename for i in zin.infolist() if not i.filename.startswith('META-INF/') or i.filename.startswith('META-INF/services/')]
+# META-INF: only the old signature goes; bundled libraries' licences and notices stay
+SIGNATURE = re.compile(r'META-INF/([^/]+\.(RSA|DSA|EC|SF)|MANIFEST\.MF)$', re.I)
+names = [i.filename for i in zin.infolist() if not SIGNATURE.match(i.filename)]
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+NOTICES = {'assets/liquidgboard/NOTICE': os.path.join(ROOT, 'NOTICE')}
+NOTICES.update({f'assets/liquidgboard/licenses/{n}': os.path.join(ROOT, 'licenses', n) for n in sorted(os.listdir(os.path.join(ROOT, 'licenses')))})
 helper = f"classes{1 + sum(1 for x in names if x.startswith('classes') and x.endswith('.dex'))}.dex"
 reused = fixed = 0
 
@@ -36,10 +41,18 @@ def pick(x):
             return data
     return zin.read(x)
 
-entries = [(x, pick(x)) for x in names] + [(helper, open(DEX, 'rb').read())]
+def added(path):
+    with open(path, 'rb') as f: return f.read()
+
+def entries():
+    """One entry in memory at a time: a whole decompressed keyboard doesn't fit on a phone."""
+    for x in names: yield x, pick(x)
+    yield helper, added(DEX)
+    for x, path in NOTICES.items(): yield x, added(path)
+
 with open(OUT, 'wb') as fp:
     central = []
-    for name_s, data in entries:
+    for name_s, data in entries():
         name = name_s.encode()
         info = zin.NameToInfo.get(name_s)
         stored = name_s.endswith(('.so', '.arsc')) or (info is not None and info.compress_type == zipfile.ZIP_STORED)
@@ -61,4 +74,4 @@ with open(OUT, 'wb') as fp:
     end = fp.tell()
     fp.write(struct.pack('<IHHHHIIH', 0x06054b50, 0, 0, len(central), len(central), end - cd, cd, 0))
 assert zipfile.ZipFile(OUT).testzip() is None
-print(f'packaged {len(entries)} entries, helper as {helper}, original layouts reused {reused}, escaped labels fixed {fixed}')
+print(f'packaged {len(central)} entries, helper as {helper}, original layouts reused {reused}, escaped labels fixed {fixed}')

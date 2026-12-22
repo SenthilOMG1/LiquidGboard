@@ -37,8 +37,15 @@ final class UniversalSurface implements View.OnAttachStateChangeListener {
         if (decor.getTag(TAG_BLUR_LISTENER) != null) return;
         try {
             WindowManager wm = (WindowManager) decor.getContext().getSystemService(Context.WINDOW_SERVICE);
+            // Android calls this once right away with the current state: that first call changes nothing.
+            // A real change (battery saver, developer option) resets every blur, panel keys included, so
+            // each drawable picks its recipe for the new state instead of keeping its old one.
+            final Boolean[] last = {null};
             Consumer<Boolean> listener = enabled -> {
-                if (!HonorGlass.available()) GlassWindow.resetSurfaceBlur(decor, false);
+                Boolean before = last[0];
+                last[0] = enabled;
+                if (before == null || before.equals(enabled) || HonorGlass.available()) return;
+                GlassWindow.resetSurfaceBlur(decor, true);
             };
             wm.addCrossWindowBlurEnabledListener(decor.getContext().getMainExecutor(), listener);
             decor.setTag(TAG_BLUR_LISTENER, Boolean.TRUE);

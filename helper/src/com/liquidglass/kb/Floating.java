@@ -40,9 +40,7 @@ final class Floating {
             frame = baseOf(root, holder);
             if (box(root, frame, out)) {
                 float dp = root.getResources().getDisplayMetrics().density;
-                if (root.getPaddingBottom() > 0) imePadB = root.getPaddingBottom();
-                // the floating layer has no padding of its own: the nav inset is the InputView's
-                int padB = Math.max(root.getPaddingBottom(), imePadB);
+                int padB = navInset(root);
                 // docked (one-handed too): the base area is match_parent wide and sits on the bottom
                 boolean narrow = out.width() < root.getWidth() - 8 * dp;
                 boolean lifted = out.bottom < root.getHeight() - padB - 24 * dp;
@@ -59,6 +57,7 @@ final class Floating {
                     + " tag=" + frame.getTag() + " root=" + root.getClass().getSimpleName() + " " + root.getWidth() + "x" + root.getHeight());
             active = true;
             frameRef = new WeakReference<>(frame);
+            FloatShadow.clear(frame, root);
             rootRef = new WeakReference<>(root);
         } else if (active && (rootRef == null || rootRef.get() == root || !ownerShowing())) {
             // only the floating root (or a vanished one) ends it: the hidden InputView sees nothing either way
@@ -69,7 +68,23 @@ final class Floating {
         return floats;
     }
 
-    private static int imePadB;
+    /**
+     * The nav-bar inset under the keyboard, for this root's window now. The InputView carries it as
+     * bottom padding (0 is a real value: nav at the side, gestures off); the floating layer has no padding
+     * of its own and takes its window's InputView value. Was one process-wide value, kept from whichever
+     * window last had a positive one (a stale 60 px reclassified a lifted keyboard as docked).
+     */
+    private static int navInset(View root) {
+        View win = root.getRootView();
+        if (root.getTag(FloatHost.TAG_HOST) == null) {
+            windowPad.put(win, root.getPaddingBottom());
+            return root.getPaddingBottom();
+        }
+        Integer p = windowPad.get(win);
+        return p != null ? p : root.getPaddingBottom();
+    }
+
+    private static final java.util.WeakHashMap<View, Integer> windowPad = new java.util.WeakHashMap<>();
 
     private static void drop() {
         active = false;
@@ -117,6 +132,8 @@ final class Floating {
         return tagged != null ? tagged : narrow;
     }
 
+    private static final int[] boxA = new int[2], boxB = new int[2];
+
     /** {@code v}'s drawn box in {@code root}'s coordinates: layout, margins, translation and scale. */
     private static boolean box(View root, View v, Rect out) {
         if (v == null || v.getWidth() == 0 || v.getHeight() == 0) return false;
@@ -125,7 +142,7 @@ final class Floating {
             sx *= x.getScaleX();
             sy *= x.getScaleY();
         }
-        int[] a = new int[2], b = new int[2];
+        int[] a = boxA, b = boxB;               // UI thread only: no allocation in the per-frame guard
         v.getLocationInWindow(a);
         root.getLocationInWindow(b);
         int l = a[0] - b[0], t = a[1] - b[1];

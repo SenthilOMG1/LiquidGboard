@@ -13,7 +13,8 @@ set -euo pipefail
 
 IN="${1:?usage: ./build.sh <gboard.apkm | split folder | merged.apk> [patcher options]}"; shift || true
 ROOT="$(cd "$(dirname "$0")" && pwd)"
-WORK="$ROOT/work"; OUT="$ROOT/out"
+[ -e "$IN" ] || { echo "no such file or folder: $IN"; exit 1; }
+OUT="$ROOT/out"
 SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/android-sdk}}"
 BT="$(ls -d "$SDK"/build-tools/* 2>/dev/null | sort -V | tail -1 || true)"
 ANDROID_JAR="$SDK/platforms/android-36/android.jar"
@@ -26,7 +27,10 @@ read -r -a APKSIGNER <<<"$(tool "$BT/apksigner")"
 
 [ -n "$BT" ] || { echo "no Android build-tools under $SDK"; exit 1; }
 [ -f "$ANDROID_JAR" ] || { echo "missing $ANDROID_JAR (install platform 36)"; exit 1; }
-rm -rf "$WORK"; mkdir -p "$WORK" "$OUT"
+# a private folder per run: never touches your input, and two builds can't clash
+mkdir -p "$ROOT/work" "$OUT"
+WORK="$(mktemp -d "$ROOT/work/build.XXXXXX")"
+trap 'rc=$?; if [ $rc -eq 0 ]; then rm -rf "$WORK"; else echo "failed: logs kept in $WORK"; fi' EXIT
 
 echo "== 1/7 input"
 if [ -d "$IN" ] || [[ "$IN" == *.apkm || "$IN" == *.xapk || "$IN" == *.apks ]]; then
@@ -74,7 +78,7 @@ python3 "$ROOT/patcher/package.py" "$WORK/rebuilt.apk" "$APK" "$WORK/dex/classes
 
 echo "== 7/7 sign"
 KS="$ROOT/keystore/liquidgboard.jks"
-PASS=(); [ -n "${LIQUIDGBOARD_KS_PASS:-}" ] && PASS=(-storepass "$LIQUIDGBOARD_KS_PASS" -keypass "$LIQUIDGBOARD_KS_PASS")
+PASS=(); [ -n "${LIQUIDGBOARD_KS_PASS:-}" ] && PASS=(-storepass:env LIQUIDGBOARD_KS_PASS -keypass:env LIQUIDGBOARD_KS_PASS)   # by name: never on a command line
 SPASS=(); [ -n "${LIQUIDGBOARD_KS_PASS:-}" ] && SPASS=(--ks-pass "env:LIQUIDGBOARD_KS_PASS" --key-pass "env:LIQUIDGBOARD_KS_PASS")
 if [ ! -f "$KS" ]; then
   mkdir -p "$ROOT/keystore"

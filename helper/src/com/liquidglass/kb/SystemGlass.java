@@ -55,6 +55,6 @@ final class SystemGlass {
 
     static String describe(Context c) {
         SystemGlass s = readNow(c);
-        return "mode=" + s.mode + " material=" + s.material + " value=" + s.value;
+        return s.mode == 0 ? "off" : (s.frosted() ? "frosted glass, " : "liquid glass, ") + s.value + "%";
     }
 }

@@ -41,7 +41,7 @@ final class Focus {
             keyRef = k != null ? new java.lang.ref.WeakReference<>(k) : null;
         }
         if (on && (shade == null || !shade.isAttachedToWindow())) { on = false; shade = null; NavDim.off(0); }   // window torn down under us
-        if (on) return;
+        if (on) { shade.wake(); return; }      // the picker / our card changed: follow it from this frame
         try {
             View root = GlassBody.bodyRoot();
             Rect body;
@@ -69,7 +69,7 @@ final class Focus {
                 int[] n = new int[2];
                 nav.getLocationOnScreen(n);
                 int navTop = n[1] - o[1];
-                if (navTop > top && navTop < top + height) height = navTop - top;
+                if (navTop > top && navTop <= top + height + 1) height = Math.min(height, navTop - top);   // overlapping or just touching
                 else nav = null;                               // not under this keyboard: leave it
             } else nav = null;
             Shade s = new Shade(root.getContext(), (HonorGlass.available() ? 28 : 26) * dp, nav == null && Floating.active());   // the slab's own corners
@@ -100,8 +100,10 @@ final class Focus {
             if (!on || shade == null) return;
             View p = popupRef != null ? popupRef.get() : null;
             boolean alive = p != null && p.isShown() && p.getWindowVisibility() == View.VISIBLE;
-            if (alive || LongPressEdit.showing()) shade.postDelayed(this, 60);
-            else off();
+            if (alive || LongPressEdit.showing()) {
+                shade.recheck();                // settled shade: one redraw to see whether anything moved
+                shade.postDelayed(this, 60);
+            } else off();
         }
     };
 
@@ -169,10 +171,26 @@ final class Focus {
         private final android.graphics.Path hole = new android.graphics.Path();
         private final int[] at = new int[2];
 
+        // Redraw every frame only while the holes move (popup scaling in, the card appearing). Once they
+        // held still for SETTLE frames, the 60 ms WATCH tick re-checks instead (a held, unmoving finger
+        // drew 120 frames a second for nothing); any change, or Focus.on(), goes back to every frame.
+        private static final int SETTLE = 30;
+        private final float[] geom = new float[18], drawnGeom = new float[18];
+        private int geomN, still;
+
+        void wake() { still = 0; invalidate(); }
+        void recheck() { if (still >= SETTLE) invalidate(); }
+
+        private void note(float a, float b, float c, float d, float e) {
+            if (geomN + 5 > geom.length) return;
+            geom[geomN++] = a; geom[geomN++] = b; geom[geomN++] = c; geom[geomN++] = d; geom[geomN++] = e;
+        }
+
         @Override protected void onDraw(Canvas c) {
             // the popups are glass: they show what is behind them, so the keyboard right under
             // them stays undimmed (a hole in the shade), or the popup itself reads dim
             getLocationOnScreen(at);
+            geomN = 0;
             int saved = c.save();
             View pop = popupRef != null ? popupRef.get() : null;
             if (pop != null && pop.isShown()) {
@@ -213,10 +231,15 @@ final class Focus {
             outline.addRoundRect(r, corners, android.graphics.Path.Direction.CW);
             c.drawPath(outline, p);
             c.restoreToCount(saved);
-            if (on && isAttachedToWindow()) postInvalidateOnAnimation();       // popups appear / move under the finger
+            java.util.Arrays.fill(geom, geomN, geom.length, Float.NaN);       // fewer holes than last time = a change
+            boolean same = java.util.Arrays.equals(geom, drawnGeom);
+            System.arraycopy(geom, 0, drawnGeom, 0, geom.length);
+            still = same ? still + 1 : 0;
+            if (on && isAttachedToWindow() && still < SETTLE) postInvalidateOnAnimation();   // popups appear / move under the finger
         }
 
         private void cut(Canvas c, float l, float t, float rt, float b, float rr) {
+            note(l, t, rt, b, rr);
             hole.reset();
             cutout.set(l, t, rt, b);
             hole.addRoundRect(cutout, rr, rr, android.graphics.Path.Direction.CW);

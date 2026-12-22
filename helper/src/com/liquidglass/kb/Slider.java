@@ -45,6 +45,8 @@ final class Slider {
         this.circle = circle;
     }
 
+    private static final int TAG_SLIDER_WATCH = 0x6c6b0083;
+
     static void attach(ViewGroup track, Picker picker, float inset, boolean circle) {
         Object o = track.getTag(TAG_SLIDER);
         if (o instanceof Slider) {
@@ -53,12 +55,7 @@ final class Slider {
         }
         final Slider s = new Slider(track, picker, inset, circle);
         track.setTag(TAG_SLIDER, s);
-        track.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
-            @Override public boolean onPreDraw() {
-                try { s.check(); } catch (Throwable t) { L.e("slider check", t); }
-                return true;
-            }
-        });
+        FrameWatch.install(track, TAG_SLIDER_WATCH, "slider check", s::check);
         s.check();
     }
 
@@ -71,7 +68,7 @@ final class Slider {
     }
 
     private static final class UniversalCategories implements ViewTreeObserver.OnPreDrawListener,
-            ViewTreeObserver.OnWindowVisibilityChangeListener, View.OnAttachStateChangeListener {
+            View.OnAttachStateChangeListener {
         private final ViewGroup track;
         private final Rect visible = new Rect();
         private final Rect viewport = new Rect();
@@ -79,6 +76,7 @@ final class Slider {
         private final Point rootOffset = new Point();
         private final IdentityHashMap<View, StockIndicator> indicators = new IdentityHashMap<>();
         private ViewTreeObserver observer;
+        private Object visToken;
         private int pass;
         private PulseHalo halo;
 
@@ -87,21 +85,20 @@ final class Slider {
         }
 
         @Override public void onViewAttachedToWindow(View v) {
-            observer = v.getViewTreeObserver();
+            ViewTreeObserver now = v.getViewTreeObserver();
+            if (observer == now && now.isAlive()) return;          // already registered on this window
+            observer = now;
             observer.addOnPreDrawListener(this);
-            observer.addOnWindowVisibilityChangeListener(this);
-        }
-
-        @Override public void onWindowVisibilityChanged(int visibility) {
-            if (visibility != View.VISIBLE) clear();
+            visToken = WindowWatch.add(observer, v, vis -> { if (vis != View.VISIBLE) clear(); });
         }
 
         @Override public void onViewDetachedFromWindow(View v) {
             if (observer != null && observer.isAlive()) {
                 observer.removeOnPreDrawListener(this);
-                observer.removeOnWindowVisibilityChangeListener(this);
+                WindowWatch.remove(observer, visToken);
             }
             observer = null;
+            visToken = null;
             clear();
         }
 
@@ -193,7 +190,7 @@ final class Slider {
         View sel = picker.selected(track);
         if (sel == null) return;
         if (circle) {                                       // emoji categories: the chip itself glows
-            if (HonorGlass.available()) SelectGlow.select(sel); else universalChip(sel);
+            SelectGlow.select(sel);
         }
         float bw = sel.getWidth(), bh = sel.getHeight();
         float iw = circle ? Math.min(bw, bh) * (1f - inset) : bw * (1f - inset);
@@ -232,6 +229,12 @@ final class Slider {
     private long lastRenderNs;
 
     private void frame(long ns) {
+        // the track left its window, or glass went off: no more frames, nothing put back on it
+        if (!track.isAttachedToWindow() || !Prefs.b(track.getContext(), Prefs.GLASS_ON)) {
+            running = false;
+            vx = vw = 0;
+            return;
+        }
         {
             float dt = lastNs == 0 ? 1f / 120f : Math.min(0.05f, (ns - lastNs) / 1e9f);
             lastNs = ns;
@@ -271,7 +274,6 @@ final class Slider {
     }
 
     private GlassCaps.KeyDrawable lens;
-    private View lit;
 
     /**
      * Other phones: the same gliding, stretching lens, drawn: one white-tinted glass pill behind the
@@ -285,22 +287,9 @@ final class Slider {
         float dp = track.getResources().getDisplayMetrics().density;
         if (lens == null || lens.dark != dark || lens.dp != dp) {
             lens = GlassCaps.KeyDrawable.pill(track, dark, dp, r);
+            lens.lens = true;
             lens.accent = dark ? 0x30ffffff : 0x40ffffff;
         } else lens.setPill(r);
         if (track.getBackground() != lens) track.setBackground(lens);
-    }
-
-    /** Universal: the selected chip's own glass brightens a little (Honor's SelectGlow, drawn). */
-    private void universalChip(View sel) {
-        if (sel == lit) return;
-        if (lit != null && lit.getBackground() instanceof GlassCaps.KeyDrawable) {
-            ((GlassCaps.KeyDrawable) lit.getBackground()).accent = 0;
-            lit.getBackground().invalidateSelf();
-        }
-        lit = sel;
-        if (sel.getBackground() instanceof GlassCaps.KeyDrawable) {
-            ((GlassCaps.KeyDrawable) sel.getBackground()).accent = Glass.dark(sel.getContext()) ? 0x26ffffff : 0x33ffffff;
-            sel.getBackground().invalidateSelf();
-        }
     }
 }

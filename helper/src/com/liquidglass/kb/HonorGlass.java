@@ -47,13 +47,34 @@ final class HonorGlass {
             try {
                 Class.forName("com.hihonor.android.graphics.material.HnMaterialManager");
                 Class.forName("android.graphics.material.LiquidGlassMaterial");
+                linkProbe();
                 available = true;
             } catch (Throwable t) {
                 available = false;
+                if (t instanceof LinkageError || t instanceof NoSuchMethodException)
+                    L.d("honor glass API differs on this firmware (" + t.getClass().getSimpleName() + "): universal glass");
             }
             L.d("honor liquid glass available=" + available);
         }
         return available;
+    }
+
+    /**
+     * Everything apply() / applyShape() / window() link against, resolved once, before Honor is chosen.
+     * Two classes existing was the whole test: a firmware with the classes but another constructor or
+     * setter failed every material call for the rest of the process, while the keyboard kept choosing
+     * Honor and the universal renderer never ran. Throws if any piece is missing.
+     */
+    private static void linkProbe() throws Exception {
+        new HnLiquidGlassMaterial();
+        new HnMaterialOpt();
+        Class<?>[] params = {BlurParamEx.class, EdgeLightParamEx.class, EnvironmentLightParamEx.class,
+                GlassParamEx.class, ShapeParamEx.class, ShapeParamEx.Shape.class};
+        if (params.length == 0) throw new IllegalStateException();
+        HnMaterialManager.class.getMethod("setHnMaterial", View.class, HnMaterial.class, HnMaterialOpt.class);
+        ShapeParamEx.class.getConstructor(ShapeParamEx.Shape.class, android.graphics.Path.class);
+        ShapeParamEx.class.getConstructor(ShapeParamEx.Shape.class, float.class, RectF.class);
+        ShapeParamEx.class.getConstructor(ShapeParamEx.Shape.class, float.class);
     }
 
     enum Kind { BODY, PANEL, KEY, ACCENT, POPUP, PICKER, HIGHLIGHT, SELECT, CHOSEN, GLOW }
@@ -382,26 +403,6 @@ final class HonorGlass {
 
     /** Set around an apply() for glass that continues another piece: no edge light (no seam line). */
     static volatile boolean suppressEdge;
-
-    /**
-     * The BODY recipe's colour layers, for glass drawn by hand where the material can't go (the
-     * strip behind the nav buttons): {layer0, layer1, layer1 is LIGHTEN (1) or LUMINOSITY (0), mask}.
-     */
-    static int[] bodyLayers(Context c, boolean dark) {
-        float tint = Prefs.i(c, Prefs.TINT) / 100f;
-        if (Prefs.b(c, Prefs.FOLLOW_SYSTEM)) tint *= SystemGlass.read(c).tintFactor();
-        float tintScale = 1.15f;
-        int a0 = Math.min(235, (int) (153 * tint * tintScale)), a1 = Math.min(200, (int) (102 * tint * tintScale));
-        int mask = Math.min(0xd0, (int) ((dark ? 0x80 : 0x40) * tint));
-        int maskColor = mask << 24;
-        if (dark && Tint.lifted()) maskColor = 0x26ffffff;
-        if (dark) {
-            int smoke = 0x14161c, a0d = a0 * 3 / 4;
-            if (Tint.lifted()) { smoke = 0x3a3e4a; a0d = Math.min(235, a0 * 9 / 10); }
-            return new int[]{(a0d << 24) | smoke, (a1 << 24) | 0x4d4d4d, 0, maskColor};
-        }
-        return new int[]{(a0 << 24) | 0xffffff, (a1 << 24) | 0xfcfcfc, 1, maskColor};
-    }
 
     static boolean aiEdgeOn() {
         return aiEdgeColor != 0;

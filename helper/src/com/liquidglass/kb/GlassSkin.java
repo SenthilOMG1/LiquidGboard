@@ -44,7 +44,8 @@ final class GlassSkin {
             for (Class<?> k = k0; k != null && !k.getName().startsWith("android.") && !fx; k = k.getSuperclass())
                 for (java.lang.reflect.Field f : k.getDeclaredFields()) {
                     Class<?> t = f.getType();
-                    if (t == android.view.Choreographer.FrameCallback.class || t == android.graphics.RuntimeShader.class
+                    // RuntimeShader by name: the class only exists from Android 13, a class literal threw on 12
+                    if (t == android.view.Choreographer.FrameCallback.class || "android.graphics.RuntimeShader".equals(t.getName())
                             || android.animation.Animator.class.isAssignableFrom(t)) { fx = true; break; }
                 }
         } catch (Throwable ignored) {}
@@ -128,6 +129,14 @@ final class GlassSkin {
         }
     }
 
+    /**
+     * A clipboard thumbnail's card: Gboard wraps the picture in a CardView whose background clips it to
+     * rounded corners. Nothing may strip, recolour or descend into it. The one test every pass uses.
+     */
+    static boolean isCard(View v) {
+        return v.getClass().getName().endsWith("CardView");
+    }
+
     /** Remove Gboard's painted fills inside a key, keep its label/icon. */
     static void stripBackgrounds(View v) {
         Drawable bg = v.getBackground();
@@ -138,7 +147,8 @@ final class GlassSkin {
             for (int i = 0; i < g.getChildCount(); i++) {
                 View ch = g.getChildAt(i);
                 if (ch.getBackground() instanceof Probe) HonorGlass.clear(ch);          // stale inner glass: one body per key
-                if (ch.getBackground() != null && !ch.getClass().getName().endsWith("CardView")) ch.setBackground(null); // thumbnails clip to their card
+                if (isCard(ch)) continue;                                                 // thumbnails clip to their card
+                if (ch.getBackground() != null) ch.setBackground(null);
                 if (ch instanceof ViewGroup && !(ch instanceof TextView)) stripBackgrounds(ch);
             }
         }

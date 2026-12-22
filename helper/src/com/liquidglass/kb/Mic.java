@@ -35,7 +35,7 @@ final class Mic {
                     set(dictating(configs));
                 }
             }, main);
-            listening = dictating(am.getActiveRecordingConfigurations());
+            set(dictating(am.getActiveRecordingConfigurations()));   // same rule as every later change
         } catch (Throwable t) {
             L.e("mic watch", t);
         }
@@ -63,8 +63,31 @@ final class Mic {
         return speech;
     }
 
-    private static void set(boolean on) {
+    private static long stoppedAt;
+    private static boolean foreign;   // a speech session that started without the keyboard: not ours
+
+    /**
+     * Only the keyboard's own dictation counts. Android anonymises whose recording it is, but Gboard's
+     * dictation always starts from a tap on the keyboard (its mic key): a speech session that starts
+     * within START_MS of a keyboard touch is ours, and so is one restarting right after ours stopped
+     * (the recogniser pauses between phrases). Another app's assistant or voice note, started while
+     * the keyboard sat untouched, no longer lights the AI glow or plays the voice haptic.
+     */
+    private static final long START_MS = 3000, RESUME_MS = 2000;
+
+    private static void set(boolean speech) {
+        long now = android.os.SystemClock.uptimeMillis();
+        boolean on = speech;
+        if (speech && !listening) {
+            boolean touched = now - Haptics.lastKeyboardTouchAt() < START_MS;
+            boolean resumed = stoppedAt != 0 && now - stoppedAt < RESUME_MS;
+            on = touched || resumed;
+            if (!on && !foreign) L.d("speech session not started from the keyboard: ignored");
+            foreign = !on;
+        }
+        if (!speech) foreign = false;
         if (on == listening) return;
+        if (!on) stoppedAt = now;
         listening = on;
         L.d("mic " + (on ? "listening" : "stopped"));
         Runnable r = onChange;

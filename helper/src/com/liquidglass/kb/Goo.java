@@ -77,6 +77,21 @@ final class Goo {
         return g == null ? 0f : Math.max(0f, Math.min(1.2f, g.press.value));
     }
 
+    /**
+     * Finger position (key coordinates) and press amount of a key's spring, for the universal
+     * glass's finger light. False while the key is idle (nothing to draw).
+     */
+    static boolean finger(View key, float[] out) {
+        Goo g = peek(key);
+        if (g == null) return false;
+        float p = Math.max(0f, Math.min(1.2f, g.press.value));
+        if (p < 0.03f) return false;
+        out[0] = g.lx;
+        out[1] = g.ly;
+        out[2] = p;
+        return true;
+    }
+
     /** The finger-tracked spring has driven this key at some point: it owns its scale + press glass. */
     static boolean owns(View key) {
         return peek(key) != null;
@@ -172,6 +187,13 @@ final class Goo {
     // ------------------------------------------------------------------ physics
 
     static void cancel(View root) {
+        for (int i = resting.size() - 1; i >= 0; i--) {   // held keys parked out of the frame loop
+            Goo goo = resting.get(i);
+            if (goo.root != root) continue;
+            resting.remove(i);
+            WATCH.removeCallbacks(goo.watchdog);
+            try { goo.reset(); } catch (Throwable t) { L.e("goo cancel", t); }
+        }
         for (int i = active.size() - 1; i >= 0; i--) {
             Goo goo = active.get(i);
             if (goo.root != root) continue;
@@ -182,6 +204,7 @@ final class Goo {
             Choreographer.getInstance().removeFrameCallback(FRAME);
             ticking = false;
         }
+        reclipIfIdle();
     }
 
     private void reset() {
@@ -213,6 +236,8 @@ final class Goo {
     }
 
     private void start() {
+        WATCH.removeCallbacks(watchdog);   // in the frame loop again: it runs the lost-input check itself
+        resting.remove(this);
         Perf.hold(900);
         if (!active.contains(this)) active.add(this);
         if (!ticking) {
@@ -253,6 +278,7 @@ final class Goo {
             }
             if (active.isEmpty()) {
                 ticking = false;
+                reclipIfIdle();
             } else {
                 Choreographer.getInstance().postFrameCallback(this);
             }
@@ -292,6 +318,15 @@ final class Goo {
                 bridgeShown = false; connected = false; partner = null; bridge.target = 0f; bridge.reset();
             }
         }
+        if (down && resting()) {
+            // held still (delete held down, a finger parked on a key): nothing moves, so no frames and no
+            // redraws until the finger moves or lifts (move()/up() call start()). Only the lost-input
+            // watchdog keeps running, once a second
+            WATCH.removeCallbacks(watchdog);
+            WATCH.postDelayed(watchdog, 1000);
+            if (!resting.contains(this)) resting.add(this);
+            return false;
+        }
         boolean settled = !down && press.settled() && ox.settled() && oy.settled() && !bridgeShown && bridge.value < 0.02f;
         if (settled) {
             press.reset(); ox.reset(); oy.reset();
@@ -305,6 +340,36 @@ final class Goo {
             return false;
         }
         return true;
+    }
+
+    /**
+     * A held key that has nothing left to animate. Not while any part of a merge is in play (the
+     * partner's own spring moves the gap, detents follow it), and not in the first 300 ms (the drag
+     * test waits 90 ms after down, and the press pop is still ringing).
+     */
+    private boolean resting() {
+        return press.settled() && ox.settled() && oy.settled() && bridge.settled()
+                && !connected && partner == null && !bridgeShown && bridge.value < 0.02f
+                && android.os.SystemClock.uptimeMillis() - downAt > 300;
+    }
+
+    /** Held keys resting out of the frame loop (they come back through start()). */
+    private static final ArrayList<Goo> resting = new ArrayList<>();
+
+    private static final android.os.Handler WATCH = new android.os.Handler(android.os.Looper.getMainLooper());
+
+    /** The frame loop's lost-UP check, for a key resting out of the loop. Not tied to the key's window. */
+    private final Runnable watchdog = this::watch;
+
+    private void watch() {
+        if (!down || active.contains(this)) { resting.remove(this); return; }
+        long now = android.os.SystemClock.uptimeMillis();
+        if (now - lastTouchAt > 6000 && (!Haptics.isHeld(key) || now - downAt > 60000)) {
+            Haptics.expire(key);
+            up(key);                            // starts the release spring through the frame loop
+            return;
+        }
+        WATCH.postDelayed(watchdog, 1000);
     }
 
     // ------------------------------------------------------------------ liquid bridge
@@ -473,6 +538,28 @@ final class Goo {
         float k = (rest * 3f + 4 * dp) * Math.max(0f, Math.min(1.15f, bridge.value));
         lastN = n; lastK = k; lastRb = rb;
         boolean hor = bdirX != 0;
+        // a held, merged pair stops changing once its springs settle: same inputs (to a quarter pixel),
+        // same outline. The scan below allocates and walks the whole field: up to 60 times a second
+        if (outlineValid && hor == oHor && near(cap, oCap) && near(n, oN) && Math.abs(k - oK) < 0.25f
+                && Math.abs(ra - oRa) < 0.25f && Math.abs(rb - oRb) < 0.25f) return oPath;
+        oCap.set(cap); oN.set(n); oK = k; oRa = ra; oRb = rb; oHor = hor;
+        oPath = scanOutline(hor, cap, ra, n, rb, k, dp);
+        outlineValid = true;
+        return oPath;
+    }
+
+    private final RectF oCap = new RectF(), oN = new RectF();
+    private float oK, oRa, oRb;
+    private boolean oHor, outlineValid;
+    private android.graphics.Path oPath;   // treated as immutable once returned (Honor may hold it)
+
+    private static boolean near(RectF a, RectF b) {
+        return Math.abs(a.left - b.left) < 0.25f && Math.abs(a.top - b.top) < 0.25f
+                && Math.abs(a.right - b.right) < 0.25f && Math.abs(a.bottom - b.bottom) < 0.25f;
+    }
+
+    /** The fused body's outline from the distance field, or null once the neck has pinched off. */
+    private android.graphics.Path scanOutline(boolean hor, RectF cap, float ra, RectF n, float rb, float k, float dp) {
         RectF box = new RectF(cap);
         box.union(n);
         box.inset(-k * 0.5f, -k * 0.5f);
@@ -691,7 +778,9 @@ final class Goo {
         }
 
         boolean settled() {
-            return Math.abs(target - value) < 0.002f && Math.abs(velocity) < 0.02f;
+            // what is left moves the key by under a fifth of a pixel: nobody sees it, but every frame of that
+            // tail redrew the glass at full refresh rate after each key press
+            return Math.abs(target - value) < 0.02f && Math.abs(velocity) < 0.4f;
         }
 
         void reset() {
@@ -722,13 +811,31 @@ final class Goo {
     }
 
     /** Let a stretched key draw over its row neighbours instead of being clipped by its parents. */
+    /** Containers we unclipped, with their own flags: {clipChildren, clipToPadding}. */
+    private static final WeakHashMap<ViewGroup, boolean[]> unclipped = new WeakHashMap<>();
+
+    /** A pressed key swells / leans past its row: the rows between it and the root stop clipping while it does. */
     static void unclip(View key, View root) {
         ViewParent p = key.getParent();
         while (p instanceof ViewGroup && p != root) {
             ViewGroup g = (ViewGroup) p;
+            if ((g.getClipChildren() || g.getClipToPadding()) && !unclipped.containsKey(g))
+                unclipped.put(g, new boolean[]{g.getClipChildren(), g.getClipToPadding()});
             if (g.getClipChildren()) g.setClipChildren(false);
             if (g.getClipToPadding()) g.setClipToPadding(false);
             p = g.getParent();
         }
+    }
+
+    /** Every spring has settled and no key is held: the containers clip as Gboard set them again. */
+    private static void reclipIfIdle() {
+        if (!active.isEmpty() || !resting.isEmpty() || unclipped.isEmpty()) return;
+        for (java.util.Map.Entry<ViewGroup, boolean[]> e : unclipped.entrySet()) {
+            ViewGroup g = e.getKey();
+            if (g == null) continue;
+            if (e.getValue()[0]) g.setClipChildren(true);
+            if (e.getValue()[1]) g.setClipToPadding(true);
+        }
+        unclipped.clear();
     }
 }

@@ -101,7 +101,8 @@ phone's own key click), so the same build works everywhere.
 - **Voice typing / Rambler:** Gboard's own voice typing, which can use Google's servers like stock Gboard does.
 - **AI Writing Tools:** on-device (AICore) by default; if you switch the AI engine to Google's cloud, the selected
   text is sent to Google.
-- **Installer:** one daily check of GitHub's public release list for updates. Nothing about you is sent.
+- **Installer:** one daily check of GitHub's public release list for updates, and the new installer's download from
+  GitHub when you tap the update button. Nothing about you is sent.
 
 ### More than one language?
 Add your languages in **LiquidGboard's** Gboard settings (Languages): it has its own language list, separate from
@@ -205,13 +206,14 @@ The installer patches your own copy on your phone instead.
 
 **Will it work on Gboard updates?** Yes with the installer: it finds Gboard's internals by fingerprint
 (stable strings and method shapes), not by their obfuscated names, so a new Gboard is patched the same way.
-Tested on 18.4.1 and 18.6.3. Just open the installer again after Gboard updates.
+Tested on 18.4.1, 18.6.3 and 18.8.4 (patching only on 18.8.4). Just open the installer again after Gboard updates.
 
 **My learned words?** LiquidGboard is a separate app with its own dictionary. Gboard's personal
 dictionary export / import works.
 
 **Is it safe?** The keyboard gets no new permissions; the patches only change look, feel and flags. The installer's
-only network use is the daily update check against GitHub's public release list. Rambler's voice module is only
+network use is a daily check of GitHub's public release list and, only when you tap the update button, the download of
+the new installer from GitHub's release file host. Neither sends anything about your phone. Rambler's voice module is only
 accepted from a file signed by Google, the same certificate as your installed Gboard. Read the patcher and helper:
 it is all here.
 

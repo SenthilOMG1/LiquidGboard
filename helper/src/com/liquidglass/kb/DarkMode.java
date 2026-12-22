@@ -17,6 +17,8 @@ public final class DarkMode {
 
     /** Keyboard service starting. */
     public static void force(Context c) {
+        ExitNote.log(c);
+        Flags.init(c);                         // the keyboard service's onCreate: the earliest hook we have
         try {
             appNight(c);
             if (!on(c)) return;
@@ -56,12 +58,25 @@ public final class DarkMode {
             if (um == null) return;
             int want = on(c) ? android.app.UiModeManager.MODE_NIGHT_YES : android.app.UiModeManager.MODE_NIGHT_AUTO;
             if (lastApp == want) return;
-            lastApp = want;
-            um.setApplicationNightMode(want);
+            if (want != failedWant) { failedWant = -1; fails = 0; }
+            long now = android.os.SystemClock.uptimeMillis();
+            // a refused change is retried on later config changes, spaced out, and given up after 3
+            if (fails >= 3 || (fails > 0 && now - failedAt < 5000)) return;
+            try {
+                um.setApplicationNightMode(want);
+                lastApp = want;                       // only once the system took it
+                fails = 0;
+            } catch (Throwable t) {
+                failedWant = want; failedAt = now; fails++;
+                L.d("app night mode refused (" + t.getClass().getSimpleName() + "), try " + fails + "/3");
+            }
         } catch (Throwable t) {
             L.e("app night mode", t);
         }
     }
+
+    private static int failedWant = -1, fails;
+    private static long failedAt;
 
     private static int lastApp = -1;
 

@@ -1,11 +1,8 @@
 package com.liquidgboard.installer;
 
 import android.app.Activity;
-import android.app.PendingIntent;
-import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
-import android.content.IntentFilter;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageInstaller;
@@ -49,23 +46,21 @@ import java.util.zip.ZipFile;
 public final class MainActivity extends Activity {
     static final String TARGET_PACKAGE = "com.liquidgboard.keyboard";
     /** Version of the keyboard features this installer builds (helper code). Bump with every release. */
-    static final String KEYBOARD_VERSION = "1.03";
+    static final String KEYBOARD_VERSION = "1.04";
     private LinearLayout updateCard;
     private TextView updateText;
-    private static final String ACTION_INSTALL = "com.liquidgboard.installer.INSTALL_STATUS";
     private static final int PICK_RAMBLER = 41;
 
-    private final Handler main = new Handler(Looper.getMainLooper());
+    private static final Handler main = new Handler(Looper.getMainLooper());
     private float dp;
     private TextView gboardStatus, ramblerStatus, log;
     private Button installButton, unknownSources, enableKb, switchKb, star;
     private android.widget.Switch analytics;
     private LinearLayout ramblerSteps;
     private PackageInfo gboard;
-    private boolean ramblerInGboard;
+    private VoiceModule voice;
     // survive activity recreation (split screen, font change): one build at a time per process
     private static volatile boolean busy;
-    private static volatile int sessionId = -1;
 
     // ------------------------------------------------------------------ UI
 
@@ -159,9 +154,8 @@ public final class MainActivity extends Activity {
         sv.addView(col);
         setContentView(sv);
 
-        IntentFilter f = new IntentFilter(ACTION_INSTALL);
-        if (Build.VERSION.SDK_INT >= 33) registerReceiver(installStatus, f, Context.RECEIVER_NOT_EXPORTED);
-        else registerReceiver(installStatus, f);
+        live = new java.lang.ref.WeakReference<>(this);
+        if (busy || LOG.length() > 0) log.setText(LOG);   // a build started by an earlier screen: carry on showing it
     }
 
     private void checkUpdates() {
@@ -184,23 +178,58 @@ public final class MainActivity extends Activity {
         }, "lgb-update-check").start();
     }
 
-    @Override protected void onDestroy() {
-        super.onDestroy();
-        // a build / install still running: keep listening so its result is recorded (and busy cleared)
-        if (!busy) try { unregisterReceiver(installStatus); } catch (Throwable ignored) {}
+    // ---- the screen currently showing, for a build or install result that outlives the one that started it
+
+    private static java.lang.ref.WeakReference<MainActivity> live = new java.lang.ref.WeakReference<>(null);
+    private static final StringBuilder LOG = new StringBuilder();   // main thread only
+    private boolean resumed;
+
+    static MainActivity live() {
+        MainActivity a = live.get();
+        return a == null || a.isDestroyed() ? null : a;
     }
 
-    /** The system's install confirmation, held when it arrived while we were in the background. */
-    private static Intent pendingConfirm;
-    private boolean resumed;
+    /** One line in the log, on whichever screen is open now. */
+    static void report(String s) {
+        main.post(() -> {
+            LOG.append(s).append('\n');
+            MainActivity a = live();
+            if (a != null) a.log.append(s + "\n");
+        });
+    }
+
+    /** The build or install is over, however it ended. */
+    static void finished(Context c, String s) {
+        final Context app = c.getApplicationContext();
+        report(s);
+        main.post(() -> {
+            busy = false;
+            deleteAll(new File(app.getCacheDir(), "build"));
+            MainActivity a = live();
+            if (a == null) return;
+            a.installButton.setText("Install LiquidGboard");
+            a.refresh();
+        });
+    }
+
+    /** Android's install confirmation, if this screen may open it now. */
+    boolean confirm(Intent i) {
+        if (!resumed) return false;
+        try {
+            startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
 
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
-        if (pendingConfirm != null) {
-            Intent c = pendingConfirm;
-            pendingConfirm = null;
-            try { startActivity(c); } catch (Throwable t) { line("Couldn't open the install prompt: " + t); }
+        Intent c = InstallResult.resume(this, busy);
+        if (c != null && !confirm(c)) {
+            InstallResult.abandon(this);
+            finished(this, "Couldn't open Android's install prompt. Tap Install to try again.");
         }
         refresh();
     }
@@ -210,17 +239,11 @@ public final class MainActivity extends Activity {
         super.onPause();
     }
 
-    /** Only the system package installer may be launched from an install-status broadcast. */
-    private boolean systemComponent(Intent i) {
-        try {
-            android.content.pm.ResolveInfo ri = getPackageManager().resolveActivity(i, 0);
-            // package visibility can hide the system installer from us: then trust the session check
-            // (the status came for our own session id) rather than silently dropping the prompt
-            if (ri == null || ri.activityInfo == null) return true;
-            return (ri.activityInfo.applicationInfo.flags & ApplicationInfo.FLAG_SYSTEM) != 0;
-        } catch (Throwable t) {
-            return false;
-        }
+    /** Older than any version the engine was built against: worth an update before a report. */
+    private boolean oldGboard() {
+        if (gboard == null || gboard.versionName == null) return false;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("^(\\d+)\\.").matcher(gboard.versionName);
+        return m.find() && Integer.parseInt(m.group(1)) < 17;
     }
 
     private static String why(Throwable t) {
@@ -292,14 +315,6 @@ public final class MainActivity extends Activity {
 
     // ------------------------------------------------------------------ state
 
-    private String abi() {
-        return Build.SUPPORTED_ABIS.length > 0 ? Build.SUPPORTED_ABIS[0] : "arm64-v8a";
-    }
-
-    private File ramblerLib() {
-        return new File(getFilesDir(), Patcher.DICTATION_LIB);
-    }
-
     private void refresh() {
         PackageManager pm = getPackageManager();
         try {
@@ -309,16 +324,19 @@ public final class MainActivity extends Activity {
         }
         if (gboard == null) {
             gboardStatus.setText("Gboard is not installed. Install Gboard from the Play Store first, then come back.");
+        } else if (oldGboard()) {
+            gboardStatus.setText("Gboard " + gboard.versionName.replaceAll("-release.*", "") + " is an old version, and patching it will probably fail. "
+                    + "Update Gboard in the Play Store first (tested on 18.4 and newer), then come back.");
         } else {
             gboardStatus.setText("✓  Gboard " + gboard.versionName.replace("-release", "") + " found\n"
                     + "LiquidGboard finds Gboard's internals by fingerprint, so most Gboard versions work (tested on 18.4 and 18.6). "
                     + "If Google ever changes too much, the installer will tell you what it couldn't find.");
         }
-        ramblerInGboard = gboard != null && gboardHasDictation(gboard.applicationInfo);
+        voice = VoiceModule.of(gboard);
         ramblerSteps.removeAllViews();
-        if (ramblerInGboard) {
+        if (voice.inGboard) {
             ramblerStatus.setText("✓  Rambler is ready: your Gboard already has its voice module.");
-        } else if (ramblerLib().exists()) {
+        } else if (voice.imported(this).exists()) {
             ramblerStatus.setText("✓  Rambler is ready (voice module added from your download).");
             Button again = button("Use a different file", v -> pickRamblerFile());
             ramblerSteps.addView(again);
@@ -329,7 +347,7 @@ public final class MainActivity extends Activity {
                     + "in about a minute. Skip this if you don't use voice typing.");
             step("1", "Tap “Open APKMirror” below. It searches for your exact Gboard version (" + v + ").");
             step("2", "Open the result that matches that version number.");
-            step("3", "Scroll to “Download”, pick the variant marked BUNDLE for " + abi() + ", then tap “Download APK Bundle”.");
+            step("3", "Scroll to “Download”, pick the variant marked BUNDLE for " + voice.abi + ", then tap “Download APK Bundle”.");
             step("4", "Wait for the .apkm file to finish downloading (about 130 MB).");
             step("5", "Come back here and tap “Choose downloaded file”. The picker opens in Downloads: tap the Gboard .apkm.");
             step("6", "After installing, open LiquidGboard's keyboard settings → Voice typing → Dictation type → Rambler.");
@@ -367,17 +385,6 @@ public final class MainActivity extends Activity {
         star.setVisibility(installed && enabled ? View.VISIBLE : View.GONE);      // only once they've got it working
     }
 
-    private static boolean gboardHasDictation(ApplicationInfo ai) {
-        if (ai.splitSourceDirs != null) {
-            for (String s : ai.splitSourceDirs) if (s.contains("dictation")) return true;
-        }
-        try (ZipFile z = new ZipFile(ai.sourceDir)) {
-            return z.getEntry("lib/" + (Build.SUPPORTED_ABIS.length > 0 ? Build.SUPPORTED_ABIS[0] : "arm64-v8a") + "/" + Patcher.DICTATION_LIB) != null;
-        } catch (Throwable t) {
-            return false;
-        }
-    }
-
     // ------------------------------------------------------------------ Rambler file
 
     private void openApkMirror() {
@@ -399,30 +406,35 @@ public final class MainActivity extends Activity {
         super.onActivityResult(req, res, data);
         if (req != PICK_RAMBLER || res != RESULT_OK || data == null || data.getData() == null) return;
         final Uri uri = data.getData();
+        final VoiceModule target = VoiceModule.of(gboard);
         ramblerStatus.setText("Reading the file…");
         new Thread(() -> {
             String msg;
-            File tmp = new File(getCacheDir(), "rambler-source");
+            File tmp = null;
+            synchronized (RAMBLER_IMPORT) {   // one import at a time, start to saved library
             try {
+                tmp = File.createTempFile("rambler-source", null, getCacheDir());   // this import's own file
                 try (InputStream in = getContentResolver().openInputStream(uri); OutputStream out = new FileOutputStream(tmp)) {
                     copyCapped(in, out, 1500L << 20);   // an APK bundle is ~130-300 MB; refuse anything absurd
                 }
-                String bad = Origin.check(this, tmp, abi());
-                byte[] so = bad == null ? Origin.takeLib() : null;   // exactly the library whose APK was verified
+                Origin.Result checked = Origin.check(this, tmp, target.abi);
+                String bad = checked.error;
+                byte[] so = checked.lib;                 // exactly the library whose APK was verified
                 if (bad != null) {
                     msg = bad;
                 } else if (so == null) {
-                    msg = "That file doesn't contain Gboard's voice module for " + abi() + ". Pick the Gboard APK BUNDLE (.apkm) for " + abi() + ".";
+                    msg = "That file doesn't contain Gboard's voice module for " + target.abi + ". Pick the Gboard APK BUNDLE (.apkm) for " + target.abi + ".";
                 } else {
-                    File part = new File(ramblerLib().getPath() + ".part");   // never leave a truncated library behind
+                    File part = new File(target.imported(this).getPath() + ".part");   // never leave a truncated library behind
                     try (OutputStream o = new FileOutputStream(part)) { o.write(so); }
-                    if (!part.renameTo(ramblerLib())) throw new java.io.IOException("couldn't save the voice module");
+                    if (!part.renameTo(target.imported(this))) throw new java.io.IOException("couldn't save the voice module");
                     msg = null;
                 }
             } catch (Throwable t) {
                 msg = "Couldn't read that file: " + why(t);
             } finally {
-                tmp.delete();
+                if (tmp != null) tmp.delete();
+            }
             }
             final String m = msg;
             main.post(() -> {
@@ -431,6 +443,8 @@ public final class MainActivity extends Activity {
             });
         }).start();
     }
+
+    private static final Object RAMBLER_IMPORT = new Object();
 
     private static void copyFile(File from, File to) throws java.io.IOException {
         try (InputStream in = new FileInputStream(from); OutputStream out = new FileOutputStream(to)) { copy(in, out); }
@@ -455,15 +469,15 @@ public final class MainActivity extends Activity {
 
     // ------------------------------------------------------------------ install
 
-    private void line(String s) {
-        main.post(() -> log.append(s + "\n"));
+    private static void line(String s) {
+        report(s);
     }
 
-    private static String builtFrom;   // Gboard version the running build read
-
     private void startInstall() {
-        builtFrom = gboard != null ? gboard.versionName : null;
         if (busy || gboard == null) return;
+        InstallResult.abandon(this);       // an earlier attempt still waiting for its confirmation
+        LOG.setLength(0);
+        log.setText("");
         android.app.ActivityManager am = (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
         if (am != null && am.getLargeMemoryClass() < 384) {
             line("Heads-up: this phone gives apps " + am.getLargeMemoryClass() + " MB; the build needs about 400 MB and may fail.");
@@ -471,7 +485,8 @@ public final class MainActivity extends Activity {
         busy = true;
         installButton.setEnabled(false);
         installButton.setText("Working…");
-        log.setText("");
+        final PackageInfo source = gboard;
+        final VoiceModule module = VoiceModule.of(gboard);
         final ApplicationInfo ai = gboard.applicationInfo;
         final boolean analyticsOff = analytics.isChecked();
         new Thread(() -> {
@@ -480,14 +495,14 @@ public final class MainActivity extends Activity {
                 deleteAll(work);
                 work.mkdirs();
                 long t0 = System.currentTimeMillis();
-                line("Reading Gboard " + gboard.versionName.replace("-release", "") + "…");
+                line("Reading Gboard " + source.versionName.replace("-release", "") + "…");
                 byte[] helper;
                 try (InputStream in = getAssets().open("helper.dex")) {
                     java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
                     copy(in, bo);
                     helper = bo.toByteArray();
                 }
-                Patcher p = new Patcher(TARGET_PACKAGE, this::line).setAnalyticsOff(analyticsOff);
+                Patcher p = new Patcher(TARGET_PACKAGE, MainActivity::line).setAnalyticsOff(analyticsOff).setInstalledVersion(installedVersion());
                 try { p.setIcon(asset("icon/kb_bg.png"), asset("icon/fg.png"), asset("icon/mono.png")); }
                 catch (Exception e) { line("(keeping Gboard's icon: " + e.getMessage() + ")"); }
                 // 1. code, straight from Gboard's base APK, one code file at a time (memory)
@@ -505,9 +520,9 @@ public final class MainActivity extends Activity {
                 System.gc();
                 line("Merged " + (1 + (ai.splitSourceDirs != null ? ai.splitSourceDirs.length : 0)) + " parts");
                 p.patchApp(m, code);
-                String abi = abi();
+                String abi = module.abi;
                 if (Patcher.hasDictation(m, abi)) line("Rambler: voice module found in your Gboard");
-                else if (ramblerLib().exists()) p.addDictation(m, abi, readAll(ramblerLib()));
+                else if (module.imported(this).exists()) p.addDictation(m, abi, readAll(module.imported(this)));
                 else line("Rambler: skipped (no voice module, see step 2)");
 
                 line("Writing the app…");
@@ -519,77 +534,37 @@ public final class MainActivity extends Activity {
                 Signer.sign(aligned, signed);
                 aligned.delete();
                 line("Built in " + (System.currentTimeMillis() - t0) / 1000 + " s, " + signed.length() / 1048576 + " MB. Installing…");
-                install(signed);
+                install(signed, source.versionName);
             } catch (Throwable t) {
                 line("\n✗ " + (t instanceof OutOfMemoryError ? "this phone ran out of memory for the build" : why(t)));
-                line("Nothing was installed. If this keeps happening, report it on GitHub with this log.");
-                if (sessionId >= 0) { try { getPackageManager().getPackageInstaller().abandonSession(sessionId); } catch (Throwable ignored) {} }
-                deleteAll(new File(getCacheDir(), "build"));
-                main.post(this::done);
+                line(oldGboard() ? "Nothing was installed. Your Gboard is an old version: update it in the Play Store and try again."
+                        : "Nothing was installed. If this keeps happening, report it on GitHub with this log.");
+                InstallResult.abandon(this);
+                finished(this, "");
             }
         }).start();
     }
 
-    private void install(File apk) throws Exception {
+    /** Version code of the LiquidGboard on this phone, 0 when there is none. */
+    private long installedVersion() {
+        try { return getPackageManager().getPackageInfo(TARGET_PACKAGE, 0).getLongVersionCode(); }
+        catch (PackageManager.NameNotFoundException e) { return 0; }
+    }
+
+    private void install(File apk, String gboardVersion) throws Exception {
         PackageInstaller pi = getPackageManager().getPackageInstaller();
         PackageInstaller.SessionParams sp = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
         sp.setAppPackageName(TARGET_PACKAGE);
         sp.setSize(apk.length());
         int id = pi.createSession(sp);
-        sessionId = id;
+        InstallResult.begin(this, id, gboardVersion, KEYBOARD_VERSION);
         try (PackageInstaller.Session s = pi.openSession(id)) {
             try (InputStream in = new FileInputStream(apk); OutputStream out = s.openWrite("base.apk", 0, apk.length())) {
                 copy(in, out);
                 s.fsync(out);
             }
-            Intent cb = new Intent(ACTION_INSTALL).setPackage(getPackageName());
-            PendingIntent pend = PendingIntent.getBroadcast(this, id, cb, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE);
-            s.commit(pend.getIntentSender());
+            s.commit(InstallResult.callback(this, id).getIntentSender());
         }
-    }
-
-    private final BroadcastReceiver installStatus = new BroadcastReceiver() {
-        @Override public void onReceive(Context c, Intent i) {
-            // only our own session's results (Android 12 can't make this receiver private)
-            if (sessionId < 0 || i.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -2) != sessionId) return;
-            int status = i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
-            if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
-                Intent confirm = i.getParcelableExtra(Intent.EXTRA_INTENT);
-                if (confirm != null && systemComponent(confirm)) {
-                    confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                    if (resumed) startActivity(confirm);
-                    else {
-                        // background activity starts are blocked: show it when the user comes back
-                        if (!isDestroyed()) pendingConfirm = confirm;   // a closed screen's receiver: the live one handles it
-                        line("Almost done: come back to the installer to confirm the install.");
-                    }
-                }
-                return;
-            }
-            if (status == PackageInstaller.STATUS_SUCCESS) {
-                line("\n✓ LiquidGboard installed.");
-                getSharedPreferences("built", MODE_PRIVATE).edit()
-                        .putString("keyboard", KEYBOARD_VERSION)
-                        .putString("gboard", builtFrom != null ? builtFrom : (gboard != null ? gboard.versionName : ""))
-                        .apply();
-                line("Next: turn it on in keyboard settings, then switch to it (buttons below).");
-                line("If you like it, a ⭐ on GitHub helps other people find it.");
-            } else {
-                String msg = i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
-                line("\n✗ Install failed: " + (msg != null ? msg : "status " + status));
-                if (msg != null && (msg.contains("signatures") || msg.contains("INSTALL_FAILED_UPDATE_INCOMPATIBLE")))
-                    line("A LiquidGboard signed with a different key is already installed. Uninstall it first, then try again.");
-            }
-            done();
-            deleteAll(new File(getCacheDir(), "build"));
-        }
-    };
-
-    private void done() {
-        busy = false;
-        if (isDestroyed()) try { unregisterReceiver(installStatus); } catch (Throwable ignored) {}
-        installButton.setText("Install LiquidGboard");
-        refresh();
     }
 
     private static byte[] readAll(File f) throws java.io.IOException {

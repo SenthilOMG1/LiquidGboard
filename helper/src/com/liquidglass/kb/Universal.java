@@ -86,6 +86,8 @@ final class Universal {
             + "  float depth = max(-d, 0.0) / depthK;\n"
             + "  float body = (mix(0.15, 0.10, v) + 0.08 * press) * density * tintK;\n"
             + "  if (dark < 0.5) body = min(0.9, (mix(0.50, 0.40, v) + 0.10 * press) * mix(1.0, density, 0.5) * tintK);\n"
+            + "  // a popup over the keys: tint makes it denser, never white (white letters on it vanished at high tint)\n"
+            + "  if (dark > 0.5 && density > 1.0) body = min(body, 0.16 + 0.08 * press);\n"
             + "  float2 ld = -normalize(light + 1e-5);\n"
             + "  float cs = dot(n, ld);\n"
             + "  float facing = max(cs, 0.0);\n"
@@ -133,10 +135,14 @@ final class Universal {
             + "  half4 m = content.eval(base);\n"
             + "  half4 sr = content.eval(base + disp);\n"
             + "  half4 sb = content.eval(base - disp);\n"
-            + "  // premultiplied-safe: colour never exceeds its own alpha (no dark / garbage pixels at edges)\n"
+            + "  // dispersion on STRAIGHT colour: a shifted sample that lands off the cap (see-through) lends no\n"
+            + "  // colour. Mixing premultiplied channels dropped red at the rim: a teal ring and a greenish letter\n"
+            + "  half3 cm = m.a > 0.004 ? m.rgb / m.a : half3(1.0);\n"
+            + "  half red = sr.a > 0.004 ? sr.r / sr.a : cm.r;\n"
+            + "  half bl = sb.a > 0.004 ? sb.b / sb.a : cm.b;\n"
             + "  // alpha only from the keycap itself: the lens never paints the square box round the cap\n"
             + "  half a = m.a;\n"
-            + "  return half4(min(half3(sr.r, m.g, sb.b), half3(a)), a);\n"
+            + "  return half4(clamp(half3(red, cm.g, bl), 0.0, 1.0) * a, a);\n"
             + "}\n";
 
     private static final int TAG_LENS = 0x6c6b0040;
@@ -211,18 +217,48 @@ final class Universal {
         for (View k : ks) keys.add(new WeakReference<>(k));
     }
 
+    private static float sentX = 0.35f, sentY = 0.94f;   // the light the keys were last redrawn with
+    private static int rotation;
+    private static long rotationAt;
+
+    /** The keyboard's display rotation, re-read at most twice a second (it only changes on a turn). */
+    private static int rotation(long now) {
+        if (now - rotationAt < 500) return rotation;
+        rotationAt = now;
+        for (WeakReference<View> w : keys) {
+            View k = w.get();
+            android.view.Display d = k != null ? k.getDisplay() : null;
+            if (d != null) { rotation = d.getRotation(); break; }
+        }
+        return rotation;
+    }
+
     private static final SensorEventListener GRAVITY = new SensorEventListener() {
         @Override public void onSensorChanged(SensorEvent e) {
-            // gravity in the screen plane -> the light sits "above" the phone and slides as you tilt
-            float gx = -e.values[0] / 9.81f, gy = e.values[1] / 9.81f;
+            // gravity in the screen plane -> the light sits "above" the phone and slides as you tilt.
+            // The sensor reports in the phone's natural orientation: turned to landscape, its x is the
+            // screen's y, so remap to the displayed keyboard's axes first
+            long now = android.os.SystemClock.uptimeMillis();
+            int rot = rotation(now);
+            float ax = e.values[0], ay = e.values[1], sx, sy;
+            switch (rot) {
+                case android.view.Surface.ROTATION_90:  sx = -ay; sy = ax;  break;
+                case android.view.Surface.ROTATION_180: sx = -ax; sy = -ay; break;
+                case android.view.Surface.ROTATION_270: sx = ay;  sy = -ax; break;
+                default:                                sx = ax;  sy = ay;
+            }
+            float gx = -sx / 9.81f, gy = sy / 9.81f;
             float nx = 0.8f * lightX + 0.2f * Math.max(-1f, Math.min(1f, gx * 1.4f + 0.2f));
             float ny = 0.8f * lightY + 0.2f * (0.75f + 0.25f * Math.max(-1f, Math.min(1f, gy)));   // flat phone: light still from the top
-            float moved = Math.abs(nx - lightX) + Math.abs(ny - lightY);
             lightX = nx;
             lightY = ny;
-            long now = android.os.SystemClock.uptimeMillis();
+            // against the light last DRAWN, not the previous sample: a slow tilt moves a little each
+            // sample, never passed the step, and the light then jumped on some unrelated redraw
+            float moved = Math.abs(nx - sentX) + Math.abs(ny - sentY);
             if (moved > 0.03f && now - lastInvalidate > 50) {      // <= 20 Hz, only on a real tilt
                 lastInvalidate = now;
+                sentX = nx;
+                sentY = ny;
                 for (WeakReference<View> w : keys) {
                     View k = w.get();
                     if (k != null && k.isShown() && k.getBackground() != null) k.getBackground().invalidateSelf();

@@ -37,6 +37,7 @@ public final class Patcher {
     private static final String G = "Lcom/liquidglass/kb/Glass;";
 
     // android:* attribute ids
+    private static final int A_PERMISSION = 0x01010006, A_READ_PERMISSION = 0x01010007, A_WRITE_PERMISSION = 0x01010008;
     private static final int A_NAME = 0x01010003, A_LABEL = 0x01010001, A_ICON = 0x01010002, A_THEME = 0x01010000,
             A_EXPORTED = 0x01010010, A_ENABLED = 0x0101000e, A_TASK_AFFINITY = 0x01010012, A_ALLOW_BACKUP = 0x01010280,
             A_AUTHORITIES = 0x01010018, A_TITLE = 0x010101e1, A_SUMMARY = 0x010101e9, A_KEY = 0x010101e8,
@@ -60,6 +61,12 @@ public final class Patcher {
 
     /** Block Gboard's Google analytics (on by default). Online features don't use this channel. */
     public Patcher setAnalyticsOff(boolean off) { analyticsOff = off; return this; }
+
+    private long installedVersion;
+    private static final long MAX_VERSION_CODE = 2_100_000_000L;
+
+    /** The LiquidGboard already on this phone (0 = none): the new build's version code is above it. */
+    public Patcher setInstalledVersion(long code) { installedVersion = code; return this; }
 
     private byte[] iconBg, iconFg, iconMono;
 
@@ -410,11 +417,11 @@ public final class Patcher {
             // the (View, int) effect entry point: the one that plays the basic tap effect
             Matcher d = methodHeader(s, "\\w+\\(Landroid/view/View;I\\)V", "performBasicTapEffect");
             if (d == null) die("press effect entry");
-            s = insertAt(s, d.end(), "\n    invoke-static {p1}, " + H + "->note(Landroid/view/View;)V\n");
+            s = insertAt(s, d.end(), "\n    invoke-static/range {p1 .. p1}, " + H + "->note(Landroid/view/View;)V\n");
             // the custom-strength path: the (int) method that builds a VibrationEffect
             Matcher f = methodHeader(s, "\\w+\\(I\\)V", "VibrationEffect");
             if (f == null || Integer.parseInt(f.group(1)) < 1) die("custom vibration method");
-            s = insertAt(s, f.end(), "\n    invoke-static {p1}, " + H + "->vibrate(I)Z\n\n    move-result v0\n\n    if-eqz v0, :lkb_0\n\n    return-void\n\n    :lkb_0\n");
+            s = insertAt(s, f.end(), "\n    invoke-static/range {p1 .. p1}, " + H + "->vibrate(I)Z\n\n    move-result v0\n\n    if-eqz v0, :lkb_0\n\n    return-void\n\n    :lkb_0\n");
             put(press, s);
 
         }
@@ -426,9 +433,9 @@ public final class Patcher {
             if (!dt.find()) die("InputView.dispatchTouchEvent");
             String hook = Integer.parseInt(dt.group(2)) >= 1
                     // editing shortcuts may take a gesture: then Gboard doesn't see it
-                    ? "\n    invoke-static {p0, p1}, " + H + "->touchConsume(Landroid/view/View;Landroid/view/MotionEvent;)Z\n\n    move-result v0\n\n"
+                    ? "\n    invoke-static/range {p0 .. p1}, " + H + "->touchConsume(Landroid/view/View;Landroid/view/MotionEvent;)Z\n\n    move-result v0\n\n"
                       + "    if-eqz v0, :lkb_touch\n\n    const/4 v0, 0x1\n\n    return v0\n\n    :lkb_touch\n"
-                    : "\n    invoke-static {p0, p1}, " + H + "->touch(Landroid/view/View;Landroid/view/MotionEvent;)V\n";
+                    : "\n    invoke-static/range {p0 .. p1}, " + H + "->touch(Landroid/view/View;Landroid/view/MotionEvent;)V\n";
             s = s.substring(0, dt.end()) + hook + s.substring(dt.end());
             if (declares(s, "onAttachedToWindow()V")) die("InputView already declares onAttachedToWindow");
             put(iv, s + attachMethod(superOf(iv), "attach"));
@@ -463,7 +470,7 @@ public final class Patcher {
             s = get(ims);
             Matcher us = methodHeader(s, "onUpdateSelection\\(IIIIII\\)V", null);
             if (us == null) die("onUpdateSelection");
-            s = insertAt(s, us.end(), "\n    invoke-static {p1, p3}, " + H + "->selection(II)V\n");
+            s = insertAt(s, us.end(), "\n    invoke-static/range {p1 .. p3}, " + H + "->selection(III)V\n");
             // the keyboard always in night mode (dark theme layers under the glass), set before Gboard
             // reads the configuration to pick its theme
             String dm = "Lcom/liquidglass/kb/DarkMode;";
@@ -487,7 +494,7 @@ public final class Patcher {
                 s = get(queue);
                 Matcher dl = methodHeader(s, "\\w+\\(Ljava/lang/String;L[^;]+;Ljava/util/function/Consumer;\\)V", null);
                 if (dl != null && Integer.parseInt(dl.group(1)) >= 1) {
-                    put(queue, insertAt(s, dl.end(), "\n    invoke-static {p1, p2}, Lcom/liquidglass/kb/Flags;->skipDownload(Ljava/lang/String;Ljava/lang/Object;)Z\n\n"
+                    put(queue, insertAt(s, dl.end(), "\n    invoke-static/range {p1 .. p2}, Lcom/liquidglass/kb/Flags;->skipDownload(Ljava/lang/String;Ljava/lang/Object;)Z\n\n"
                             + "    move-result v0\n\n    if-eqz v0, :lkb_dl\n\n    return-void\n\n    :lkb_dl\n"));
                 } else log.line("  (download guard method not found: skipped)");
             }
@@ -503,7 +510,7 @@ public final class Patcher {
             // only LiquidGboard itself is treated as Google-signed; every other package keeps Gboard's real check
             String hook = "Lcom/liquidglass/kb/Flags;->trusted(Landroid/content/Context;Ljava/lang/String;)Z";
             if (!s.contains(hook)) {
-                put(sig, insertAt(s, sc.end(), "\n    invoke-static {p0, p1}, " + hook + "\n\n    move-result v0\n\n"
+                put(sig, insertAt(s, sc.end(), "\n    invoke-static/range {p0 .. p1}, " + hook + "\n\n    move-result v0\n\n"
                         + "    if-eqz v0, :lkb_sig_real\n\n    const/4 v0, 0x1\n\n    return v0\n\n    :lkb_sig_real\n"));
             }
 
@@ -536,7 +543,7 @@ public final class Patcher {
             String rw = T_RAMBLER;
         {
                 s = get(rw);
-                String hook = "\n    invoke-static {p0}, " + G + "->ramblerWidget(Landroid/view/View;)V\n";
+                String hook = "\n    invoke-static/range {p0 .. p0}, " + G + "->ramblerWidget(Landroid/view/View;)V\n";
                 if (!s.contains("Glass;->ramblerWidget")) {
                     Matcher a = Pattern.compile("invoke-super \\{p0\\}, L[^;]+;->onDetachedFromWindow\\(\\)V\\n").matcher(s);
                     Matcher b = Pattern.compile("invoke-super \\{p0, p1, p2\\}, L[^;]+;->onVisibilityChanged\\(Landroid/view/View;I\\)V\\n").matcher(s);
@@ -585,7 +592,9 @@ public final class Patcher {
         String[][] req = {{"press", "key press effects (haptics)"}, {"inputview", "keyboard view"}, {"key", "key view"},
                 {"ime", "keyboard service"}, {"signature", "signature check"}};
         for (String[] r : req) if (!done.contains(r[0])) die(r[1] + " not found (fingerprint changed in this Gboard build)");
-        if (analyticsOff && !done.contains("analytics")) log.line("  analytics client not found in this build: analytics NOT blocked");
+        // asked for and not possible: stop here, never install a keyboard that quietly lacks the protection
+        if (analyticsOff && !done.contains("analytics")) throw new PatchException("Google analytics can't be blocked in this Gboard version."
+                + " Turn off \"Block Google analytics\" to install without it, or wait for a LiquidGboard update.");
         log.line("  " + popupCount + " popup types" + (done.contains("queue") ? "" : ", no download queue (skipped)")
                 + (done.contains("rambler") ? "" : ", no Rambler widget (skipped)"));
     }
@@ -757,6 +766,11 @@ public final class Patcher {
         return e.getResourceId();
     }
 
+    private void renamePermission(ResXmlElement e, String name, int id, String old) {
+        String v = str(e, id);
+        if (v != null && v.startsWith(old + ".")) setStr(e, name, id, newPkg + v.substring(old.length()));
+    }
+
     private void manifest(AndroidManifestBlock mf, String old) {
         log.line("[9] package " + newPkg + ", settings screen, privacy");
         mf.setPackageName(newPkg);
@@ -766,10 +780,11 @@ public final class Patcher {
             String auth = str(e, A_AUTHORITIES);
             if (auth != null && auth.contains(old)) setStr(e, "authorities", A_AUTHORITIES, auth.replace(old, newPkg));
             String tag = e.getName();
-            if ("permission".equals(tag) || "uses-permission".equals(tag)) {
-                String nm = str(e, A_NAME);
-                if (nm != null && nm.startsWith(old + ".")) setStr(e, "name", A_NAME, newPkg + nm.substring(old.length()));
-            }
+            if ("permission".equals(tag) || "uses-permission".equals(tag)) renamePermission(e, "name", A_NAME, old);
+            // components (and provider path rules) guarded by one of Gboard's own permissions follow the new name
+            renamePermission(e, "permission", A_PERMISSION, old);
+            renamePermission(e, "readPermission", A_READ_PERMISSION, old);
+            renamePermission(e, "writePermission", A_WRITE_PERMISSION, old);
         }
         ResXmlElement app = mf.getApplicationElement();
         ResXmlElement act = app.newElement("activity");
@@ -797,8 +812,10 @@ public final class Patcher {
             return nm != null && (nm.equals("android.permission.INJECT_KEY_EVENTS") || nm.equals("android.permission.GET_PACKAGE_SIZE")
                     || nm.contains("READ_DEVICE_ORIGIN_FIRST_PARTY"));
         });
-        // a fresh versionCode so Gboard rebuilds its cached keyboard layouts (minutes since 1970)
-        mf.setVersionCode((int) (176027078L + System.currentTimeMillis() / 60000L));
+        // a fresh versionCode so Gboard rebuilds its cached keyboard layouts (minutes since 1970), and always
+        // above the installed copy's: after a clock change Android would refuse the update as a downgrade
+        long version = Math.max(176027078L + System.currentTimeMillis() / 60000L, installedVersion + 1);
+        mf.setVersionCode((int) Math.min(version, MAX_VERSION_CODE));
         log.line("  " + off + " telemetry / debug components off");
     }
 
@@ -839,8 +856,7 @@ public final class Patcher {
             if (!present && !headerType) log.line("  (" + name + ": Gboard's header preference changed, entry skipped; open LiquidGboard settings from its icon)");
             if (!present && headerType) {
                 ResXmlElement cat = root.newElementAt(0, "androidx.preference.PreferenceCategory");
-                header(cat, themeIcon, "LiquidGboard", "Liquid glass, haptics and smart features", "liquid_glass_entry", null);
-                header(cat, themeIcon, "Rambler & AI", "Next-gen voice typing and AI Writing Tools", "liquid_ai_entry", "ai");
+                header(cat, themeIcon, "Mods", "LiquidGboard: glass, haptics, Rambler and more", "liquid_glass_entry", null);
             }
             if (theme != null) theme.removeSelf();
             doc.refreshFull();

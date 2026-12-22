@@ -85,6 +85,9 @@ final class AiGlow extends View {
             // the nav buttons, so the glow was a closed box round the keys ("a square")
             View rv = root.getRootView();
             final FrameLayout host = rv instanceof FrameLayout ? (FrameLayout) rv : (FrameLayout) root;
+            if (instance != null && instance.getContext() != root.getContext()) {
+                instance.retire(true);                // a new keyboard (service recreated): don't carry the old one's context
+            }
             if (instance == null) {
                 if (!aiActive || failed || android.os.Build.VERSION.SDK_INT < 33) return;   // RuntimeShader: API 33+
                 GlassHeader.aiDiag(root);
@@ -96,8 +99,11 @@ final class AiGlow extends View {
             AiGlow g = instance;
             g.kbRoot = new java.lang.ref.WeakReference<>(root);
             if (g.getParent() != host) { // keyboard view recreated: move the glow over
-                if (g.getParent() instanceof ViewGroup) ((ViewGroup) g.getParent()).removeView(g);
-                host.addView(g, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1, Gravity.TOP));
+                g.moving = true;
+                try {
+                    if (g.getParent() instanceof ViewGroup) ((ViewGroup) g.getParent()).removeView(g);
+                    host.addView(g, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1, Gravity.TOP));
+                } finally { g.moving = false; }
             }
             if (slab != null && !slab.isEmpty()) {
                 int top = slab.top, h = slab.height(), left = slab.left, w = slab.width();
@@ -126,13 +132,13 @@ final class AiGlow extends View {
             if (want != g.target) {
                 g.target = want;
                 boolean voice = Mic.listening() || GlassHeader.ramblerShowing();
+                boolean wasVoice = g.voiceOn;             // read before it changes: voice_end needs the old state
                 g.voiceOn = aiActive && voice;
                 if (aiActive) {
-                    if (voice) Haptics.voice(root.getContext(), true);
+                    if (g.voiceOn) Haptics.voice(root.getContext(), true);
                     L.d("ai glow on");
                 } else {
-                    if (g.voiceOn) Haptics.voice(root.getContext(), false);
-                    g.voiceOn = false;
+                    if (wasVoice) Haptics.voice(root.getContext(), false);
                     L.d("ai glow off");
                 }
                 g.start();
@@ -150,15 +156,32 @@ final class AiGlow extends View {
     private java.lang.ref.WeakReference<View> kbRoot;
     private boolean voiceOn;
 
+    private float bottomRadius = -1f;   // cached: recomputed when layout or insets change, not every frame
+
+    @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
+        super.onLayout(changed, l, t, r, b);
+        bottomRadius = -1f;
+    }
+
+    @Override public android.view.WindowInsets onApplyWindowInsets(android.view.WindowInsets in) {
+        bottomRadius = -1f;
+        return super.onApplyWindowInsets(in);
+    }
+
     /** The display's bottom corner radius: the glass runs into the screen's own curve, the glow follows it. */
     private float screenBottomRadius(float dp) {
+        if (bottomRadius < 0f) bottomRadius = measureBottomRadius(dp);
+        return bottomRadius;
+    }
+
+    private float measureBottomRadius(float dp) {
         if (Floating.active()) return (honor ? 28 : 26) * dp;   // floating: the slab's own corners, wherever it sits
         try {
             // only when the glow really ends at the bottom of the screen (docked keyboard)
             int[] p = new int[2];
             getLocationOnScreen(p);
             android.view.WindowMetrics wm = getContext().getSystemService(android.view.WindowManager.class).getCurrentWindowMetrics();
-            if (wm == null || p[1] + getHeight() < wm.getBounds().height() - 4) return (honor ? 28 : 26) * dp;   // floating: the slab's own corners
+            if (wm == null || p[1] + getHeight() < wm.getBounds().bottom - 4) return (honor ? 28 : 26) * dp;   // floating: the slab's own corners
             if (getRootWindowInsets() != null) {
                 android.view.RoundedCorner rc = getRootWindowInsets().getRoundedCorner(android.view.RoundedCorner.POSITION_BOTTOM_LEFT);
                 return rc != null ? rc.getRadius() : 0f;     // square-cornered screen: square glow
@@ -249,5 +272,28 @@ final class AiGlow extends View {
     @Override protected void onAttachedToWindow() {
         super.onAttachedToWindow();
         if (target > 0f) start();
+    }
+
+    private boolean moving;   // our own move to a recreated keyboard view: not a goodbye
+
+    @Override protected void onDetachedFromWindow() {
+        super.onDetachedFromWindow();
+        // its window is gone: let it (and that window) go; a later AI surface makes a new one. Never touch
+        // the hierarchy here: the parent is in the middle of detaching its children
+        if (!moving) retire(false);
+    }
+
+    /** Stop and forget this glow: no frame loop, no rainbow left on the rim, no static reference to its window. */
+    private void retire(boolean removeFromParent) {
+        ticking = false;
+        try { Choreographer.getInstance().removeFrameCallback(frame); } catch (RuntimeException ignored) {}
+        if (removeFromParent && getParent() instanceof ViewGroup && !moving) {
+            moving = true;                       // removing it ourselves must not re-enter retire()
+            try { ((ViewGroup) getParent()).removeView(this); } finally { moving = false; }
+        }
+        if (instance == this) {
+            instance = null;
+            if (HonorGlass.aiEdgeColor != 0) { HonorGlass.aiEdgeColor = 0; TiltRim.tilt(); }
+        }
     }
 }

@@ -1,7 +1,6 @@
 package com.liquidglass.kb;
 
 import static com.liquidglass.kb.GlassBody.BodyDrawable;
-import static com.liquidglass.kb.GlassBody.HonorBodyDrawable;
 import static com.liquidglass.kb.GlassBody.applyBody;
 import static com.liquidglass.kb.GlassBody.bodyHost;
 import static com.liquidglass.kb.GlassBody.dockedAtBottom;
@@ -138,8 +137,8 @@ public final class Glass {
                 root.setTag(TAG_SIG, restyle);
                 Runnable settle = () -> { styled.remove(root); restyle.run(); };
                 Runnable refreshNav = () -> navBar(root);
-                ViewTreeObserver.OnWindowVisibilityChangeListener visibility = new ViewTreeObserver.OnWindowVisibilityChangeListener() {
-                    @Override public void onWindowVisibilityChanged(int vis) {
+                WindowWatch.Callback visibility = new WindowWatch.Callback() {
+                    @Override public void changed(int vis) {
                         try {
                         if (root.getTag(TAG_POPUP_ROOT) == null)
                             Universal.light(root.getContext(), vis == View.VISIBLE && Prefs.b(root.getContext(), Prefs.GLASS_ON));
@@ -177,7 +176,9 @@ public final class Glass {
                 };
                 ViewTreeObserver.OnPreDrawListener draw = new ViewTreeObserver.OnPreDrawListener() {
                     @Override public boolean onPreDraw() {
+                        long t0 = System.nanoTime();
                         try { guard(root, restyle); } catch (Throwable t) { L.e("frame guard", t); }
+                        FrameCost.add(System.nanoTime() - t0);
                         return true;
                     }
                 };
@@ -221,23 +222,30 @@ public final class Glass {
                 };
                 View.OnAttachStateChangeListener attached = new View.OnAttachStateChangeListener() {
                     private ViewTreeObserver observer;
+                    private Object visToken;
 
                     @Override public void onViewAttachedToWindow(View v) {
-                        observer = v.getViewTreeObserver();
-                        observer.addOnWindowVisibilityChangeListener(visibility);
+                        // attach() runs inside InputView.onAttachedToWindow and calls this by hand; Android
+                        // then calls it again for the listener added just before. Register once per observer.
+                        ViewTreeObserver now = v.getViewTreeObserver();
+                        if (observer == now && now.isAlive()) return;
+                        observer = now;
+                        visToken = WindowWatch.add(observer, v, visibility);
                         observer.addOnPreDrawListener(draw);
                         observer.addOnGlobalLayoutListener(layout);
                         if (!HonorGlass.available()) UniversalSurface.watch(v);
+                        v.removeCallbacks(restyle);
                         v.post(restyle);
                     }
 
                     @Override public void onViewDetachedFromWindow(View v) {
                         if (observer != null && observer.isAlive()) {
-                            observer.removeOnWindowVisibilityChangeListener(visibility);
+                            WindowWatch.remove(observer, visToken);
                             observer.removeOnPreDrawListener(draw);
                             observer.removeOnGlobalLayoutListener(layout);
                         }
                         observer = null;
+                        visToken = null;
                         v.removeCallbacks(restyle);
                         v.removeCallbacks(settle);
                         v.removeCallbacks(refreshNav);
@@ -245,13 +253,16 @@ public final class Glass {
                         if (!HonorGlass.available()) GlassWindow.resetSurfaceBlur(v.getRootView());
                         try { if (v.getTag(TAG_POPUP_ROOT) == null) Universal.light(v.getContext(), false); } catch (Throwable ignored) {}
                         Chips.detach(v);
+                        dropScratch();
                     }
                 };
                 root.addOnAttachStateChangeListener(attached);
                 if (root.isAttachedToWindow()) attached.onViewAttachedToWindow(root);
             }
             if (!HonorGlass.available() && root.isAttachedToWindow()) UniversalSurface.watch(root);
-            root.post((Runnable) root.getTag(TAG_SIG));
+            Runnable first = (Runnable) root.getTag(TAG_SIG);
+            root.removeCallbacks(first);           // one initial pass, not one per attach call
+            root.post(first);
             if (root.getTag(TAG_POPUP_ROOT) == null) Chips.attach(root);
         } catch (Throwable t) {
             L.e("attach failed", t);
@@ -341,6 +352,7 @@ public final class Glass {
             }
         }
         if (root.getTag(TAG_POPUP_ROOT) == null) {
+            try { GlassHeader.holdBackgrounds(); } catch (Throwable t) { L.e("header hold", t); }   // every frame, unthrottled
             try { headerTick(root); } catch (Throwable t) { L.e("header tick", t); }
             // a floating keyboard is dragged / resized with setX / setY: no layout pass, so the glass
             // stayed put until release. Its frame is checked every frame (two location reads); a move
@@ -358,7 +370,7 @@ public final class Glass {
             }
         }
         Drawable rb = root.getBackground();
-        if (rb != null && !(rb instanceof BodyDrawable) && !(rb instanceof HonorBodyDrawable) && HonorGlass.available()) root.setBackground(null);
+        if (rb != null && !(rb instanceof BodyDrawable) && HonorGlass.available()) root.setBackground(null);
         Object o = root.getTag(TAG_KEYS);
         if (!(o instanceof ArrayList)) return;
         boolean lost = false;
@@ -389,9 +401,9 @@ public final class Glass {
             }
             Object kw = k.getTag(TAG_WORD);
             if (kw instanceof String && HonorGlass.available() && Prefs.b(c, Prefs.KEY_GLASS)) {      // suggestion changed: re-hug the new word
-                TextView lt = firstText(k);
-                String cur = lt != null && lt.getText() != null ? lt.getText().toString() : "";
-                if (!cur.equals(kw) && lt != null) candidatePill(k, lt, cur, dark(c), k.getResources().getDisplayMetrics().density);
+                TextView lt = PillContent.label(k);              // null once the word is gone or faded out: the pill goes too
+                String cur = PillContent.word(lt);
+                if (!cur.equals(kw)) candidatePill(k, lt, cur, dark(c), k.getResources().getDisplayMetrics().density);
             }
             Object kc = k.getTag(TAG_CAP);
             if (kc instanceof RectF && !hintCurrent(k, (RectF) kc)) placeHints(k, (RectF) kc, k.getResources().getDisplayMetrics().density);
@@ -454,7 +466,7 @@ public final class Glass {
     private static boolean innerFill(ViewGroup g) {
         for (int i = 0; i < g.getChildCount(); i++) {
             View ch = g.getChildAt(i);
-            if (ch.getBackground() != null && !ch.getClass().getName().endsWith("CardView")) return true;
+            if (ch.getBackground() != null && !GlassSkin.isCard(ch)) return true;
             if (ch instanceof ViewGroup && !(ch instanceof TextView) && innerFill((ViewGroup) ch)) return true;
         }
         return false;
@@ -503,31 +515,6 @@ public final class Glass {
             }
         }
         return false;
-    }
-
-    private static boolean hasUnstyled(ViewGroup g, int rootW) {
-        for (int i = 0; i < g.getChildCount(); i++) {
-            View v = g.getChildAt(i);
-            if (v.getVisibility() != View.VISIBLE) continue;
-            if (v.getClass().getName().endsWith("SoftKeyView")) {
-                if (v.getWidth() == 0 || v.getHeight() == 0) continue;
-                if (!(v.getWidth() < rootW * 0.7f || isCandidate(v))) continue;
-                Drawable bg = v.getBackground();
-                if (!(bg instanceof Probe) && !(bg instanceof KeyDrawable)) return true;
-                if (bg instanceof Probe && sizeChanged(v)) return true;
-            } else if (v instanceof ViewGroup) {
-                if (hasUnstyled((ViewGroup) v, rootW)) return true;
-            }
-        }
-        return false;
-    }
-
-    /** Key resized since its glass was shaped (Gboard reuses key views across layouts). */
-    private static boolean sizeChanged(View k) {
-        String s = styled.get(k);
-        if (s == null) return true;
-        int x = s.lastIndexOf(':' + "" + k.getWidth() + "x" + k.getHeight() + ":");
-        return x < 0;
     }
 
     /** Every SoftKeyView: if it lives outside the main keyboard (a popup window), glass that window. */
@@ -589,7 +576,7 @@ public final class Glass {
                 }
             }
         };
-        Prefs.get(c).registerOnSharedPreferenceChangeListener(prefListener);
+        Prefs.register(c, prefListener);   // rebound if the direct-boot move replaces the preferences instance
         try {
             android.database.ContentObserver obs = new android.database.ContentObserver(new android.os.Handler(android.os.Looper.getMainLooper())) {
                 @Override public void onChange(boolean self) {
@@ -716,6 +703,10 @@ public final class Glass {
 
         Rect slab = new Rect();
         ArrayList<View> keys = new ArrayList<>();
+        // panelShowing / aiSeen describe the MAIN keyboard (toolbarEditing(), the AI glow, mic changes):
+        // a key-popup pass collects its own values but must leave the main keyboard's in place
+        final boolean popupPass = root.getTag(TAG_POPUP_ROOT) != null;
+        final boolean mainPanel = panelShowing, mainAi = aiSeen;
         panelShowing = false;
         aiSeen = false;
         treeSig = 0;
@@ -729,8 +720,15 @@ public final class Glass {
         boolean floating = root.getTag(FloatHost.TAG_HOST) != null ? hostFloats[0]
                 : root.getTag(TAG_POPUP_ROOT) == null && Floating.detect(root, Floating.holder((ViewGroup) root), floatBox);
         skinW = floating ? floatBox.width() : keyboardWidth(root);
-        walk((ViewGroup) root, root, slab, keys, false);
-        if (root.getTag(TAG_POPUP_ROOT) == null) detectTheme(keys, !honor && panelShowing);
+        boolean passPanel, passAi;
+        try {
+            walk((ViewGroup) root, root, slab, keys, false);
+        } finally {
+            passPanel = panelShowing;
+            passAi = aiSeen;
+            if (popupPass) { panelShowing = mainPanel; aiSeen = mainAi; }
+        }
+        if (root.getTag(TAG_POPUP_ROOT) == null) detectTheme(keys, !honor && passPanel);
         boolean dark = dark(c);
         // The glass slab hugs the keyboard: from just above the topmost key / toolbar icon to the
         // bottom. Gboard sometimes adds full-screen layers (expanded toolbar panel); those must
@@ -741,8 +739,9 @@ public final class Glass {
         Rect content = new Rect();
         keyBounds((ViewGroup) root, root, content);
         View holder = findById(root, "keyboard_holder");
-        // the holder only when there are no keys to hug (emoji / GIF panels): in resize mode Gboard
-        // stretches it above the keyboard, and the slab jumped between the two edges (flicker)
+        // the holder ALWAYS joins the keys: Writing Tools / Translate bars and the emoji grid are in it
+        // but are not keys. (v0.67 limited it to "no keys" and those bars lost their glass; v0.78 put it
+        // back. The resize-mode flicker is stopped by the layoutSig gate, not here.)
         if (holder != null && holder.getVisibility() == View.VISIBLE && holder.getHeight() > 0
                 && holder.getHeight() < screenH * 0.8f) {
             Rect hr = new Rect();
@@ -776,14 +775,14 @@ public final class Glass {
         stripSolidBars((ViewGroup) root);
 
         // few key caps (emoji grid, toolbar panel) = the slab itself must carry the frost
-        boolean panel = keys.size() < 14 || panelShowing;
+        boolean panel = keys.size() < 14 || passPanel;
         if (root.getTag(TAG_POPUP_ROOT) == null) lastPanel = panel;
         if (honor && root.getTag(TAG_POPUP_ROOT) == null) {     // adaptive tint follows the main keyboard only
             if (!panel) Tint.start(root, sampleKey(root, keys, slab));
             else if (!Tint.running()) Tint.start(root, null);    // keep the key's last reading while a panel covers the keys
 
         }
-        boolean ai = aiSeen || ramblerShowing() || Mic.listening();
+        boolean ai = passAi || ramblerShowing() || Mic.listening();
         if (root.getTag(TAG_POPUP_ROOT) == null) lastAi = ai;
         try { headerFills(root, dark, dp); } catch (Throwable t) { L.e("header fills", t); }
         if (root.getTag(TAG_POPUP_ROOT) == null) {     // glow + chips live on the main keyboard only
@@ -792,7 +791,7 @@ public final class Glass {
         }
         String sig = generation + ":" + dark + ":" + panel;
         if (DEBUG_TREES && dumpedRoots.size() < 60 && dumpedRoots.add("sig:" + treeSig)) {
-            L.d("---- tree (structure changed, ai=" + aiSeen + ", " + keys.size() + " keys) ----");
+            L.d("---- tree (structure changed, ai=" + passAi + ", " + keys.size() + " keys) ----");
             dump(root, 0);
         } else if (dumpedRoots.add("mode:" + panel + ":" + keys.size() / 5)) {
             L.d("---- tree (" + (panel ? "panel" : "keys") + " mode, " + keys.size() + " keys) ----");
@@ -847,7 +846,7 @@ public final class Glass {
                 glassOutsideRoot(root, dark, panel, dp);
                 L.d("body glass slab=" + slab + " keys=" + keys.size());
             }
-            if (root.getBackground() != null && !(root.getBackground() instanceof HonorBodyDrawable) && !(root.getBackground() instanceof ColorDrawable
+            if (root.getBackground() != null && !(root.getBackground() instanceof ColorDrawable
                     && ((ColorDrawable) root.getBackground()).getColor() == Color.TRANSPARENT)) {
                 root.setBackground(null);
             }
@@ -886,12 +885,13 @@ public final class Glass {
         try { for (ViewGroup t : tracks) attachSlider(t); } catch (Throwable t) { L.e("slider", t); }   // universal: the category lens (Slider draws it)
 
         try { clipUnderBar((ViewGroup) root, keys, panel); } catch (Throwable t) { L.e("clip under bar", t); }
+        dropScratch();   // pills / lenses / tracks are used up: don't keep this keyboard's views alive
 
         boolean keyGlass = Prefs.b(c, Prefs.KEY_GLASS);
         if (root.getTag(TAG_POPUP_ROOT) == null) {
             measureKeys(keys);
             measureRows(root, keys);
-            if (!hintsOn && detectHints(keys)) { hintsOn = true; L.d("symbol hints on: tighter key corners"); }
+            hintsCheck(keys);
         }
         final String ksigBase = (honor ? sig : dark + ":" + keyGlass + ":" + dp) + (hintsOn ? ":hints" : "");
         if (!honor) GlassHeader.styleUniversalLabels(root, GlassLabels.universalColor(dark));
@@ -912,15 +912,48 @@ public final class Glass {
     }
 
 
-    private static void clipUnderBar(ViewGroup root, ArrayList<View> keys, boolean panel) {
-        PanelClip.update(root, keys, tracks, panel);   // grids clipped between the category row and the bottom bar
+    private static int hintlessLetterPasses;
+
+    /**
+     * Symbol hints (Gboard's long-press hints) follow Gboard's setting both ways. Judged on letter
+     * layouts only: ?123 / emoji layouts never show hints and must not switch them off. Off needs 3
+     * letter passes in a row without hints (hint labels can be set a moment after the key appears,
+     * and the corner radius must not flicker 9 <-> 12 dp). hintsOn is part of every key's style
+     * signature, so a change re-glasses the keys in this same pass.
+     */
+    private static void hintsCheck(ArrayList<View> keys) {
+        if (!letterLayout(keys)) return;
+        if (detectHints(keys)) {
+            hintlessLetterPasses = 0;
+            if (!hintsOn) { hintsOn = true; L.d("symbol hints on: tighter key corners"); }
+        } else if (hintsOn && ++hintlessLetterPasses >= 3) {
+            hintsOn = false;
+            hintlessLetterPasses = 0;
+            L.d("symbol hints off: normal key corners");
+        }
     }
 
-    private static int topIn(ViewGroup root, View v) {
-        Rect r = new Rect();
-        v.getDrawingRect(r);
-        root.offsetDescendantRectToMyCoords(v, r);
-        return r.top;
+    /** At least 15 keys whose main label is one letter (any script): an alphabet layout. */
+    private static boolean letterLayout(ArrayList<View> keys) {
+        int letters = 0;
+        for (View k : keys) {
+            TextView t = mainText(k);
+            CharSequence s = t != null ? t.getText() : null;
+            if (s == null || s.length() == 0 || Character.codePointCount(s, 0, s.length()) != 1) continue;
+            if (Character.isLetter(Character.codePointAt(s, 0)) && ++letters >= 15) return true;
+        }
+        return false;
+    }
+
+    /** The pass's scratch lists hold strong view references: empty them once the pass is done with them. */
+    private static void dropScratch() {
+        pills.clear();
+        lenses.clear();
+        tracks.clear();
+    }
+
+    private static void clipUnderBar(ViewGroup root, ArrayList<View> keys, boolean panel) {
+        PanelClip.update(root, keys, tracks, panel);   // grids clipped between the category row and the bottom bar
     }
 
     /** Gboard paints a solid #181920 spacer under the keys (nav-bar padding); clear any such fill. */
@@ -959,6 +992,9 @@ public final class Glass {
      * and comma/emoji keys out of place on foldables). Start clean, as a restart would.
      */
     private static void geometryCheck(View root, Context c) {
+        // a key popup's width is not the keyboard's geometry: comparing it with the board's flipped the
+        // Honor value back and forth (every long press restyled every key twice)
+        if (root.getTag(TAG_POPUP_ROOT) != null) return;
         android.content.res.Configuration cf = c.getResources().getConfiguration();
         String g = root.getWidth() + ":" + cf.screenWidthDp + "x" + cf.screenHeightDp + ":" + cf.smallestScreenWidthDp
                 + ":" + cf.densityDpi + ":" + cf.orientation;
@@ -1014,6 +1050,7 @@ public final class Glass {
             String cls = v.getClass().getName();
             if (DEBUG_TREES) treeSig = treeSig * 31 + cls.hashCode() + v.getId();
             boolean isKey = cls.endsWith("SoftKeyView");
+            if (NoticeText.is(v) && v.getHeight() > 0) NoticeText.sync(v);
             boolean isBoard = cls.endsWith(".SoftKeyboardView");
             Drawable bg = v.getBackground();
             // the toolbar's own pill/panel fills (seen in edit mode): the glass replaces them
@@ -1105,9 +1142,7 @@ public final class Glass {
                 .append(" bg=").append(bg == null ? "-" : bg.getClass().getSimpleName()
                         + (bg instanceof ColorDrawable ? String.format("#%08x", ((ColorDrawable) bg).getColor()) : ""))
                 .append(v.getVisibility() == View.VISIBLE ? "" : " hidden");
-        if (v.getClass().getName().endsWith("SoftKeyView") && v.getContentDescription() != null)
-            sb.append(" desc=").append(v.getContentDescription().toString().length() > 24 ? "?" : v.getContentDescription());
-        // (no text / content descriptions: they can contain what the user typed)
+        // no text / content descriptions: a suggestion key's description is a word the user typed
         L.d("tree " + sb);
         if (v instanceof ViewGroup && depth < 16) {
             ViewGroup g = (ViewGroup) v;

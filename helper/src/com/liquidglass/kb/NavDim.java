@@ -19,6 +19,7 @@ final class NavDim {
 
     private static WeakReference<View> ref;
     private static ColorDrawable fill;
+    private static android.graphics.drawable.Drawable original;   // the strip's own foreground, put back after
     private static ValueAnimator anim;
     private static int level;   // 0..255 as passed to setAlpha (getAlpha() returns it already scaled by the colour's alpha)
 
@@ -26,6 +27,7 @@ final class NavDim {
         View cur = ref != null ? ref.get() : null;
         if (cur != nav) clearNow();
         if (fill == null || nav.getForeground() != fill) {
+            original = nav.getForeground();
             fill = new ColorDrawable(color);
             fill.setAlpha(0);
             level = 0;
@@ -64,8 +66,9 @@ final class NavDim {
 
     private static void clearNow() {
         View v = ref != null ? ref.get() : null;
-        if (v != null && fill != null && v.getForeground() == fill) v.setForeground(null);
+        if (v != null && fill != null && v.getForeground() == fill) v.setForeground(original);
         fill = null;
+        original = null;
         ref = null;
     }
 }

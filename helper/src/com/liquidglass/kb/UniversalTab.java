@@ -12,6 +12,7 @@ final class UniversalTab implements View.OnAttachStateChangeListener, ViewTreeOb
     private final View tab;
     private ViewTreeObserver observer;
     private Drawable stock;
+    private Drawable idle;      // Gboard's own box of an unselected tab, back when glass goes off
     private GlassCaps.KeyDrawable lens;
 
     private UniversalTab(View tab) {
@@ -19,6 +20,8 @@ final class UniversalTab implements View.OnAttachStateChangeListener, ViewTreeOb
     }
 
     static void attach(View tab) {
+        // ABC and backspace share the bar and Gboard's tab tag, but they are keys with their own cap and label colour
+        if (tab.getClass().getName().endsWith("SoftKeyView")) return;
         if (tab.getTag(TAG_LISTENER) != null) return;
         UniversalTab selection = new UniversalTab(tab);
         tab.setTag(TAG_LISTENER, selection);
@@ -38,6 +41,18 @@ final class UniversalTab implements View.OnAttachStateChangeListener, ViewTreeOb
     }
 
     @Override public boolean onPreDraw() {
+        TabIcon.sync(tab);
+        // the other tabs: Gboard's solid boxes go (Honor's path drops them too), or they sit on the glass as dark patches
+        if (tab.isShown() && !(tab.isSelected() || tab.isActivated()) && !HonorGlass.available()
+                && Prefs.b(tab.getContext(), Prefs.GLASS_ON)) {
+            Drawable own = tab.getBackground();
+            if (own != null && own == lens) own = stock;
+            if (own != null) idle = own;
+            if (tab.getBackground() != null) tab.setBackground(null);
+            lens = null;
+            stock = null;
+            return true;
+        }
         if (!tab.isShown() || tab.getWidth() <= 0 || tab.getHeight() <= 0
                 || !(tab.isSelected() || tab.isActivated()) || HonorGlass.available()
                 || !Prefs.b(tab.getContext(), Prefs.GLASS_ON)) {
@@ -61,6 +76,7 @@ final class UniversalTab implements View.OnAttachStateChangeListener, ViewTreeOb
 
     private void clear() {
         if (lens != null && tab.getBackground() == lens) tab.setBackground(stock);
+        if (idle != null && tab.getBackground() == null && !Prefs.b(tab.getContext(), Prefs.GLASS_ON)) tab.setBackground(idle);   // glass off
         lens = null;
         stock = null;
     }

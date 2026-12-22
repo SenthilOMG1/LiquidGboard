@@ -28,7 +28,10 @@ public final class Main {
         bundle = null;
         System.out.println("merged " + m.getPackageName() + " in " + (System.currentTimeMillis() - t0) + " ms");
         p.patchApp(m, code);
-        String abi = "arm64-v8a";
+        java.util.List<File> apks = new java.util.ArrayList<>();
+        for (File f : new File(a[0]).listFiles()) if (f.getName().endsWith(".apk")) apks.add(f);
+        String abi = NativeAbi.of(apks, new String[]{"arm64-v8a", "armeabi-v7a", "x86_64", "x86"});
+        if (abi == null) abi = "arm64-v8a";
         if (Patcher.hasDictation(m, abi)) {
             System.out.println("Rambler: dictation library already in this Gboard");
         } else if (a.length > 4) {

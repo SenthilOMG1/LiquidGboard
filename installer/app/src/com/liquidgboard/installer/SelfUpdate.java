@@ -144,13 +144,13 @@ final class SelfUpdate {
         final int id = pi.createSession(sp);
         BroadcastReceiver r = new BroadcastReceiver() {
             @Override public void onReceive(Context x, Intent i) {
-                if (i.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -2) != id) return;
+                if (!InstallAuth.authentic(i) || i.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -2) != id) return;
                 int st = i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
                 if (st == PackageInstaller.STATUS_PENDING_USER_ACTION) {
                     // only Android's own install confirmation, and only for a session of ours: on
                     // Android 12 this receiver is reachable by other apps, so the nested intent is checked
                     Intent confirm = i.getParcelableExtra(Intent.EXTRA_INTENT);
-                    boolean ok = confirm != null && ownSession(x, id) && systemActivity(x, confirm);
+                    boolean ok = ownSession(x, id) && InstallAuth.systemConfirm(x, confirm);
                     if (ok) {
                         confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                         try { x.startActivity(confirm); return; } catch (Throwable ignored) {}
@@ -182,7 +182,7 @@ final class SelfUpdate {
                 while ((n = in.read(b)) > 0) out.write(b, 0, n);
                 s.fsync(out);
             }
-            Intent cb = new Intent(ACTION).setPackage(c.getPackageName());
+            Intent cb = InstallAuth.statusIntent(c, ACTION);
             PendingIntent pend = PendingIntent.getBroadcast(c, id, cb, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE);
             s.commit(pend.getIntentSender());
         } catch (Throwable t) {
@@ -196,17 +196,6 @@ final class SelfUpdate {
         try {
             PackageInstaller.SessionInfo si = c.getPackageManager().getPackageInstaller().getSessionInfo(id);
             return si != null && c.getPackageName().equals(si.getInstallerPackageName());
-        } catch (Throwable t) {
-            return false;
-        }
-    }
-
-    /** The intent opens a system app's activity (the package installer's confirmation). */
-    private static boolean systemActivity(Context c, Intent i) {
-        try {
-            android.content.pm.ResolveInfo ri = c.getPackageManager().resolveActivity(i, 0);
-            return ri != null && ri.activityInfo != null
-                    && (ri.activityInfo.applicationInfo.flags & android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0;
         } catch (Throwable t) {
             return false;
         }

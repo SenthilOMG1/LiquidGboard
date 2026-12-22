@@ -33,6 +33,7 @@ final class LongPressEdit {
     private static boolean above;                      // bubble above a full-width picker
     private static View preview;                       // Gboard's key preview (popup) for this key
     private static final java.util.ArrayList<View> hiddenLabels = new java.util.ArrayList<>();
+    private static final java.util.ArrayList<Float> hiddenAlpha = new java.util.ArrayList<>();   // each one's own alpha
     private static float keyTop, keyBottom;
 
     private static final Runnable SHOW = new Runnable() {
@@ -77,7 +78,8 @@ final class LongPressEdit {
                 return false;                                                        // Gboard keeps tracking its picker
             }
             if (a == MotionEvent.ACTION_UP) {
-                boolean take = shown && selected;
+                // the lift point decides, not the last move: an UP can land back over an accent with no move between
+                boolean take = shown && selected && wants(sx, sy);
                 int ac = act;
                 View r0 = root;
                 if (take) {
@@ -171,7 +173,7 @@ final class LongPressEdit {
         ViewGroup g = (ViewGroup) b;
         for (int i = 0; i < g.getChildCount(); i++) {
             View ch = g.getChildAt(i);
-            if (ch.getAlpha() > 0f && !hiddenLabels.contains(ch)) { ch.setAlpha(0f); hiddenLabels.add(ch); }
+            if (ch.getAlpha() > 0f && !hiddenLabels.contains(ch)) { hiddenLabels.add(ch); hiddenAlpha.add(ch.getAlpha()); ch.setAlpha(0f); }
         }
     }
 
@@ -232,7 +234,9 @@ final class LongPressEdit {
         int d = bubbleSize();
         int[] o = new int[2];
         rv.getLocationOnScreen(o);
-        int screenW = root.getResources().getDisplayMetrics().widthPixels;
+        // the window we draw in, in screen pixels: a narrow / offset keyboard window is not the display,
+        // and a bubble placed outside it was clipped away while its hit area still took the lift
+        float winL = o[0], winR = o[0] + rv.getWidth(), winT = o[1], winB = o[1] + rv.getHeight();
         float x, y;
         int w = d, h = d;
         RectF pv = picker.isEmpty() ? previewRect() : null;
@@ -243,7 +247,7 @@ final class LongPressEdit {
         } else if (!picker.isEmpty()) {
             boolean wantFirst = Prefs.b(root.getContext(), Prefs.LONG_EDIT_FIRST);
             float right = picker.right + 6 * dp, left = picker.left - 6 * dp - d;
-            boolean fitsL = left >= 0, fitsR = right + d <= screenW;
+            boolean fitsL = left >= winL, fitsR = right + d <= winR;
             if (!fitsL && !fitsR) {
                 // a full-width picker: above it, at the chosen end
                 first = wantFirst;
@@ -265,7 +269,10 @@ final class LongPressEdit {
             y = keyTop - d - 6 * dp;                // where Gboard puts its own popup
         }
         bubble.card = picker.isEmpty();
-        if (pv == null) x = Math.max(4 * dp, Math.min(screenW - w - 4 * dp, x));
+        if (pv == null) {
+            x = Math.max(winL + 4 * dp, Math.min(winR - w - 4 * dp, x));
+            y = Math.max(winT, Math.min(winB - h, y));
+        }
         hit.set(x, y, x + w, y + h);
         ViewGroup.LayoutParams lp = bubble.getLayoutParams();
         if (lp != null && (lp.width != w || lp.height != h)) { lp.width = w; lp.height = h; bubble.setLayoutParams(lp); }
@@ -298,8 +305,12 @@ final class LongPressEdit {
         key = null;
         act = 0;
         picker.setEmpty();
-        for (View v : hiddenLabels) v.setAlpha(1f);
+        for (int i = 0; i < hiddenLabels.size(); i++) {
+            View v = hiddenLabels.get(i);
+            if (v.getAlpha() == 0f) v.setAlpha(hiddenAlpha.get(i));   // still our 0: Gboard hasn't set its own since
+        }
         hiddenLabels.clear();
+        hiddenAlpha.clear();
         preview = null;
     }
 

@@ -7,7 +7,6 @@ import static com.liquidglass.kb.Glass.generation;
 import static com.liquidglass.kb.Glass.idName;
 import static com.liquidglass.kb.Glass.trace;
 import static com.liquidglass.kb.GlassBody.BodyDrawable;
-import static com.liquidglass.kb.GlassBody.StripDrawable;
 import static com.liquidglass.kb.GlassBody.navSig;
 import static com.liquidglass.kb.GlassBody.navStripGlass;
 import static com.liquidglass.kb.GlassCaps.KeyDrawable;
@@ -84,7 +83,11 @@ final class GlassWindow {
      * of InputView, found by type, so any Gboard version) gets a "keep destination" blend mode, so
      * the fill draws nothing and the glass slab continues under the navigation buttons.
      */
-    /** Glass turned off: Gboard's own gesture-bar fill comes back. */
+    /** Our "draw nothing" blend mode: one instance, so a restore can tell our paints from Gboard's own. */
+    private static final android.graphics.PorterDuffXfermode KEEP_DST =
+            new android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.DST);
+
+    /** Glass turned off: Gboard's own gesture-bar fill comes back (only paints still carrying our mode). */
     static void restorePaddingFill(View root) {
         if (root.getTag(TAG_DONE + 8) == null) return;
         root.setTag(TAG_DONE + 8, null);
@@ -94,7 +97,7 @@ final class GlassWindow {
                     if (fl.getType() != android.graphics.Paint.class || java.lang.reflect.Modifier.isStatic(fl.getModifiers())) continue;
                     fl.setAccessible(true);
                     android.graphics.Paint p = (android.graphics.Paint) fl.get(root);
-                    if (p != null) p.setXfermode(null);
+                    if (p != null && p.getXfermode() == KEEP_DST) p.setXfermode(null);
                 }
             root.invalidate();
         } catch (Throwable t) {
@@ -112,7 +115,7 @@ final class GlassWindow {
                     fl.setAccessible(true);
                     android.graphics.Paint pt = (android.graphics.Paint) fl.get(root);
                     if (pt == null || pt.getXfermode() != null) continue;
-                    pt.setXfermode(new android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.DST));
+                    pt.setXfermode(KEEP_DST);
                     n++;
                 }
             }
@@ -126,7 +129,7 @@ final class GlassWindow {
     private static void clearFills(View v, int depth) {
         Drawable bg = v.getBackground();
         String cls = v.getClass().getSimpleName();
-        if (bg != null && !(bg instanceof BodyDrawable) && !(bg instanceof StripDrawable) && !cls.equals("KeyButtonView")) {      // buttons keep their ripple
+        if (bg != null && !(bg instanceof BodyDrawable) && !cls.equals("KeyButtonView")) {      // buttons keep their ripple
             String what = cls + " " + bg.getClass().getSimpleName()
                     + (bg instanceof ColorDrawable ? String.format("#%08x", ((ColorDrawable) bg).getColor()) : "");
             if (navLogged.add(what)) L.d("ime nav fill cleared: " + what);

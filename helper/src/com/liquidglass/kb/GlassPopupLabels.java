@@ -57,7 +57,7 @@ final class GlassPopupLabels {
             }
             icon.pass = pass;
             GlassLabels.paintUniversal(view, color);
-        } else if (view instanceof ViewGroup && !view.getClass().getName().endsWith("CardView")) {
+        } else if (view instanceof ViewGroup && !GlassSkin.isCard(view)) {
             ViewGroup group = (ViewGroup) view;
             for (int i = 0; i < group.getChildCount(); i++) visit(group.getChildAt(i), color, picker);
         }

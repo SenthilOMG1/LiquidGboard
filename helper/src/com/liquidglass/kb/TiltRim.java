@@ -24,11 +24,14 @@ final class TiltRim {
     private static final ArrayList<WeakReference<Drawable>> lit = new ArrayList<>();
 
     private float keyX = Float.NaN, keyY, keyEdge;
+    private final int[] hostAt = new int[2];
     private int keyOx, keyOy, keyL, keyT, keyR, keyB;
     private boolean keyDark;
 
+    private static final int[] slabAt = new int[2];   // UI thread only: draw-time scratch, no allocation per frame
+
     static void slab(View host, android.graphics.RectF slab) {
-        int[] p = new int[2];
+        int[] p = slabAt;
         host.getLocationOnScreen(p);
         slabScreen.set(Math.round(slab.left) + p[0], Math.round(slab.top) + p[1], Math.round(slab.right) + p[0], Math.round(slab.bottom) + p[1]);
     }
@@ -63,7 +66,7 @@ final class TiltRim {
             keyX = Float.NaN;                                 // rebuild the light when AI ends
             return Math.max(2f, HonorGlass.aiEdgeThickness) * dp * 0.55f;
         }
-        int[] p = new int[2];
+        int[] p = hostAt;
         host.getLocationOnScreen(p);
         Rect s = slabScreen.isEmpty() ? null : slabScreen;
         int l = s != null ? s.left : fallback.left + p[0], t = s != null ? s.top : fallback.top + p[1];

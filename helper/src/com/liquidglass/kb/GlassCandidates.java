@@ -30,12 +30,14 @@ final class GlassCandidates {
     static final int TAG_WORD = 0x6c6b001c;
 
     static void reconcileUniversal(View key, GlassCaps.KeyDrawable pill) {
-        TextView label = firstText(key);
-        String word = label == null || label.getText() == null ? "" : label.getText().toString();
+        TextView label = PillContent.label(key);
+        String word = PillContent.word(label);
         if (word.equals(key.getTag(TAG_WORD))) return;
         key.setTag(TAG_WORD, word);
         if (word.trim().isEmpty()) {
             pill.setPill(new RectF());
+            key.setTag(TAG_CAP, null);
+            key.setTag(TAG_CAP_R, null);
             return;
         }
         float dp = key.getResources().getDisplayMetrics().density;
@@ -45,7 +47,11 @@ final class GlassCandidates {
         float drop = inHeader(key) ? headerDrop(dp) : 0f;
         float cx = key.getWidth() / 2f, cy = key.getHeight() / 2f + drop;
         shiftContent(key, drop);
-        pill.setPill(new RectF(cx - width / 2f, cy - height / 2f, cx + width / 2f, cy + height / 2f));
+        RectF shape = new RectF(cx - width / 2f, cy - height / 2f, cx + width / 2f, cy + height / 2f);
+        pill.setPill(shape);
+        // like Honor's candidatePill: the pill's box + radius are what the liquid merge reads
+        key.setTag(TAG_CAP, new RectF(shape));
+        key.setTag(TAG_CAP_R, Math.min(width, height) / 2f);
     }
 
     /** Honor suggestion pill hugging its word (re-run from the frame guard when the word changes). */

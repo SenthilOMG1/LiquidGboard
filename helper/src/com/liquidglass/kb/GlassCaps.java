@@ -144,6 +144,7 @@ final class GlassCaps {
         boolean noBlur;
         float panelRadius;
         private RectF pill;
+        private final FingerGlow finger = new FingerGlow();
 
         static KeyDrawable pill(View view, boolean dark, float dp, RectF shape) {
             KeyDrawable drawable = new KeyDrawable(view, dark, dp);
@@ -164,6 +165,9 @@ final class GlassCaps {
             accent = color;
             invalidateSelf();
         }
+
+        /** The gliding highlight behind a row of chips: the row's background, but the row itself is not a glass pill. */
+        boolean lens;
 
         void setPill(RectF shape) {
             if (shape.equals(pill)) return;
@@ -252,7 +256,7 @@ final class GlassCaps {
             Object kc = key.getTag(TAG_CAP);
             if (!panel && !round && kc instanceof RectF) cap.set((RectF) kc);   // centred on the label (issue #1)
             if (round) {
-                float d = Math.min(b.width(), b.height()) - 10 * dp;
+                float d = GlassGeometry.roundSize(b.width(), b.height(), dp);
                 cap.set(b.exactCenterX() - d / 2f, b.exactCenterY() - d / 2f + drop, b.exactCenterX() + d / 2f, b.exactCenterY() + d / 2f + drop);
             }
             if (pill != null) cap.set(pill);
@@ -413,6 +417,7 @@ final class GlassCaps {
                         c.drawRect(0, 0, cap.width(), cap.height(), glass);
                     }
                     c.restore();
+                    if (!panel && m == null) finger.draw(c, key, cap, r, dark, dp);   // Honor's fingertip light, drawn
                     Universal.failures = 0;                                  // "in a row": a good frame clears it
                     return;
                 } catch (Throwable t) {
@@ -431,6 +436,7 @@ final class GlassCaps {
             c.drawRoundRect(innerEdge, r - 1.5f * dp, r - 1.5f * dp, lip);
             c.drawRoundRect(outerEdge, r, r, rim);
             c.drawRoundRect(outerEdge, r, r, fringe);
+            if (!panel && !merged) finger.draw(c, key, cap, r, dark, dp);
         }
 
         @Override public boolean isStateful() { return true; }
@@ -444,23 +450,30 @@ final class GlassCaps {
             return true;
         }
 
+        /**
+         * Press jelly of drawn glass the finger spring doesn't drive (chips, tabs, side buttons): the
+         * same swell / lift / wobble as the Honor path's Probe.jelly, so both paths feel alike.
+         */
         private void animate(final boolean down) {
-            if (Goo.owns(key)) return; // the finger-tracked spring owns scale: never fight it
-            float amount = Prefs.i(key.getContext(), Prefs.JELLY) / (float) Prefs.defInt(Prefs.JELLY);
-            if (amount == 0f) return;
+            if (Goo.owns(key)) {           // the finger-tracked spring owns scale: never fight it
+                if (!down) resetPress();   // and nothing of an earlier press animation may stay lit
+                return;
+            }
+            final float amount = Prefs.i(key.getContext(), Prefs.JELLY) / 100f;
+            if (amount <= 0.01f) return;
             if (anim != null) anim.cancel();
             anim = ValueAnimator.ofFloat(press, down ? 1f : 0f);
-            anim.setDuration(down ? 90 : 420);
-            // Release overshoots below zero and settles: the cap wobbles back like a droplet
+            anim.setDuration(down ? 90 : 460);
+            // Release overshoots and settles: the cap wobbles back like a droplet (Probe's curve)
             anim.setInterpolator(down ? new PathInterpolator(0.2f, 0f, 0f, 1f)
-                    : new PathInterpolator(0.34f, 1.56f, 0.64f, 1f));
+                    : new PathInterpolator(0.3f, 1.35f, 0.6f, 1f));
             anim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
                 @Override public void onAnimationUpdate(ValueAnimator a) {
-                    if (Goo.recentlyTouched(key)) { a.cancel(); return; }   // the finger spring took over
+                    if (Goo.recentlyTouched(key)) { press = 0f; a.cancel(); invalidateSelf(); return; }   // the finger spring took over
                     press = (Float) a.getAnimatedValue();
-                    float sq = press * amount;
-                    key.setScaleX(1f + 0.06f * sq);
-                    key.setScaleY(1f - 0.08f * sq);
+                    key.setScaleX(1f + 0.08f * amount * press);
+                    key.setScaleY(1f - 0.1f * amount * press);
+                    key.setTranslationY(-1.5f * dp * amount * press);
                     invalidateSelf();
                 }
             });
