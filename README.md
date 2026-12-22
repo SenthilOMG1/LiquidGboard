@@ -10,7 +10,7 @@ melt into each other when you drag, and every touch is tuned on Honor's Magic Ha
 
 <p align="center"><img src="media/demo.gif" width="320" alt="LiquidGboard: liquid glass keys, emoji panel and accent picker"></p>
 
-<p align="center"><a href="https://github.com/SenthilOMG1/LiquidGboard/releases/latest/download/LiquidGboard-Installer.apk"><b>⬇ Download the LiquidGboard Installer</b></a> · patches the Gboard already on your phone, no computer needed<br>⭐ If you like it, star the repo: it helps other people find LiquidGboard<br>🎬 Made a video of your keyboard? Tag <a href="https://www.tiktok.com/@sen_t_hil">@sen_t_hil</a> on TikTok</p>
+<p align="center"><a href="https://github.com/SenthilOMG1/LiquidGboard/releases/latest/download/LiquidGboard-Installer.apk"><b>⬇ Download the LiquidGboard Installer</b></a> · patches the Gboard already on your phone, no computer needed<br>🧩 Use Morphe? <a href="https://github.com/SenthilOMG1/LiquidGboard-Morphe">Get the LiquidGboard patches for Morphe</a><br>⭐ If you like it, star the repo: it helps other people find LiquidGboard<br>🎬 Made a video of your keyboard? Tag <a href="https://www.tiktok.com/@sen_t_hil">@sen_t_hil</a> on TikTok</p>
 
 > Unofficial and independent. Not affiliated with Google or Honor. This repository contains **no
 > Gboard code or APKs**: the patcher modifies a copy of Gboard you obtain yourself. See [NOTICE](NOTICE).
@@ -113,7 +113,7 @@ then to the next keyboard, which is normal Gboard. Turn normal Gboard off in Set
 
 ## Install
 
-Two ways, both use **your own Gboard**. Nothing of Google's is ever downloaded from this project.
+Three ways, all use **your own Gboard**. Nothing of Google's is ever downloaded from this project.
 
 ### Option A: the Installer app (easiest, on your phone)
 
@@ -160,6 +160,14 @@ java -cp APKEditor.jar:engine com.liquidgboard.engine.Main <folder with base.apk
 ```
 
 To build the installer itself: `installer/build-installer.sh <APKEditor.jar> <helper classes.dex>`.
+
+### Option C: Morphe
+
+If you already use [Morphe](https://morphe.software) Manager, add
+[LiquidGboard-Morphe](https://github.com/SenthilOMG1/LiquidGboard-Morphe) as a source and patch Gboard there
+([add it in one tap](https://morphe.software/add-source?github=SenthilOMG1/LiquidGboard-Morphe)). You get the same
+keyboard, without Rambler voice typing. It supports Gboard 18.4.1, 18.6.3 and 18.8.4, and installs as its own
+keyboard, separate from one made with the installer.
 
 ### Requirements
 
