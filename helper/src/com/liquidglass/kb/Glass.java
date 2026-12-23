@@ -355,6 +355,7 @@ public final class Glass {
         }
         if (root.getTag(TAG_POPUP_ROOT) == null) {
             try { PureHeader.sync(root); } catch (Throwable t) { L.e("pure header", t); }
+            try { PureFloat.sync(root); } catch (Throwable t) { L.e("pure float", t); }
             try { GlassHeader.holdBackgrounds(); } catch (Throwable t) { L.e("header hold", t); }   // every frame, unthrottled
             try { headerTick(root); } catch (Throwable t) { L.e("header tick", t); }
             // a floating keyboard is dragged / resized with setX / setY: no layout pass, so the glass

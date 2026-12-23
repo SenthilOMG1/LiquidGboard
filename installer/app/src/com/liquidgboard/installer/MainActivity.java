@@ -46,7 +46,7 @@ import java.util.zip.ZipFile;
 public final class MainActivity extends Activity {
     static final String TARGET_PACKAGE = "com.liquidgboard.keyboard";
     /** Version of the keyboard features this installer builds (helper code). Bump with every release. */
-    static final String KEYBOARD_VERSION = "1.05";
+    static final String KEYBOARD_VERSION = "1.06";
     private LinearLayout updateCard;
     private TextView updateText;
     private static final int PICK_RAMBLER = 41;

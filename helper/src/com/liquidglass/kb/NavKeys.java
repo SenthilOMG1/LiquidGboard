@@ -87,27 +87,42 @@ final class NavKeys {
     private static boolean dress(View frame, String name, int kind) {
         View v = named(frame, name);
         if (!(v instanceof ImageView)) return false;
-        if (v.getVisibility() != View.VISIBLE) v.setVisibility(View.VISIBLE);
-        Object tag = v.getTag(TAG_ICON);
-        NavIcon icon;
-        if (tag instanceof NavIcon) {
-            icon = (NavIcon) tag;
-        } else {
-            icon = new NavIcon(kind, v.getResources().getDisplayMetrics().density);
-            v.setTag(TAG_ICON, icon);
-            Touch t = new Touch(kind, icon);
-            v.setOnTouchListener(t);
-            v.setAccessibilityDelegate(t.talkBack);
-            v.setContentDescription(kind == NavIcon.EMOJI ? "Emoji" : "Voice typing");
-        }
+        int want = PureFloat.showing() ? View.INVISIBLE : View.VISIBLE;       // a floating keyboard has its own two
+        if (v.getVisibility() != want) v.setVisibility(want);
+        if (!(v.getTag(TAG_ICON) instanceof NavIcon)) wire(v, kind);
         // never setImageDrawable: Android casts its own drawable type back out of this view
         ImageView img = (ImageView) v;
         if (img.getImageAlpha() != 0) img.setImageAlpha(0);
+        tint(v);
+        return true;
+    }
+
+    /** The floating keyboard just showed its own buttons: Android's go now, not at the next look at the bar. */
+    static void floated() {
+        View frame = GlassWindow.navFrame();
+        if (frame == null || !frame.isAttachedToWindow()) return;
+        for (String name : new String[]{"input_method_nav_back", "input_method_nav_ime_switcher"}) {
+            View v = named(frame, name);
+            if (v != null && v.getTag(TAG_ICON) instanceof NavIcon && v.getVisibility() == View.VISIBLE) v.setVisibility(View.INVISIBLE);
+        }
+    }
+
+    /** Glyph, touch and TalkBack for one of the two buttons. */
+    static void wire(View v, int kind) {
+        NavIcon icon = new NavIcon(kind, v.getResources().getDisplayMetrics().density);
+        v.setTag(TAG_ICON, icon);
+        Touch t = new Touch(kind, icon);
+        v.setOnTouchListener(t);
+        v.setAccessibilityDelegate(t.talkBack);
+        v.setContentDescription(kind == NavIcon.EMOJI ? "Emoji" : "Voice typing");
+    }
+
+    static void tint(View v) {
+        NavIcon icon = (NavIcon) v.getTag(TAG_ICON);
         if (v.getForeground() != icon) v.setForeground(icon);
         int color = GlassLabels.labelColor(v.getContext());
         if (color == 0) color = GlassLabels.universalColor(Glass.dark(v.getContext()));
         icon.set(color, icon == Touch.down);
-        return true;
     }
 
     private static View named(View v, String name) {

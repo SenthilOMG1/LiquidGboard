@@ -49,7 +49,7 @@ app behind is Honor-only: stock Android doesn't let a keyboard read another app'
 Just letters, space and return, off by default (LiquidGboard settings > Pure mode). Your Gboard settings come back when you turn it off.
 - **The bar above the keys folds away** and returns only when there are words to pick. A second switch turns suggestions off for good.
 - **Emoji and voice move to the navigation bar**, where the hide-keyboard and switch-keyboard buttons were. Hold them for the old
-  actions. Phones without that bar keep the emoji key in the row.
+  actions. A floating keyboard carries both in its own bottom bar. Phones without that bar keep the emoji key in the row.
 - **Hold ?123** for Gboard's toolbar menu: clipboard, translate, one-handed, settings.
 
 ### Liquid motion
