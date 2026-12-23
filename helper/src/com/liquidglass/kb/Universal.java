@@ -3,10 +3,6 @@ package com.liquidglass.kb;
 import android.content.Context;
 import android.graphics.RenderEffect;
 import android.graphics.RuntimeShader;
-import android.hardware.Sensor;
-import android.hardware.SensorEvent;
-import android.hardware.SensorEventListener;
-import android.hardware.SensorManager;
 import android.os.Build;
 import android.view.View;
 
@@ -18,14 +14,15 @@ import java.util.ArrayList;
  *
  * An app can't read another app's pixels, so a keyboard can't refract the app behind it on stock
  * Android. Instead: the system's cross-window blur does the backdrop (composited by SurfaceFlinger,
- * free for us), and an AGSL shader draws each key as a glass lens over it: rounded-rect SDF, the
- * bright compressed rim of a thick lens, spectral dispersion at the edge and a specular highlight
- * lit by a light that follows the phone's tilt (gravity sensor). Where we do own the pixels, the
+ * free for us), and an AGSL shader draws each key as a glass lens over it: a flat clear
+ * pane (rounded-rect SDF) with one hairline of light at its edge, like Honor's keys, under a
+ * fixed light, that bends {@link Backdrop} by Snell's law. No painted rainbow: colour at
+ * the edge with nothing bending behind it only looks like a sticker. Where we do own the pixels, the
  * refraction is real: a pressed key bends and magnifies its own letter.
  *
  * Shader maths adapted from QWEA0/Liquid-Glass-Android (MIT) and Honor's HnFusionView approach;
- * the edge lighting (fresnel rim, angled glare + opposite glare, dark edge band) follows
- * liquid-glass-studio by iyinchao (MIT), minus the background refraction.
+ * the idea of
+ * lighting the edge by fresnel comes from liquid-glass-studio by iyinchao (MIT).
  */
 final class Universal {
     private Universal() {}
@@ -40,11 +37,16 @@ final class Universal {
 
     // ------------------------------------------------------------------ key cap (drawn glass)
 
-    static final String CAP = ""
+    static final String CAP = Backdrop.FIELD
             + "uniform float2 size;      // cap A size, px (coordinates: cap A's top-left = 0,0)\n"
             + "uniform float radius;     // corner radius, px\n"
             + "uniform float dark;       // 1 = dark glass\n"
-            + "uniform float2 light;     // light direction (from tilt)\n"
+            + "uniform float2 origin;    // this cap's top-left on the screen\n"
+            + "uniform float refr;       // Refraction, 1 = default\n"
+            + "uniform float clearK;     // Transparency 0..1\n"
+            + "uniform float milkK;      // Frost's milk, for popups: nothing behind them shows it through\n"
+            + "uniform float coverK;     // how much the pane hides of what is behind the keyboard\n"
+            + "uniform float refracts;   // 0 = the slab is not known yet: plain glass\n"
             + "uniform float press;      // 0..1\n"
             + "uniform float dp;\n"
             + "uniform float density;    // 1 = key, >1 = popup / panel (denser over other keys)\n"
@@ -54,7 +56,6 @@ final class Universal {
             + "uniform float k;          // smooth-min blend radius\n"
             + "uniform float tintK;      // fine-tune multipliers, 1 = default\n"
             + "uniform float edgeK;\n"
-            + "uniform float dispK;\n"
             + "uniform float depthK;\n"
             + "uniform float thickK;\n"
             + "float sdRound(float2 p, float2 b, float r) {\n"
@@ -77,42 +78,71 @@ final class Universal {
             + "  float d = field(xy);\n"
             + "  float aa = 1.0 - smoothstep(-0.75, 0.75, d);\n"
             + "  if (aa <= 0.0) return half4(0);\n"
-            + "  float e = 0.5;\n"
-            + "  float2 g = float2(field(xy + float2(e, 0)) - field(xy - float2(e, 0)), field(xy + float2(0, e)) - field(xy - float2(0, e)));\n"
-            + "  float2 n = normalize(g + 1e-5);\n"
-            + "  float2 c = size * 0.5;\n"
-            + "  float2 p = xy - c;\n"
+            + "  float2 n;\n"
+            + "  if (merge < 0.5) {              // a plain key: the edge's direction straight from its shape, no extra samples\n"
+            + "    float2 pq = xy - size * 0.5;\n"
+            + "    float2 m = abs(pq) - size * 0.5 + radius;\n"
+            + "    n = m.x > 0.0 && m.y > 0.0 ? normalize(m) : m.x > m.y ? float2(1.0, 0.0) : float2(0.0, 1.0);\n"
+            + "    n *= float2(pq.x < 0.0 ? -1.0 : 1.0, pq.y < 0.0 ? -1.0 : 1.0);\n"
+            + "  } else {\n"
+            + "    float e = 0.5;\n"
+            + "    n = normalize(float2(field(xy + float2(e, 0)) - field(xy - float2(e, 0)), field(xy + float2(0, e)) - field(xy - float2(0, e))) + 1e-5);\n"
+            + "  }\n"
             + "  float v = clamp(xy.y / size.y, 0.0, 1.0);\n"
-            + "  float depth = max(-d, 0.0) / depthK;\n"
-            + "  float body = (mix(0.15, 0.10, v) + 0.08 * press) * density * tintK;\n"
+            + "  // Honor's key next to ours: a flat, even pane; all the light sits in a hairline at the edge, strongest where\n"
+            + "  // it faces the light and where it leaves the glass again on the far side, almost gone in between\n"
+            + "  const float2 ld = float2(-0.349, -0.937);\n"
+            + "  float cs = dot(n, ld);\n"
+            + "  // stays a hairline with every slider at 100 (they are shared with Honor's glass, where that looks right):\n"
+            + "  float w = dp * mix(0.55, 0.85, clamp(thickK * 0.58, 0.0, 1.0));\n"
+            + "  float line = exp(-(d * d) / (w * w));\n"
+            + "  float near = max(cs, 0.0), far = max(-cs, 0.0);\n"
+            + "  float edge = line * (0.12 + 0.50 * near * near * near + 0.26 * far * far * far);\n"
+            + "  // the edge's light bleeds a little into the pane, no further than the corner's curve\n"
+            + "  float inset = max(1.0, min(min(4.0 * dp * depthK, radius), min(size.x, size.y) * 0.4));\n"
+            + "  float u = 1.0 - clamp(-d / inset, 0.0, 1.0);\n"
+            + "  float bleed = u * u * u * 0.035 * near;\n"
+            + "  float body = (0.115 + 0.08 * press) * density * tintK;\n"
             + "  if (dark < 0.5) body = min(0.9, (mix(0.50, 0.40, v) + 0.10 * press) * mix(1.0, density, 0.5) * tintK);\n"
             + "  // a popup over the keys: tint makes it denser, never white (white letters on it vanished at high tint)\n"
             + "  if (dark > 0.5 && density > 1.0) body = min(body, 0.16 + 0.08 * press);\n"
-            + "  float2 ld = -normalize(light + 1e-5);\n"
-            + "  float cs = dot(n, ld);\n"
-            + "  float facing = max(cs, 0.0);\n"
-            + "  // fresnel rim (liquid-glass-studio refFresnel): crisp thin edge, brighter on the lit side\n"
-            + "  float fres = pow(1.0 - clamp(depth / (1.3 * dp), 0.0, 1.0), 3.0);\n"
-            + "  float rimLit = fres * (0.16 + 0.34 * facing) * edgeK;\n"
-            + "  // glare (liquid-glass-studio glare): angled streak on the lit side + weaker opposite reflection\n"
-            + "  float lobe = pow(cs * cs, 1.4);\n"
-            + "  float side = mix(0.30, 1.0, smoothstep(-0.15, 0.15, cs));\n"
-            + "  float glareGeo = pow(1.0 - clamp(depth / (3.2 * dp), 0.0, 1.0), 2.2);\n"
-            + "  float glare = lobe * side * glareGeo * (0.62 - 0.14 * dark) * (1.0 - 0.35 * press) * edgeK;\n"
-            + "  // soft lit bevel under the rim\n"
-            + "  float bevel = smoothstep(0.0, 1.0, 1.0 - clamp(depth / (6.0 * dp), 0.0, 1.0)) * facing * 0.06;\n"
-            + "  float ang = atan(n.y, n.x);\n"
-            + "  float3 spectrum = 0.5 + 0.5 * cos(ang * 2.0 + float3(0.0, 2.094, 4.188));\n"
-            + "  float fringe = fres * facing * 0.07 * dispK;\n"
-            + "  float pool = press * exp(-dot(p / c, p / c) * 1.6) * 0.16;\n"
-            + "  float glow = clamp(body + rimLit + glare + bevel + pool, 0.0, 1.0);\n"
-            + "  // dark inner edge band (liquid-glass-studio darkEdge): thin shade just inside the rim, softer on the lit side\n"
-            + "  float bandIn = smoothstep(0.6 * dp, 1.4 * dp, depth);\n"
-            + "  float bandOut = 1.0 - smoothstep(2.2 * dp * thickK, 4.2 * dp * thickK, depth);\n"
-            + "  float band = bandIn * bandOut * (0.07 + 0.07 * dark) * (1.0 - 0.6 * facing);\n"
-            + "  float3 col = float3(1.0) * glow + (spectrum - 0.5) * fringe;\n"
-            + "  float a = clamp(glow + fringe * 0.5 + band * (1.0 - glow), 0.0, 1.0);\n"
-            + "  col = clamp(col, float3(0.0), float3(a));\n"
+            + "  float glow = clamp(body + (edge + bleed) * min(edgeK, 1.2), 0.0, 1.0);\n"
+            + "  float a = glow;\n"
+            + "  float3 col = float3(glow);\n"
+            + "  if (refracts > 0.5) {\n"
+            + "    // Real refraction. The pane is flat on top and rounds off at its edge along a squircle; it lies a little above\n"
+            + "    // the picture. A ray straight down hits the surface, turns by Snell's law (glass, 1.5) and lands further in:\n"
+            + "    // clear in the middle, and at the rim the key's far side swings into view, squeezed.\n"
+            + "    float rim = max(1.0, min(min(13.0 * dp * clamp(depthK, 0.6, 1.4), radius * 1.15), min(size.x, size.y) * 0.46));\n"
+            + "    float t = clamp(-d / rim, 0.02, 1.0);\n"
+            + "    float i1 = 1.0 - t, i3 = i1 * i1 * i1;\n"
+            + "    float hgt = sqrt(sqrt(max(1.0 - i3 * i1, 1e-4)));\n"
+            + "    float rise = i3 / (hgt * hgt * hgt) * clamp(thickK, 0.6, 1.5);\n"
+            + "    float s1 = rise / sqrt(1.0 + rise * rise);\n"
+            + "    float s2 = s1 / 1.5;\n"
+            + "    float c1a = sqrt(max(1.0 - s1 * s1, 0.0)), c2a = sqrt(1.0 - s2 * s2);\n"
+            + "    float bendT = (s1 * c2a - c1a * s2) / (c1a * c2a + s1 * s2);\n"
+            + "    float2 q = origin + xy - n * bendT * (30.0 + 12.0 * hgt) * dp * refr * (1.0 + 0.35 * press);\n"
+            + "    // where rays crowd together the glass gathers light\n"
+            + "    float3 pane = back(q) * (1.20 + 0.55 * bendT + 0.08 * press) + 0.045 * tintK;\n"
+            + "    // see-through glass has no colour of its own: a faint neutral film in the middle, and at the rim a narrow\n"
+            + "    // band of bent light, strongest where the edge faces up or down and quiet along the sides\n"
+            + "    float mid = 1.0 - smoothstep(0.10, 0.55, bendT);\n"
+            + "    float grey = dot(pane, float3(0.2126, 0.7152, 0.0722));\n"
+            + "    pane = mix(pane, float3(grey), 0.45 * clearK);\n"
+            + "    float3 film = float3(0.17, 0.175, 0.19) + 0.10 * press;\n"
+            + "    pane = mix(pane, film, 0.80 * clearK * mid);\n"
+            + "    if (density > 1.0) pane = mix(pane, MILK, milkK);\n"
+            + "    pane *= 1.0 - 0.45 * clearK * (1.0 - mid) * (1.0 - cs * cs);\n"
+            + "    float cover = mix(density > 1.0 ? 0.90 : coverK, mix(0.96, 0.62, clearK), smoothstep(0.05, mix(0.35, 0.60, clearK), bendT));\n"
+            + "    if (density > 1.0) cover = max(cover, 0.90);\n"
+            + "    float hair = (edge + bleed) * min(edgeK, 1.2);\n"
+            + "    pane *= min(1.0, 0.62 / max(max(pane.r, pane.g), max(pane.b, 0.01)));\n"
+            + "    col = pane * cover;\n"
+            + "    col = col + hair * (1.0 - col);\n"
+            + "    a = cover + hair * (1.0 - cover);\n"
+            + "  }\n"
+            + "  col = min(col, float3(a));\n"
             + "  return half4(half3(col) * half(aa), half(a * aa));\n"
             + "}\n";
 
@@ -123,26 +153,13 @@ final class Universal {
             + "uniform float2 size;\n"
             + "uniform float2 at;       // lens centre (finger / key centre)\n"
             + "uniform float k;         // 0..1 strength\n"
-            + "uniform float dispersion;\n"
             + "uniform float refr;      // fine-tune Refraction multiplier, 1 = default\n"
             + "half4 main(float2 xy) {\n"
             + "  float2 d = xy - at;\n"
             + "  float r = length(d) / (min(size.x, size.y) * 0.55);\n"
             + "  float bulge = k * 0.20 * refr * exp(-r * r * 1.8);   // magnify toward the centre\n"
             + "  float2 base = at + d * (1.0 - bulge);\n"
-            + "  // a touch of chromatic dispersion where the lens bends hardest\n"
-            + "  float2 disp = d * k * 0.012 * dispersion * smoothstep(0.2, 0.9, r);\n"
-            + "  half4 m = content.eval(base);\n"
-            + "  half4 sr = content.eval(base + disp);\n"
-            + "  half4 sb = content.eval(base - disp);\n"
-            + "  // dispersion on STRAIGHT colour: a shifted sample that lands off the cap (see-through) lends no\n"
-            + "  // colour. Mixing premultiplied channels dropped red at the rim: a teal ring and a greenish letter\n"
-            + "  half3 cm = m.a > 0.004 ? m.rgb / m.a : half3(1.0);\n"
-            + "  half red = sr.a > 0.004 ? sr.r / sr.a : cm.r;\n"
-            + "  half bl = sb.a > 0.004 ? sb.b / sb.a : cm.b;\n"
-            + "  // alpha only from the keycap itself: the lens never paints the square box round the cap\n"
-            + "  half a = m.a;\n"
-            + "  return half4(clamp(half3(red, cm.g, bl), 0.0, 1.0) * a, a);\n"
+            + "  return content.eval(base);\n"
             + "}\n";
 
     private static final int TAG_LENS = 0x6c6b0040;
@@ -150,7 +167,7 @@ final class Universal {
 
     private static final class LensState {
         final RuntimeShader shader = new RuntimeShader(LENS);
-        float strength = Float.NaN, x = Float.NaN, y = Float.NaN, refraction = Float.NaN, dispersion = Float.NaN;
+        float strength = Float.NaN, x = Float.NaN, y = Float.NaN, refraction = Float.NaN;
         int width, height;
     }
 
@@ -167,7 +184,6 @@ final class Universal {
             }
             float k = Math.min(1f, strength);
             float refr = GlassTune.refraction(key.getContext());
-            float dispersion = GlassTune.dispersion(key.getContext());
             int width = Math.max(1, key.getWidth()), height = Math.max(1, key.getHeight());
             LensState state = (LensState) key.getTag(TAG_LENS_STATE);
             if (state == null) {
@@ -176,7 +192,7 @@ final class Universal {
             }
             boolean sameSize = state.width == width && state.height == height;
             boolean sameRefraction = state.refraction == refr;
-            if (key.getTag(TAG_LENS) != null && sameSize && sameRefraction && state.dispersion == dispersion
+            if (key.getTag(TAG_LENS) != null && sameSize && sameRefraction
                     && Math.abs(state.strength - k) < 0.03f
                     && Math.abs(state.x - fx) < 2f && Math.abs(state.y - fy) < 2f) return;
 
@@ -184,7 +200,6 @@ final class Universal {
             if (state.x != fx || state.y != fy) state.shader.setFloatUniform("at", fx, fy);
             if (state.strength != k) state.shader.setFloatUniform("k", k);
             if (!sameRefraction) state.shader.setFloatUniform("refr", refr);
-            if (state.dispersion != dispersion) state.shader.setFloatUniform("dispersion", dispersion);
             key.setRenderEffect(RenderEffect.createRuntimeShaderEffect(state.shader, "content"));
             state.width = width;
             state.height = height;
@@ -192,7 +207,6 @@ final class Universal {
             state.y = fy;
             state.strength = k;
             state.refraction = refr;
-            state.dispersion = dispersion;
             key.setTag(TAG_LENS, Boolean.TRUE);
         } catch (Throwable t) {
             lensBroken = true;
@@ -204,12 +218,10 @@ final class Universal {
         }
     }
 
-    // ------------------------------------------------------------------ tilt light
+    // ------------------------------------------------------------------ light
 
-    static volatile float lightX = 0.35f, lightY = 0.94f;   // default: light from the top, a bit left
-    private static SensorManager sm;
-    private static boolean listening;
-    private static long lastInvalidate;
+    /** Light from the top, a little left. Fixed: it used to follow the phone's tilt (a gimmick, and it kept redrawing). */
+    static final float lightX = 0.35f, lightY = 0.94f;
     private static final ArrayList<WeakReference<View>> keys = new ArrayList<>();
 
     static void setKeys(ArrayList<View> ks) {
@@ -217,73 +229,17 @@ final class Universal {
         for (View k : ks) keys.add(new WeakReference<>(k));
     }
 
-    private static float sentX = 0.35f, sentY = 0.94f;   // the light the keys were last redrawn with
-    private static int rotation;
-    private static long rotationAt;
-
-    /** The keyboard's display rotation, re-read at most twice a second (it only changes on a turn). */
-    private static int rotation(long now) {
-        if (now - rotationAt < 500) return rotation;
-        rotationAt = now;
+    /** Redraw the caps round a point on the screen (finger light), not the whole board. */
+    static void redraw(float x, float y, float reach) {
         for (WeakReference<View> w : keys) {
             View k = w.get();
-            android.view.Display d = k != null ? k.getDisplay() : null;
-            if (d != null) { rotation = d.getRotation(); break; }
-        }
-        return rotation;
-    }
-
-    private static final SensorEventListener GRAVITY = new SensorEventListener() {
-        @Override public void onSensorChanged(SensorEvent e) {
-            // gravity in the screen plane -> the light sits "above" the phone and slides as you tilt.
-            // The sensor reports in the phone's natural orientation: turned to landscape, its x is the
-            // screen's y, so remap to the displayed keyboard's axes first
-            long now = android.os.SystemClock.uptimeMillis();
-            int rot = rotation(now);
-            float ax = e.values[0], ay = e.values[1], sx, sy;
-            switch (rot) {
-                case android.view.Surface.ROTATION_90:  sx = -ay; sy = ax;  break;
-                case android.view.Surface.ROTATION_180: sx = -ax; sy = -ay; break;
-                case android.view.Surface.ROTATION_270: sx = ay;  sy = -ax; break;
-                default:                                sx = ax;  sy = ay;
-            }
-            float gx = -sx / 9.81f, gy = sy / 9.81f;
-            float nx = 0.8f * lightX + 0.2f * Math.max(-1f, Math.min(1f, gx * 1.4f + 0.2f));
-            float ny = 0.8f * lightY + 0.2f * (0.75f + 0.25f * Math.max(-1f, Math.min(1f, gy)));   // flat phone: light still from the top
-            lightX = nx;
-            lightY = ny;
-            // against the light last DRAWN, not the previous sample: a slow tilt moves a little each
-            // sample, never passed the step, and the light then jumped on some unrelated redraw
-            float moved = Math.abs(nx - sentX) + Math.abs(ny - sentY);
-            if (moved > 0.03f && now - lastInvalidate > 50) {      // <= 20 Hz, only on a real tilt
-                lastInvalidate = now;
-                sentX = nx;
-                sentY = ny;
-                for (WeakReference<View> w : keys) {
-                    View k = w.get();
-                    if (k != null && k.isShown() && k.getBackground() != null) k.getBackground().invalidateSelf();
-                }
-                TiltRim.tilt();                                      // the slab's rim follows the same light
-            }
-        }
-        @Override public void onAccuracyChanged(Sensor s, int a) {}
-    };
-
-    /** Tilt light only while the keyboard is on screen (no battery cost when hidden). */
-    static void light(Context c, boolean on) {
-        if (!shaders() || HonorGlass.available()) on = false;
-        try {
-            if (sm == null) sm = (SensorManager) c.getApplicationContext().getSystemService(Context.SENSOR_SERVICE);
-            if (sm == null) return;
-            if (on && !listening) {
-                Sensor g = sm.getDefaultSensor(Sensor.TYPE_GRAVITY);
-                if (g != null) listening = sm.registerListener(GRAVITY, g, SensorManager.SENSOR_DELAY_UI);
-            } else if (!on && listening) {
-                sm.unregisterListener(GRAVITY);
-                listening = false;
-            }
-        } catch (Throwable t) {
-            L.e("tilt light", t);
+            if (k == null || k.getBackground() == null || !k.isShown()) continue;
+            k.getLocationOnScreen(spot);
+            float dx = Math.max(0f, Math.max(spot[0] - x, x - spot[0] - k.getWidth()));
+            float dy = Math.max(0f, Math.max(spot[1] - y, y - spot[1] - k.getHeight()));
+            if (dx * dx + dy * dy < reach * reach) k.getBackground().invalidateSelf();
         }
     }
+
+    private static final int[] spot = new int[2];
 }

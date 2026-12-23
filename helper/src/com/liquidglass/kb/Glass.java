@@ -140,8 +140,6 @@ public final class Glass {
                 WindowWatch.Callback visibility = new WindowWatch.Callback() {
                     @Override public void changed(int vis) {
                         try {
-                        if (root.getTag(TAG_POPUP_ROOT) == null)
-                            Universal.light(root.getContext(), vis == View.VISIBLE && Prefs.b(root.getContext(), Prefs.GLASS_ON));
                         if (vis != View.VISIBLE) {
                             root.removeCallbacks(restyle);
                             root.removeCallbacks(settle);
@@ -189,6 +187,11 @@ public final class Glass {
                         // layout runs before this frame's draw, so glass them right now.
                         try {
                             if (root.getWindowVisibility() != View.VISIBLE || !Prefs.b(root.getContext(), Prefs.GLASS_ON)) return;
+                            if (PureStrip.takeMoved()) {                    // Pure mode folded the strip: no frame with the old outline
+                                root.removeCallbacks(restyle);
+                                restyle.run();
+                                return;
+                            }
                             if (FloatHost.retired(root)) return;            // the IME window root taken for a popup: off for good
                             long now = android.os.SystemClock.uptimeMillis();
                             // loop breaker: a pass that itself causes a layout (Gboard's resize
@@ -251,7 +254,6 @@ public final class Glass {
                         v.removeCallbacks(refreshNav);
                         GlassWindow.keyboardHidden(v);
                         if (!HonorGlass.available()) GlassWindow.resetSurfaceBlur(v.getRootView());
-                        try { if (v.getTag(TAG_POPUP_ROOT) == null) Universal.light(v.getContext(), false); } catch (Throwable ignored) {}
                         Chips.detach(v);
                         dropScratch();
                     }
@@ -352,6 +354,7 @@ public final class Glass {
             }
         }
         if (root.getTag(TAG_POPUP_ROOT) == null) {
+            try { PureHeader.sync(root); } catch (Throwable t) { L.e("pure header", t); }
             try { GlassHeader.holdBackgrounds(); } catch (Throwable t) { L.e("header hold", t); }   // every frame, unthrottled
             try { headerTick(root); } catch (Throwable t) { L.e("header tick", t); }
             // a floating keyboard is dragged / resized with setX / setY: no layout pass, so the glass
@@ -629,6 +632,9 @@ public final class Glass {
         // longer has to follow Gboard's light/dark theme. Always the clear (smoky) glass: Gboard's
         // light theme made it milky whenever system dark mode was off.
         if (Prefs.b(c, Prefs.ADAPT_COLOR) && HonorGlass.available()) return true;
+        // drawn glass: always dark, by design (the milky light look was dropped). Its letters are painted by
+        // us, so nothing has to match Gboard's theme.
+        if (!HonorGlass.available() && Prefs.b(c, Prefs.GLASS_ON)) return true;
         if (themeDark != null) return themeDark;
         return (c.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
                 == Configuration.UI_MODE_NIGHT_YES;
@@ -679,7 +685,6 @@ public final class Glass {
             PanelClip.off();
             PulseHalo.off();
             SlabClip.off(root);
-            Universal.light(c, false);
             FieldColor.paintAll(0);
             if (HonorGlass.available()) recolor(root);
             else GlassLabels.paintUniversal(root, 0);
@@ -714,7 +719,7 @@ public final class Glass {
         pills.clear();
         lenses.clear();
         tracks.clear();
-        hideSpaceLabel = Prefs.b(c, Prefs.HIDE_SPACE_LABEL);
+        hideSpaceLabel = Prefs.b(c, Prefs.HIDE_SPACE_LABEL) || PurePrefs.on(c);
         // floating keyboard: a frame inside the full-screen IME window; its width is the skin width
         // (a small floating keyboard kept Gboard's own frame fill: under 0.6 of the window it wasn't "wide")
         boolean floating = root.getTag(FloatHost.TAG_HOST) != null ? hostFloats[0]
@@ -725,6 +730,7 @@ public final class Glass {
             walk((ViewGroup) root, root, slab, keys, false);
         } finally {
             passPanel = panelShowing;
+            if (!popupPass) PureRow.sync(keys);
             passAi = aiSeen;
             if (popupPass) { panelShowing = mainPanel; aiSeen = mainAi; }
         }

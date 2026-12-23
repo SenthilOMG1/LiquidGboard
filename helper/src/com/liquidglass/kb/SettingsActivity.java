@@ -23,7 +23,7 @@ import android.widget.TextView;
  * Pages are chosen by the "section" extra (Gboard's settings list uses "ai"): none = the Mods home.
  */
 public class SettingsActivity extends Activity {
-    static final String VERSION = "1.04";
+    static final String VERSION = "1.05";
 
     private static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
     private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;

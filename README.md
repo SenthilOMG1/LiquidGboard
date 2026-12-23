@@ -41,9 +41,16 @@ melt into each other when you drag, and every touch is tuned on Honor's Magic Ha
 
 ### On other phones (universal glass)
 Phones without MagicOS 11 get LiquidGboard's own glass automatically: the system's cross-window blur behind the
-keyboard (Android 12+) and every key drawn as a glass lens by a GPU shader (Android 13+), with a fresnel rim, glare streaks and a dark
-edge band (after liquid-glass-studio) lit by a light that follows the phone's tilt, liquid merging, and a pressed key that magnifies its own letter. Real refraction of the
+keyboard (Android 12+) and every key drawn as one clear glass lens by a GPU shader (Android 13+) that bends the glass behind it at its
+edges, with liquid merging and a pressed key that magnifies its own letter. The Transparency and Frost sliders work on every phone. Real refraction of the
 app behind is Honor-only: stock Android doesn't let a keyboard read another app's pixels.
+
+### Pure mode
+Just letters, space and return, off by default (LiquidGboard settings > Pure mode). Your Gboard settings come back when you turn it off.
+- **The bar above the keys folds away** and returns only when there are words to pick. A second switch turns suggestions off for good.
+- **Emoji and voice move to the navigation bar**, where the hide-keyboard and switch-keyboard buttons were. Hold them for the old
+  actions. Phones without that bar keep the emoji key in the row.
+- **Hold ?123** for Gboard's toolbar menu: clipboard, translate, one-handed, settings.
 
 ### Liquid motion
 - **Finger-tracked press.** The key swells under your finger, leans and stretches toward it, then

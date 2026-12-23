@@ -60,10 +60,11 @@ final class GlassWindow {
         View f = imeNavFrame != null ? imeNavFrame.get() : null;
         if (f == null || f.getRootView() != decor) {
             f = findByClass(decor, "android.inputmethodservice.navigationbar.NavigationBarFrame");
-            if (f == null) return;
+            if (f == null) { NavKeys.sync(decor, null); return; }
             imeNavFrame = new WeakReference<>(f);
         }
         clearFills(f, 0);
+        NavKeys.sync(decor, f);
         if (HonorGlass.available() && f.getWidth() > 0 && f.getHeight() > 0) {
             boolean dark = dark(f.getContext());
             String sig = generation + ":" + dark + ":" + f.getWidth() + "x" + f.getHeight() + ":" + HonorGlass.aiEdgeOn();

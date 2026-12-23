@@ -143,7 +143,7 @@ final class GlassCaps {
         /** No system blur (popups: Gboard draws them scaled, the blur doesn't follow: a second box). */
         boolean noBlur;
         float panelRadius;
-        private RectF pill;
+        RectF pill;
         private final FingerGlow finger = new FingerGlow();
 
         static KeyDrawable pill(View view, boolean dark, float dp, RectF shape) {
@@ -264,7 +264,6 @@ final class GlassCaps {
         }
 
         private int paintGeneration = -1;
-        private final Paint fringe = new Paint(Paint.ANTI_ALIAS_FLAG);
 
         /** Android 12 and GPUs without a working runtime shader use these gradients. */
         private void updatePaints() {
@@ -274,14 +273,8 @@ final class GlassCaps {
             float depth = GlassTune.depth(context);
             float edge = GlassTune.edge(context);
             float tint = GlassTune.tint(context);
-            float dispersion = GlassTune.dispersion(context);
             lip.setStrokeWidth(1.4f * dp * thickness);
             rim.setStrokeWidth(dp);
-            fringe.setStyle(Paint.Style.STROKE);
-            fringe.setStrokeWidth(dp);
-            fringe.setShader(new LinearGradient(cap.left, cap.top, cap.right, cap.bottom,
-                    new int[]{0x194ecbff, 0x00ffffff, 0x19ff78b5}, null, Shader.TileMode.CLAMP));
-            fringe.setAlpha(Math.min(255, Math.round(32 * dispersion)));
             innerEdge.set(cap);
             innerEdge.inset(1.5f * dp * depth, 1.5f * dp * depth);
             outerEdge.set(cap);
@@ -309,13 +302,14 @@ final class GlassCaps {
 
         private android.graphics.RuntimeShader shader;
         private int shaderGeneration = -1;
-        private float tintFactor, edgeFactor, dispersionFactor, depthFactor, thicknessFactor;
+        private float tintFactor, edgeFactor, refractionFactor, coverFactor, clearFactor, milkFactor, depthFactor, thicknessFactor;
         private final Paint glass = new Paint(Paint.ANTI_ALIAS_FLAG);
         private Paint popupFrost;
+        private final int[] at = new int[2];
         private final RectF innerEdge = new RectF();
         private final RectF outerEdge = new RectF();
         private float shaderWidth = -1f, shaderHeight = -1f, shaderRadius = -1f;
-        private float shaderPress = -1f, shaderLightX = Float.NaN, shaderLightY;
+        private float shaderPress = -1f;
         private boolean mergeDirty = true;
 
         void refreshTuning() {
@@ -328,19 +322,29 @@ final class GlassCaps {
             if (shaderGeneration == generation) return false;
             Context context = key.getContext();
             float tint = GlassTune.tint(context), edge = GlassTune.edge(context);
-            float dispersion = GlassTune.dispersion(context), depth = GlassTune.depth(context);
+            float depth = GlassTune.depth(context);
             float thickness = GlassTune.thickness(context);
             boolean first = shaderGeneration == -1;
             if (first || tintFactor != tint) shader.setFloatUniform("tintK", tint);
             if (first || edgeFactor != edge) shader.setFloatUniform("edgeK", edge);
-            if (first || dispersionFactor != dispersion) shader.setFloatUniform("dispK", dispersion);
             if (first || depthFactor != depth) shader.setFloatUniform("depthK", depth);
             if (first || thicknessFactor != thickness) shader.setFloatUniform("thickK", thickness);
-            boolean changed = first || tintFactor != tint || edgeFactor != edge || dispersionFactor != dispersion
+            float refraction = GlassTune.refraction(context);
+            shader.setFloatUniform("refr", refraction);
+            float cover = GlassTune.keyCover(context);
+            shader.setFloatUniform("coverK", cover);
+            shader.setFloatUniform("clearK", GlassTune.clear01(context));
+            float milk = GlassTune.milk(context);
+            shader.setFloatUniform("milkK", milk);
+            Backdrop.colors(shader, context);
+            boolean changed = first || milkFactor != milk || clearFactor != GlassTune.clear01(context) || coverFactor != cover || refractionFactor != refraction || tintFactor != tint || edgeFactor != edge
                     || depthFactor != depth || thicknessFactor != thickness;
+            refractionFactor = refraction;
+            coverFactor = cover;
+            clearFactor = GlassTune.clear01(context);
+            milkFactor = milk;
             tintFactor = tint;
             edgeFactor = edge;
-            dispersionFactor = dispersion;
             depthFactor = depth;
             thicknessFactor = thickness;
             shaderGeneration = generation;
@@ -352,7 +356,7 @@ final class GlassCaps {
             float r = panel ? panelRadius : capRadius();
             if (panel && !noBlur && !blurTried) {
                 blurTried = true;
-                blur = createBlur(key, 40, r, true);   // popups: the system blur behind the bubble, round all round
+                blur = createBlur(key, Math.round(12 * dp), r, true);   // popups: the system blur behind the bubble, round all round
             }
             if (blur != null) {
                 blur.setBounds((int) cap.left, (int) cap.top, (int) cap.right, (int) cap.bottom);
@@ -364,17 +368,19 @@ final class GlassCaps {
                 // symbols unreadable). The same frost as Honor's picker (PickerFrost); denser with no blur.
                 if (popupFrost == null) popupFrost = new Paint(Paint.ANTI_ALIAS_FLAG);
                 popupFrost.setColor(blur != null ? (dark ? 0xe01a1d24 : 0xe0f6f7f9) : (dark ? 0xeb1c1f27 : 0xf0eef0f4));
+                popupFrost.setColor(GlassTune.milky(popupFrost.getColor(), GlassTune.milk(key.getContext())));
                 c.drawRoundRect(cap, r, r, popupFrost);
             }
-            if (accent != 0) {                       // Enter / action key: lightly tinted glass, like Honor's ACCENT
+            boolean shaded = Universal.shaders() && c.isHardwareAccelerated();
+            if (accent != 0 && !shaded) {            // Enter / action key: lightly tinted glass, like Honor's ACCENT
                 if (accentPaint == null) accentPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
                 accentPaint.setColor(accent);
                 c.drawRoundRect(cap, r, r, accentPaint);
             }
-            if (Universal.shaders() && c.isHardwareAccelerated()) {
+            if (shaded) {
                 int saved = -1;
                 try {
-                    // one shader pass per key: SDF lens, compressed rim, dispersion, tilt-lit specular
+                    // one shader pass per key: a pane that refracts the backdrop
                     if (shader == null) {
                         shader = new android.graphics.RuntimeShader(Universal.CAP);
                         glass.setShader(shader);
@@ -390,12 +396,7 @@ final class GlassCaps {
                         shaderHeight = height;
                     }
                     if (shaderRadius != r) { shader.setFloatUniform("radius", r); shaderRadius = r; }
-                    float x = Universal.lightX, y = Universal.lightY;
-                    if (shaderLightX != x || shaderLightY != y) {
-                        shader.setFloatUniform("light", x, y);
-                        shaderLightX = x;
-                        shaderLightY = y;
-                    }
+                    Backdrop.finger(shader);
                     float amount = Math.min(1f, Math.max(press, Goo.pressOf(key)));
                     if (shaderPress != amount) { shader.setFloatUniform("press", amount); shaderPress = amount; }
                     RectF m = merged ? mergeRect : null;
@@ -406,6 +407,11 @@ final class GlassCaps {
                         shader.setFloatUniform("k", mergeK);
                         mergeDirty = false;
                     }
+                    key.getLocationInWindow(at);
+                    int inX = at[0], inY = at[1];
+                    key.getRootView().getLocationOnScreen(at);
+                    shader.setFloatUniform("origin", at[0] + inX + cap.left, at[1] + inY + cap.top);
+                    shader.setFloatUniform("refracts", dark && Backdrop.area(shader) ? 1f : 0f);
                     saved = c.save();
                     c.translate(cap.left, cap.top);
                     if (m != null) {
@@ -417,6 +423,11 @@ final class GlassCaps {
                         c.drawRect(0, 0, cap.width(), cap.height(), glass);
                     }
                     c.restore();
+                    if (accent != 0) {               // over the pane: its own picture would cover the colour
+                        if (accentPaint == null) accentPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                        accentPaint.setColor(accent);
+                        c.drawRoundRect(cap, r, r, accentPaint);
+                    }
                     if (!panel && m == null) finger.draw(c, key, cap, r, dark, dp);   // Honor's fingertip light, drawn
                     Universal.failures = 0;                                  // "in a row": a good frame clears it
                     return;
@@ -435,7 +446,6 @@ final class GlassCaps {
             }
             c.drawRoundRect(innerEdge, r - 1.5f * dp, r - 1.5f * dp, lip);
             c.drawRoundRect(outerEdge, r, r, rim);
-            c.drawRoundRect(outerEdge, r, r, fringe);
             if (!panel && !merged) finger.draw(c, key, cap, r, dark, dp);
         }
 

@@ -269,27 +269,7 @@ final class Slider {
         float sw = w * (1f + 0.55f * speed);
         float sh = h * (1f - 0.12f * speed);
         RectF r = new RectF(cx - sw / 2f, cy - sh / 2f, cx + sw / 2f, cy + sh / 2f);
-        if (!HonorGlass.available()) { universalLens(r); return; }
+        if (!HonorGlass.available()) return;   // drawn glass: the chip itself lights up (SelectGlow) and has its halo
         HonorGlass.apply(track, HonorGlass.Kind.CHOSEN, r, sh / 2f, Glass.dark(track.getContext()), 0, 0, -1);   // white glow, no ring
-    }
-
-    private GlassCaps.KeyDrawable lens;
-
-    /**
-     * Other phones: the same gliding, stretching lens, drawn: one white-tinted glass pill behind the
-     * category icons (the track's own background, which a scrolling track keeps fixed, like the
-     * spring's coordinates). Gboard's own track background is never replaced.
-     */
-    private void universalLens(RectF r) {
-        android.graphics.drawable.Drawable bg = track.getBackground();
-        if (bg != null && bg != lens) return;
-        boolean dark = Glass.dark(track.getContext());
-        float dp = track.getResources().getDisplayMetrics().density;
-        if (lens == null || lens.dark != dark || lens.dp != dp) {
-            lens = GlassCaps.KeyDrawable.pill(track, dark, dp, r);
-            lens.lens = true;
-            lens.accent = dark ? 0x30ffffff : 0x40ffffff;
-        } else lens.setPill(r);
-        if (track.getBackground() != lens) track.setBackground(lens);
     }
 }

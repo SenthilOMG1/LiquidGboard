@@ -11,7 +11,7 @@ final class GlassPage {
     private GlassPage() {}
 
     private static final String[] GLASS_SLIDERS = {Prefs.REFRACTION, Prefs.THICKNESS, Prefs.DEPTH, Prefs.DISPERSION,
-            Prefs.FROST, Prefs.TINT, Prefs.EDGE, Prefs.JELLY};
+            Prefs.FROST, Prefs.TINT, Prefs.CLEAR, Prefs.EDGE, Prefs.JELLY};
 
     static void build(final SettingsRows r) {
         LinearLayout t = r.section(-1, "Try it", null);
@@ -35,17 +35,23 @@ final class GlassPage {
             r.toggle(s, Prefs.ADAPT_COLOR, "Adaptive key labels", "Black letters over bright apps, white over dark ones");
         }
 
+        if (!honor) {
+            LinearLayout l = r.section(-1, "Letters", null);
+            r.toggle(l, Prefs.READABLE, "Keep letters readable", "Keys never get clearer than white letters can take");
+        }
+
         LinearLayout m = r.section(-1, "Fine-tune", "Changes apply when you let go of a slider.");
         final ArrayList<SeekBar> bars = new ArrayList<>();
         if (honor || Universal.shaders()) {
             bars.add(r.slider(m, Prefs.REFRACTION, "Refraction", honor ? "How strongly the keys bend what's behind them"
-                    : "How strongly a pressed key magnifies its letter"));
+                    : "How strongly the keys bend the glass behind them"));
         }
         bars.add(r.slider(m, Prefs.THICKNESS, "Thickness", null));
         bars.add(r.slider(m, Prefs.DEPTH, "Depth", null));
-        bars.add(r.slider(m, Prefs.DISPERSION, "Dispersion", "Rainbow fringe at the edges"));
-        bars.add(r.slider(m, Prefs.FROST, "Frost", "Blur of the app behind"));
-        bars.add(r.slider(m, Prefs.TINT, "Tint", "Darkens or whitens the glass so letters stay readable"));
+        if (honor) bars.add(r.slider(m, Prefs.DISPERSION, "Dispersion", "Rainbow fringe at the edges"));
+        bars.add(r.slider(m, Prefs.FROST, "Frost", honor ? "Blur of the app behind" : "Blur and milkiness of the glass behind the keys"));
+        if (honor) bars.add(r.slider(m, Prefs.TINT, "Tint", "Darkens or whitens the glass so letters stay readable"));
+        else bars.add(r.slider(m, Prefs.CLEAR, "Transparency", "How much of the app shows through the keys and background"));
         bars.add(r.slider(m, Prefs.EDGE, "Edge light", null));
         bars.add(r.slider(m, Prefs.JELLY, "Press squish", "How much a key gives when you press it"));
         r.action(m, "Reset to defaults", null, v -> {

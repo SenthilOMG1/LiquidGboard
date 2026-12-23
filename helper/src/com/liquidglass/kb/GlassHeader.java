@@ -720,27 +720,9 @@ final class GlassHeader {
                     return null;
                 }
             }, 0.0f, true);
-        } else if (HonorGlass.available()) {   // other phones: UniversalTab's lens marks the tab
+        } else {
             // expression tabs (emoji / GIF / stickers / emoticons): the activated tab
-            Slider.attach(track, new Slider.Picker() {
-                @Override public View selected(ViewGroup g) {
-                    for (int i = 0; i < g.getChildCount(); i++) {
-                        View c = g.getChildAt(i);
-                        if (c instanceof ViewGroup) {
-                            ViewGroup cg = (ViewGroup) c;
-                            for (int j = 0; j < cg.getChildCount(); j++) {
-                                View t = cg.getChildAt(j);
-                                Object tag = t.getTag();
-                                if (tag instanceof String && ((String) tag).contains("scrollable-expression-tab")) {
-                                    if (t.getBackground() != null) t.setBackground(null);
-                                    if (t.isActivated() || t.isSelected()) return c;
-                                }
-                            }
-                        }
-                    }
-                    return null;
-                }
-            }, 0.18f, false);
+            TabBar.attach(track);                        // glass capsule, and the lens that glides and drags
         }
     }
 

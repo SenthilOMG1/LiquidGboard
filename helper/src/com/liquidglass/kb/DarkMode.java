@@ -19,6 +19,7 @@ public final class DarkMode {
     public static void force(Context c) {
         ExitNote.log(c);
         Flags.init(c);                         // the keyboard service's onCreate: the earliest hook we have
+        GlassShare.start(c);
         try {
             appNight(c);
             if (!on(c)) return;

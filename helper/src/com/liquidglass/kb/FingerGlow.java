@@ -27,7 +27,7 @@ final class FingerGlow {
         float amount = Math.min(1f, at[2]);
         float reach = Math.max(28f * dp, Math.max(cap.width(), cap.height()) * 0.5f);
         if (gradientRadius != reach || gradientDark != dark || paint.getShader() == null) {
-            paint.setShader(new RadialGradient(0f, 0f, reach, dark ? 0x4dffffff : 0x73ffffff, 0x00ffffff, Shader.TileMode.CLAMP));
+            paint.setShader(new RadialGradient(0f, 0f, reach, dark ? 0x2cffffff : 0x73ffffff, 0x00ffffff, Shader.TileMode.CLAMP));
             gradientRadius = reach;
             gradientDark = dark;
         }

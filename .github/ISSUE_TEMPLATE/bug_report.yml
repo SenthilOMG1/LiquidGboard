@@ -50,7 +50,7 @@ body:
     attributes:
       label: Gboard and LiquidGboard versions
       description: Settings > LiquidGboard shows both.
-      placeholder: "Gboard 18.6.3, LiquidGboard 1.04"
+      placeholder: "Gboard 18.6.3, LiquidGboard 1.05"
   - type: textarea
     id: media
     attributes:

@@ -82,6 +82,9 @@ public final class Flags {
                 Context c0 = context();
                 return c0 != null && value instanceof String && Prefs.b(c0, Prefs.AI_TOOLS) && Prefs.b(c0, Prefs.AI_ALL_LANGS) ? "*" : value;
             }
+            // Theme menu removed. Gboard must not list its button at all: it lays the toolbar menu out six to a
+            // page, so hiding the finished tile left an empty cell on whichever page it was
+            if ("config_theme_access_point".equals(name)) return value instanceof Boolean ? Boolean.FALSE : value;
             String hp = HIDDEN.get(name);
             if (hp != null) {
                 Context ch = context();
@@ -174,7 +177,7 @@ public final class Flags {
         if (n > 0) { earlyReads = 0; L.d("flags: " + n + " read(s) before the app context kept Gboard's own values"); }
     }
 
-    private static Context context() {
+    static Context context() {
         Context c = ctx;
         if (c != null || noReflection) return c;
         try {

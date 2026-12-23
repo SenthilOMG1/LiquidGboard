@@ -98,15 +98,8 @@ final class GlassGeometry {
         return p[1] - k.getTranslationY();
     }
 
-    static void measureRows(View root, ArrayList<View> keys) {
-        ROW_CY.clear();
-        ArrayList<View> list = new ArrayList<>();
-        for (View k : keys) if (k.getHeight() > 0 && k.getWidth() > 0 && !isCandidate(k) && k.isShown()) list.add(k);
-        final java.util.HashMap<View, Float> top = new java.util.HashMap<>();
-        for (View k : list) top.put(k, winTop(k));
-        java.util.Collections.sort(list, (a, b) -> Float.compare(top.get(a) + a.getHeight() / 2f, top.get(b) + b.getHeight() / 2f));
-        // rows = runs of keys that overlap vertically by at least half of the shorter one
-        ArrayList<ArrayList<View>> rows = new ArrayList<>();
+    /** Runs of keys (sorted by height on screen) that overlap by at least half of the shorter one. */
+    private static void splitRows(ArrayList<View> list, java.util.HashMap<View, Float> top, ArrayList<ArrayList<View>> rows) {
         ArrayList<View> cur = null;
         float curTop = 0, curBottom = 0;
         for (View k : list) {
@@ -120,16 +113,38 @@ final class GlassGeometry {
                 curTop = t; curBottom = b;                 // the row's band is its first key's
             }
         }
+    }
+
+    static void measureRows(View root, ArrayList<View> keys) {
+        ROW_CY.clear();
+        ArrayList<View> list = new ArrayList<>();
+        for (View k : keys) if (k.getHeight() > 0 && k.getWidth() > 0 && !isCandidate(k) && k.isShown()) list.add(k);
+        final java.util.HashMap<View, Float> top = new java.util.HashMap<>();
+        for (View k : list) top.put(k, winTop(k));
+        java.util.Collections.sort(list, (a, b) -> Float.compare(top.get(a) + a.getHeight() / 2f, top.get(b) + b.getHeight() / 2f));
+        // rows = runs of keys that overlap vertically by at least half of the shorter one
+        ArrayList<ArrayList<View>> rows = new ArrayList<>();
+        // the strip above the keys is never part of a key row, even folded away behind the first one
+        ArrayList<View> strip = new ArrayList<>(), board = new ArrayList<>();
+        for (View k : list) (GlassHeader.inHeader(k) || PureStrip.holds(k) ? strip : board).add(k);
+        splitRows(strip, top, rows);
+        splitRows(board, top, rows);
         float dp = root.getResources().getDisplayMetrics().density;
         for (ArrayList<View> row : rows) {
             if (row.size() < 2) continue;
-            ArrayList<Float> cys = new ArrayList<>(), halves = new ArrayList<>();
+            // a phone pad's digits report a label box far above where they are drawn: when others in the row
+            // sit near their key's middle, only those vote
+            ArrayList<Float> cys = new ArrayList<>(), sure = new ArrayList<>(), halves = new ArrayList<>();
             for (View k : row) {
                 float[] c = labelCentre(k);
-                if (c != null && c[1] > 0 && c[1] < k.getHeight()) cys.add(top.get(k) + c[1]);
+                if (c != null && c[1] > 0 && c[1] < k.getHeight()) {
+                    cys.add(top.get(k) + c[1]);
+                    if (Math.abs(c[1] - k.getHeight() / 2f) <= 0.15f * k.getHeight()) sure.add(top.get(k) + c[1]);
+                }
                 float h = k.getHeight(), iy = Math.min(5 * dp, h * 0.1f);
                 halves.add((h - 2 * iy) / 2f);
             }
+            if (!sure.isEmpty()) cys = sure;
             if (cys.isEmpty()) continue;
             java.util.Collections.sort(cys);
             java.util.Collections.sort(halves);

@@ -69,11 +69,22 @@ final class Focus {
                 int[] n = new int[2];
                 nav.getLocationOnScreen(n);
                 int navTop = n[1] - o[1];
-                if (navTop > top && navTop <= top + height + 1) height = Math.min(height, navTop - top);   // overlapping or just touching
+                boolean under = navTop > top && navTop <= top + height + 1;             // overlapping or just touching
+                if (under) height = Math.min(height, navTop - top);
                 else nav = null;                               // not under this keyboard: leave it
             } else nav = null;
+            int width = body.width();
+            Rect drawn = TiltRim.slabOnScreen();
+            if (!HonorGlass.available() && !drawn.isEmpty()) {
+                // drawn glass is one sheet, strip included: shade exactly what it covers
+                nav = null;
+                left = drawn.left - o[0];
+                top = drawn.top - o[1];
+                width = drawn.width();
+                height = drawn.height();
+            }
             Shade s = new Shade(root.getContext(), (HonorGlass.available() ? 28 : 26) * dp, nav == null && Floating.active());   // the slab's own corners
-            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(body.width(), height, Gravity.TOP | Gravity.LEFT);
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(width, height, Gravity.TOP | Gravity.LEFT);
             lp.leftMargin = left;
             lp.topMargin = top;
             // under our shortcut bubble if it is already up
@@ -101,6 +112,7 @@ final class Focus {
             View p = popupRef != null ? popupRef.get() : null;
             boolean alive = p != null && p.isShown() && p.getWindowVisibility() == View.VISIBLE;
             if (alive || LongPressEdit.showing()) {
+                dropGboardSheet(shade.getRootView(), shade.getWidth(), shade.getHeight() / 2, 0);
                 shade.recheck();                // settled shade: one redraw to see whether anything moved
                 shade.postDelayed(this, 60);
             } else off();
@@ -120,6 +132,22 @@ final class Focus {
         best.getLocationOnScreen(a);
         root.getLocationOnScreen(b);
         return new Rect(a[0] - b[0], a[1] - b[1], a[0] - b[0] + best.getWidth(), a[1] - b[1] + best.getHeight());
+    }
+
+    /**
+     * Gboard lays its own dark sheet over the keys while a long-press popup is up. With ours on top the keys were
+     * dimmed twice and the strip under them once. (The skin pass strips it too, but only when one happens to run while the popup is up.)
+     */
+    private static void dropGboardSheet(View v, int width, int minHeight, int depth) {
+        if (depth > 8 || v == shade || v.getVisibility() != View.VISIBLE) return;
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) dropGboardSheet(g.getChildAt(i), width, minHeight, depth + 1);
+        } else if (v.getClass() == View.class && v.getBackground() != null
+                && v.getWidth() >= width * 0.9f && v.getHeight() >= minHeight) {
+            L.d("popup sheet dropped " + v.getWidth() + "x" + v.getHeight());
+            v.setBackground(null);
+        }
     }
 
     static void cancel(View root) {

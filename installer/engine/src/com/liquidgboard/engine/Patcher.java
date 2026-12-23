@@ -315,13 +315,15 @@ public final class Patcher {
     private static final String FP_FLAG = "Invalid flag: ";
     /** Play Services' analytics (Clearcut) service: the only channel Gboard's usage logging leaves through. */
     private static final String FP_CLEARCUT = "com.google.android.gms.clearcut.service.START";
+    /** Gboard's settings reader: another class uses the same text, so the method's shape decides too. */
+    private static final String FP_PREFS = "Preference %s is not %s";
     private static final String CLEARCUT_DEAD = "com.liquidgboard.analytics.disabled";
     private static final String T_SOFT_KEYBOARD = "Lcom/google/android/libraries/inputmethod/widgets/SoftKeyboardView;";
     private static final String T_ACTION_DEF = "Lcom/google/android/libraries/inputmethod/metadata/ActionDef;";
 
     private final java.util.Map<String, String> owner = new java.util.HashMap<>();   // fingerprint string -> class
 
-    private static final java.util.Set<String> WANT = new java.util.HashSet<>(java.util.Arrays.asList(FP_PRESS, FP_LANG_QUEUE, FP_SIGNATURE, FP_FLAG, FP_CLEARCUT));
+    private static final java.util.Set<String> WANT = new java.util.HashSet<>(java.util.Arrays.asList(FP_PRESS, FP_LANG_QUEUE, FP_SIGNATURE, FP_FLAG, FP_CLEARCUT, FP_PREFS));
 
     /** One pass over every instruction of a code file: which class uses each fingerprint string. */
     private void scan(DexFile f) {
@@ -336,7 +338,9 @@ public final class Patcher {
                     com.reandroid.dex.model.DexMethod dm = ins.getDexMethod();
                     // logger names are set in the class's own static initializer; other classes
                     // may mention them too. The flag message lives in a regular method.
-                    if (!FP_FLAG.equals(str) && !FP_CLEARCUT.equals(str) && !"<clinit>".equals(dm.getName())) continue;
+                    if (FP_PREFS.equals(str)) {
+                        if (!PrefHook.readsSettings(dm.getDexClass())) continue;
+                    } else if (!FP_FLAG.equals(str) && !FP_CLEARCUT.equals(str) && !"<clinit>".equals(dm.getName())) continue;
                     owner.put(str, dm.getDexClass().getKey().getTypeName());
                 }
             }
@@ -486,6 +490,11 @@ public final class Patcher {
         if (once("flag", owner.get(FP_FLAG))) {
             log.line("[5] Rambler voice + AI Writing Tools flags");
             if (!patchFlagGetter()) log.line("    Optional feature flags unavailable on this Gboard version. Keeping Gboard's own flags.");
+        }
+        if (once("prefs", owner.get(FP_PREFS))) {
+            s = PrefHook.patch(get(owner.get(FP_PREFS)));
+            if (s != null) { put(owner.get(FP_PREFS), s); log.line("[5b] Pure mode: settings reader"); }
+            else log.line("    (settings reader changed: Pure mode keeps Gboard's own keys)");
         }
         if (once("queue", owner.get(FP_LANG_QUEUE))) {
             log.line("[6] language download guard");

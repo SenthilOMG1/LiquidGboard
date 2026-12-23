@@ -226,7 +226,7 @@ final class AiGlow extends View {
                 HonorGlass.aiEdgeColor = 0;
                 View kr = kb();
                 if (kr != null && honor) GlassBody.refreshBody(kr);
-                else TiltRim.tilt();                  // universal rim back to its tilt light
+                else TiltRim.redraw();                  // universal rim back to its own light
                 invalidate();
                 return;
             }
@@ -252,7 +252,7 @@ final class AiGlow extends View {
         HonorGlass.aiEdgeAngle = (t * 70f) % 360f;            // the light travels around the rim
         HonorGlass.aiEdgeThickness = 6f + 3f * (float) Math.sin(t * 2.6f);
         View kr = kb();
-        if (!honor) TiltRim.tilt();                 // universal: the drawn rim just redraws in the new colour
+        if (!honor) TiltRim.redraw();                 // universal: the drawn rim just redraws in the new colour
         else if (kr != null) GlassBody.refreshBody(kr);
     }
 
@@ -293,7 +293,7 @@ final class AiGlow extends View {
         }
         if (instance == this) {
             instance = null;
-            if (HonorGlass.aiEdgeColor != 0) { HonorGlass.aiEdgeColor = 0; TiltRim.tilt(); }
+            if (HonorGlass.aiEdgeColor != 0) { HonorGlass.aiEdgeColor = 0; TiltRim.redraw(); }
         }
     }
 }

@@ -68,11 +68,22 @@ final class GlassLabels {
     }
 
     private static TextView universalMain;
+    private static boolean onKey;          // a key's own pane already shades its letter
+    private static final int TAG_SHADOW = 0x6c6b008f;
+
+    /** Words lying straight on the see-through sheet (panel titles): a soft shadow keeps them readable over a white app. */
+    private static void shadow(TextView text, boolean on) {
+        if (on == (text.getTag(TAG_SHADOW) != null)) return;
+        if (on && text.getShadowRadius() > 0f) return;              // Gboard's own shadow stays
+        text.setTag(TAG_SHADOW, on ? Boolean.TRUE : null);
+        text.setShadowLayer(on ? 4f * text.getResources().getDisplayMetrics().density : 0f, 0f, 0f, on ? 0xb3000000 : 0);
+    }
 
     /** One key: its letter in full strength, the small long-press symbol beside it softer (as with Honor's glass). */
     static void paintUniversalKey(View key, int color) {
         universalMain = color != 0 && key instanceof ViewGroup && !GlassCandidates.isCandidate(key) ? mainText(key) : null;
-        try { paintUniversal(key, color); } finally { universalMain = null; }
+        onKey = true;
+        try { paintUniversal(key, color); } finally { universalMain = null; onKey = false; }
     }
 
     static void paintUniversal(View v, int color) {
@@ -81,6 +92,7 @@ final class GlassLabels {
             if (color != 0 && universalMain != null && text != universalMain && text.getTextSize() < universalMain.getTextSize() * 0.8f)
                 color = (color & 0x00ffffff) | 0xb0000000;
             ownTextColor(text, TAG_UNIVERSAL_COLOR, color, false);
+            shadow(text, color != 0 && !onKey && Prefs.b(text.getContext(), Prefs.READABLE));
             if (text instanceof android.widget.EditText) ownTextColor(text, TAG_HINT_COLOR, color, true);
         } else if (v instanceof ImageView) {
             ImageView icon = (ImageView) v;

@@ -220,6 +220,7 @@ final class Goo {
         if (bridgeShown || hidden != null)
             restoreHidden(Glass.dark(key.getContext()), key.getResources().getDisplayMetrics().density);
         GlassStyle.reglass(key);
+        Backdrop.touch(key, 0f);
         Universal.lens(key, 0f, 0, 0);
         key.invalidate();
         bridgeShown = false;
@@ -334,6 +335,7 @@ final class Goo {
             key.setTranslationX(0f); key.setTranslationY(0f);
             key.setTranslationZ(0f);
             if (!HonorGlass.available()) {
+                Backdrop.touch(key, 0f);
                 Universal.lens(key, 0f, 0, 0);
                 if (key.getBackground() instanceof GlassCaps.KeyDrawable) key.getBackground().invalidateSelf();
             }
@@ -748,6 +750,7 @@ final class Goo {
             if (key.getBackground() instanceof GlassCaps.KeyDrawable) key.getBackground().invalidateSelf();
             // no lens while merged: it makes the key an offscreen layer clipped to its own box,
             // which cut the fused body reaching into the neighbour (the black patch)
+            Backdrop.touch(key, p * amount);
             Universal.lens(key, bridgeShown || connected ? 0f : p * amount, Math.max(0, Math.min(w, lx)), Math.max(0, Math.min(h, ly)));
         }
         float ax = Math.abs(ox.value), ay = Math.abs(oy.value);

@@ -3,10 +3,8 @@ package com.liquidglass.kb;
 import android.animation.ValueAnimator;
 import android.graphics.Canvas;
 import android.graphics.ColorFilter;
-import android.graphics.Paint;
 import android.graphics.PixelFormat;
-import android.graphics.RadialGradient;
-import android.graphics.Shader;
+import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
 import android.view.View;
 import android.view.ViewGroup;
@@ -15,7 +13,7 @@ import android.view.animation.AccelerateDecelerateInterpolator;
 import java.lang.ref.WeakReference;
 
 /**
- * A soft white glow ring OUTSIDE the selected emoji category chip, breathing slowly. Honor's
+ * A soft white glow ring OUTSIDE the selected emoji / GIF category chip, breathing slowly. Honor's
  * material only draws inside a view's own shape, so the halo is drawn: an overlay on the header
  * row (above the bar, so it isn't clipped to the chips' height), clear in the middle so the chip's
  * real glass and its icon stay untouched. It follows the chip while the row scrolls, and stops
@@ -30,7 +28,9 @@ final class PulseHalo extends Drawable {
 
     private final View host;
     private WeakReference<View> chip;
-    private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final GlowRing ring = new GlowRing();
+    /** The lit chip's glass shape: view-local while measuring, then in the host's pixels. */
+    private final RectF shape = new RectF(), next = new RectF();
     private final ValueAnimator pulse = ValueAnimator.ofFloat(0f, 1f);
     private float phase;
     private final int[] hostAt = new int[2], chipAt = new int[2];
@@ -111,16 +111,15 @@ final class PulseHalo extends Drawable {
         }
         current.host.getLocationInWindow(current.hostAt);
         sel.getLocationInWindow(current.chipAt);
-        float x = current.chipAt[0] - current.hostAt[0] + sel.getWidth() / 2f;
-        float y = current.chipAt[1] - current.hostAt[1] + sel.getHeight() / 2f;
-        float radius = chipRadius(sel);
-        if (current.cx != x || current.cy != y || current.radius != radius) {
+        chipShape(sel, current.next);
+        current.next.offset(current.chipAt[0] - current.hostAt[0], current.chipAt[1] - current.hostAt[1]);
+        if (!current.next.equals(current.shape)) {
             current.invalidateSelf();  // old position
-            current.updateRing(x, y, radius);
+            current.shape.set(current.next);
             // bounds hold the widest breath, so the pulse never clips
-            float reach = radius + REACH * sel.getResources().getDisplayMetrics().density;
-            current.setBounds((int) Math.floor(x - reach), (int) Math.floor(y - reach),
-                    (int) Math.ceil(x + reach), (int) Math.ceil(y + reach));
+            float reach = REACH * sel.getResources().getDisplayMetrics().density;
+            current.setBounds((int) Math.floor(current.shape.left - reach), (int) Math.floor(current.shape.top - reach),
+                    (int) Math.ceil(current.shape.right + reach), (int) Math.ceil(current.shape.bottom + reach));
             current.invalidateSelf();
         }
         // breathe like the Honor ring (it stops itself once the keyboard hides; Slider clears it with the panel)
@@ -128,10 +127,15 @@ final class PulseHalo extends Drawable {
         return current;
     }
 
-    /** The ring starts at the chip's own glass edge. */
-    private static float chipRadius(View chip) {
-        float d = GlassHeader.chipSize(chip);
-        return (d > 0f ? d : Math.min(chip.getWidth(), chip.getHeight())) / 2f;
+    /** The ring starts at the chip's own glass edge: a circle for an icon, a wide pill for a word (GIF categories). */
+    private static void chipShape(View chip, RectF out) {
+        float w = chip.getWidth(), h = chip.getHeight(), d = GlassHeader.chipSize(chip);
+        Object cap = chip.getTag(GlassStyle.TAG_CAP);
+        if (d > 0f) out.set((w - d) / 2f, (h - d) / 2f, (w + d) / 2f, (h + d) / 2f);
+        else if (chip.getBackground() instanceof GlassCaps.KeyDrawable && ((GlassCaps.KeyDrawable) chip.getBackground()).pill != null)
+            out.set(((GlassCaps.KeyDrawable) chip.getBackground()).pill);
+        else if (cap instanceof RectF) out.set((RectF) cap);
+        else out.set(0f, 0f, w, h);
     }
 
     void clearUniversal() {
@@ -162,14 +166,12 @@ final class PulseHalo extends Drawable {
         if (!universal) host.invalidate();
     }
 
-    private float cx, cy, radius, reach;
-
     @Override public void draw(Canvas c) {
+        float dp = host.getResources().getDisplayMetrics().density;
         if (universal) {
-            if (pulse.isRunning()) updateRing(cx, cy, radius);   // this frame's breath
             int saved = c.save();
             c.clipRect(clipLeft, getBounds().top, clipRight, getBounds().bottom);
-            c.drawCircle(cx, cy, reach, p);
+            ring.draw(c, shape, phase, dp);
             c.restoreToCount(saved);
             return;
         }
@@ -177,42 +179,9 @@ final class PulseHalo extends Drawable {
         if (k == null || !k.isShown() || k.getWidth() == 0) return;
         host.getLocationInWindow(hostAt);
         k.getLocationInWindow(chipAt);
-        float r = chipRadius(k);
-        float cx = chipAt[0] - hostAt[0] + k.getWidth() / 2f, cy = chipAt[1] - hostAt[1] + k.getHeight() / 2f;
-        updateRing(cx, cy, r);
-        c.drawCircle(cx, cy, reach, p);
-    }
-
-    // One gradient per breath step (LEVELS steps) for the current ring position: after one breath the
-    // pulse allocates nothing. A step is ~4 alpha units and <0.05 dp of reach: invisible.
-    private static final int LEVELS = 32;
-    private final Shader[] ringCache = new Shader[LEVELS + 1];
-    private final float[] reachCache = new float[LEVELS + 1];
-    private float cacheX = Float.NaN, cacheY, cacheR;
-
-    private void updateRing(float cx, float cy, float r) {
-        if (cx != cacheX || cy != cacheY || r != cacheR) {            // the ring moved / resized: new gradients
-            java.util.Arrays.fill(ringCache, null);
-            cacheX = cx; cacheY = cy; cacheR = r;
-        }
-        this.cx = cx;
-        this.cy = cy;
-        radius = r;
-        int q = Math.max(0, Math.min(LEVELS, Math.round(phase * LEVELS)));
-        Shader sh = ringCache[q];
-        if (sh == null) {
-            float ph = q / (float) LEVELS;
-            float dp = host.getResources().getDisplayMetrics().density;
-            float rch = r + (2.5f + 1.5f * ph) * dp;                     // a thin ring hugging the chip, breathing a little
-            int a = (int) (110 + 120 * ph);                              // and brightens with it
-            float in = Math.max(0f, (r - 2f * dp) / rch), edge = Math.min(0.99f, r / rch);
-            sh = ringCache[q] = new RadialGradient(cx, cy, rch,
-                    new int[]{0x00ffffff, 0x00ffffff, (a << 24) | 0xffffff, 0x00ffffff},
-                    new float[]{0f, in, edge, 1f}, Shader.TileMode.CLAMP);
-            reachCache[q] = rch;
-        }
-        reach = reachCache[q];
-        if (p.getShader() != sh) p.setShader(sh);
+        chipShape(k, shape);
+        shape.offset(chipAt[0] - hostAt[0], chipAt[1] - hostAt[1]);
+        ring.draw(c, shape, phase, dp);
     }
 
     @Override public void setAlpha(int alpha) {}

@@ -13,7 +13,7 @@ import java.util.ArrayList;
 
 /**
  * Universal glass: the slab's rim (and the nav strip's, continuing it) is an edge light that
- * follows the phone's tilt, like Honor's directional edge light. Brightest on the side facing the
+ * comes from the caps' fixed light, like Honor's directional edge light. Brightest on the side facing the
  * light (the same light the key caps use), fading to a quiet edge on the far side. The gradient is
  * laid out in SCREEN space over the slab, so the slab and the strip, two separate drawables, read
  * as one continuous rim. While AI / Rambler is active the rim takes the AI colour instead.
@@ -36,7 +36,9 @@ final class TiltRim {
         slabScreen.set(Math.round(slab.left) + p[0], Math.round(slab.top) + p[1], Math.round(slab.right) + p[0], Math.round(slab.bottom) + p[1]);
     }
 
-    /** Redrawn when the tilt moves (Universal's gravity listener). */
+    static Rect slabOnScreen() { return slabScreen; }
+
+    /** Redrawn when the finger light or the AI colour changes. */
     static void register(Drawable d) {
         for (int i = lit.size() - 1; i >= 0; i--) {
             Drawable x = lit.get(i).get();
@@ -46,7 +48,7 @@ final class TiltRim {
         lit.add(new WeakReference<>(d));
     }
 
-    static void tilt() {
+    static void redraw() {
         for (WeakReference<Drawable> w : lit) {
             Drawable d = w.get();
             if (d != null) d.invalidateSelf();

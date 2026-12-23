@@ -143,7 +143,7 @@ final class SettingsRows {
         sw.setTrackTintList(new ColorStateList(new int[][]{{android.R.attr.state_checked}, {}},
                 new int[]{t.accent, t.track}));
         sw.setOnCheckedChangeListener((b, on) -> {
-            if (Prefs.UNIVERSAL.equals(key) || Prefs.GLASS_ON.equals(key)
+            if (Prefs.UNIVERSAL.equals(key) || Prefs.GLASS_ON.equals(key) || Prefs.PURE.equals(key) || Prefs.PURE_WORDS.equals(key)
                     || (Prefs.WINDOW_BLUR.equals(key) && !HonorGlass.available())) {   // universal: its blur is built once per keyboard
                 // every key is rebuilt on the other glass path / with Gboard's own skin back (a live
                 // undo left drawn caps, pills and listeners behind): restart the keyboard (same process)
@@ -298,6 +298,14 @@ final class SettingsRows {
         e.setMinLines(2);
         e.setBackground(t.fill(t.control));
         e.setPadding(t.dp(SettingsTheme.S3), t.dp(12), t.dp(SettingsTheme.S3), t.dp(12));
+        if (android.os.Build.VERSION.SDK_INT >= 31) {        // says yes to pictures, so the GIF and sticker panels can be tried too
+            e.setOnReceiveContentListener(new String[]{"image/*"}, (v, sent) -> {
+                android.content.ClipData clip = sent.getClip();
+                if (clip.getItemCount() == 0 || clip.getItemAt(0).getUri() == null) return sent;   // text goes in as usual
+                android.widget.Toast.makeText(act, "Picture received", android.widget.Toast.LENGTH_SHORT).show();
+                return null;
+            });
+        }
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(MATCH, WRAP);
         lp.setMargins(t.dp(SettingsTheme.S3), t.dp(12), t.dp(SettingsTheme.S3), t.dp(12));
         card.addView(e, lp);

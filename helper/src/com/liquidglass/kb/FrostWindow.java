@@ -31,12 +31,6 @@ final class FrostWindow implements ViewTreeObserver.OnPreDrawListener, View.OnAt
     private int lastWantX = Integer.MIN_VALUE, lastWantY = Integer.MIN_VALUE;
     private static java.lang.ref.WeakReference<FrostWindow> live;
 
-    /** A frost window is on screen: the drawn gesture-bar strip must not paint its opaque frost over it. */
-    static boolean anyShowing() {
-        FrostWindow f = live != null ? live.get() : null;
-        return f != null && f.showing();
-    }
-
     FrostWindow(View host, GlassBody.BodyDrawable owner) {
         this.host = host;
         this.owner = owner;
@@ -45,6 +39,9 @@ final class FrostWindow implements ViewTreeObserver.OnPreDrawListener, View.OnAt
     void request(Rect bounds, int radius, float corner, boolean docked) {
         this.bounds.set(bounds);
         this.toBottom = docked;
+        if (this.radius != radius && showing()) {
+            try { dialog.getWindow().setBackgroundBlurRadius(radius); } catch (RuntimeException e) { L.e("frost radius", e); }
+        }
         this.radius = radius;
         this.corner = corner;
         if (!watching && !failed && host.isAttachedToWindow()) {
@@ -99,6 +96,7 @@ final class FrostWindow implements ViewTreeObserver.OnPreDrawListener, View.OnAt
             L.d("bounded window blur unavailable: " + e);
             failed = true;
             close();
+            host.invalidate();   // no blur here: the sheet must thicken
         }
     }
 
@@ -154,6 +152,9 @@ final class FrostWindow implements ViewTreeObserver.OnPreDrawListener, View.OnAt
         settle = 12;          // the move takes several frames to land: measured sooner, it was corrected twice and jumped
         host.invalidate();
     }
+
+    /** Asked for and not refused: the sheet over it may be thin. */
+    boolean works() { return !failed; }
 
     boolean showing() { return dialog != null && dialog.isShowing(); }
 

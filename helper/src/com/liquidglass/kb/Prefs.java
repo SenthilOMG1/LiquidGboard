@@ -24,6 +24,8 @@ public final class Prefs {
     public static final String POPUP_GLASS = "popup_glass";
     public static final String FOLLOW_SYSTEM = "follow_system"; // MagicOS transparency slider
     public static final String ADAPT_COLOR = "adapt_color";     // tint glass to the app behind
+    public static final String CLEAR = "clear";                 // drawn glass: transparency 0..100, on any phone
+    public static final String READABLE = "readable";           // drawn glass: shade behind the letters
     public static final String SMART_CLIP = "smart_clip";       // clipboard chips
     public static final String RAMBLER = "rambler";             // next-gen voice typing flags
     public static final String AI_TOOLS = "ai_tools";           // AI Writing Tools flags (AICore)
@@ -37,6 +39,8 @@ public final class Prefs {
     public static final String CLOSE_PROACTIVE = "hid_close_proactive";
     public static final String SPLIT = "hid_split";
     public static final String HIDE_SPACE_LABEL = "hide_space_label";   // no "English" on the space bar
+    public static final String PURE = "pure_mode";              // the cleanest layout: letters, space, return
+    public static final String PURE_WORDS = "pure_words";       // word suggestions while Pure mode is on
     public static final String LONG_EDIT = "long_edit";             // long-press A/C/X/V/Z/Y: editing shortcut bubble
     public static final String LONG_EDIT_FIRST = "long_edit_first"; // bubble before (left of) the accents
     public static final String LONG_EDIT_MAP = "long_edit_map";     // "a=1,c=4,..." letter -> Shortcuts action
@@ -212,6 +216,7 @@ public final class Prefs {
             case DISPERSION: return 15;
             case FROST: return 40;
             case TINT: return 45;
+            case CLEAR: return 45;
             case EDGE: return 70;
             case JELLY: return 60;
             case STRENGTH: return 70;
@@ -223,7 +228,7 @@ public final class Prefs {
 
     static boolean defBool(String k) {
         if (AI_ALL_LANGS.equals(k) || SPLIT.equals(k) || UNIVERSAL.equals(k) || HIDE_SPACE_LABEL.equals(k)
-                || LONG_EDIT_FIRST.equals(k)) return false;
+                || LONG_EDIT_FIRST.equals(k) || PURE.equals(k)) return false;
         return true;
     }
 }

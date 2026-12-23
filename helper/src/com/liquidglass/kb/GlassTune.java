@@ -34,14 +34,70 @@ final class GlassTune {
     /** Edge light: fresnel rim and glare. */
     static float edge(Context c) { return factor(c, Prefs.EDGE); }
 
-    /** Body blur, with room above the default up to 1.5 times the base radius. */
-    static float frost(Context c) {
-        int value = Prefs.i(c, Prefs.FROST);
-        int def = Prefs.defInt(Prefs.FROST);
-        if (value <= def) return Math.max(0f, value / (float) def);
-        return 1f + 0.5f * Math.min(1f, (value - def) / (float) (100 - def));
+    /**
+     * Drawn glass, the blur behind the keyboard in px. Never weaker than a real frost: a few px of blur is only
+     * dirty glass, the app's text stays readable between the keys (Honor's material bends it away instead).
+     */
+    static int blurPx(Context c) {
+        return Math.round((10f + 45f * frost01(c)) * c.getResources().getDisplayMetrics().density);
     }
 
-    /** Tint: body darkness / whiteness. */
-    static float tint(Context c) { return factor(c, Prefs.TINT); }
+    /**
+     * How solid the sheet between the keys is, 0..1: Transparency's dark part with Frost's milk over it. Where the system has no blur (many
+     * phones, battery saver) the app would read straight through, so Frost thickens the sheet there instead:
+     * both sliders do something on every phone.
+     */
+    static float sheet(Context c, boolean blurred) { return sheet(c, blurred, false); }
+
+    /** {@code panel}: emoji / GIF pages have no keys covering the app, so their dark part is a little thicker. */
+    static float sheet(Context c, boolean blurred, boolean panel) {
+        float through = 1f - dark(c, blurred);
+        if (panel) through *= 1f - 0.40f * (1f - 0.65f * clear01(c));
+        return 1f - through * (1f - milk(c));
+    }
+
+    /** The dark, coloured part of the sheet. */
+    private static float dark(Context c, boolean blurred) {
+        float a = 0.95f - 0.91f * clear01(c);
+        return blurred ? a : a + (0.98f - a) * (0.74f + 0.22f * frost01(c));
+    }
+
+    /** Frost's own milky layer. It lies over the dark part, so it shows at any Transparency. */
+    static float milk(Context c) { return 0.28f * frost01(c); }   // thin and near white: airy, not a grey coat
+
+    /** The milk's colour, the same on every surface (Backdrop and Universal.CAP carry it as MILK). */
+    static final int MILK = 0xffc9d1e0;
+
+    /** {@code color} (its alpha kept) seen under {@code share} of milk. */
+    static int milky(int color, float share) {
+        int r = Math.round((color >> 16 & 255) + ((MILK >> 16 & 255) - (color >> 16 & 255)) * share);
+        int g = Math.round((color >> 8 & 255) + ((MILK >> 8 & 255) - (color >> 8 & 255)) * share);
+        int b = Math.round((color & 255) + ((MILK & 255) - (color & 255)) * share);
+        return color & 0xff000000 | r << 16 | g << 8 | b;
+    }
+
+    /** How much of the finished sheet's colour is that milk, 0..1. */
+    static float milkShare(Context c, boolean blurred, boolean panel) {
+        return milk(c) / Math.max(0.001f, sheet(c, blurred, panel));
+    }
+
+    /** How much of a key is its own refracted picture; the rest is the sheet and the app behind it. */
+    static float keyCover(Context c) {
+        float cover = 0.88f - 0.78f * clear01(c);
+        // white letters over a white app keep a 3:1 contrast while no more than half of it comes through sheet
+        // and key together (the pane itself turns smoky as it clears, see Universal.CAP)
+        if (Prefs.b(c, Prefs.READABLE)) cover = Math.max(cover, 1f - 0.50f / (1f - sheet(c, true) + 0.82f * milk(c)));
+        return Math.max(0f, Math.min(0.96f, cover));
+    }
+
+    static float clear01(Context c) {
+        return Math.max(0, Math.min(100, Prefs.i(c, Prefs.CLEAR))) / 100f;
+    }
+
+    static float frost01(Context c) {
+        return Math.max(0, Math.min(100, Prefs.i(c, Prefs.FROST))) / 100f;
+    }
+
+    /** Tint belongs to Honor's material; drawn glass has Transparency for it. */
+    static float tint(Context c) { return 1f; }
 }

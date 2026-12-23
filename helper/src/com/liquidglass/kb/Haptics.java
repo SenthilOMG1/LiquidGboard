@@ -95,6 +95,12 @@ public final class Haptics {
     public static boolean touchConsume(View root, android.view.MotionEvent ev) {
         if (ev.getActionMasked() == android.view.MotionEvent.ACTION_DOWN && (touchRoot == null || touchRoot.get() != root))
             touchRoot = new java.lang.ref.WeakReference<>(root);
+        try {
+            if (PureHeader.onTouch(root, ev)) {              // Pure mode: a hidden toolbar button, or the hold on ?123
+                if (PureHeader.blocking()) dismissOnly(root, ev);
+                return true;
+            }
+        } catch (Throwable t) { L.e("pure header touch", t); }
         boolean consumed = false;
         try { consumed = LongPressEdit.onTouch(root, ev); } catch (Throwable t) { L.e("long edit touch", t); }
         if (!consumed) touch(root, ev);
@@ -255,9 +261,18 @@ public final class Haptics {
     private static long swipeAt;
     private static final long SWIPE_AFTER_TYPING_MS = 700, SWIPE_MAX_MS = 600;
 
+    /** The swipe down that hides the keyboard, for a gesture Gboard doesn't get. */
+    private static void dismissOnly(View root, android.view.MotionEvent ev) {
+        int a = ev.getActionMasked();
+        if (a == android.view.MotionEvent.ACTION_DOWN) dismissStart(root, ev.getX(), ev.getY());
+        else if (a == android.view.MotionEvent.ACTION_MOVE) { if (swipeArmed) dismissMove(root, ev.getX(), ev.getY()); }
+        else swipeArmed = false;
+    }
+
     private static void dismissStart(View root, float x, float y) {
         swipeArmed = false;
         if (!Prefs.b(root.getContext(), Prefs.SWIPE_DISMISS)) return;
+        if (PureStrip.folded()) return;          // no strip to swipe: its place is the top row of keys
         if (Glass.toolbarEditing()) return;      // rearranging tools: dragging one down must not close the keyboard
         View hdr = GlassHeader.headerView();
         if (hdr == null || !hdr.isShown() || !(root instanceof android.view.ViewGroup)) return;

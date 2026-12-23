@@ -208,7 +208,7 @@ final class HonorGlass {
         }
     }
 
-    private static ShapeParamEx rectShape(RectF rect, float radius) {
+    static ShapeParamEx rectShape(RectF rect, float radius) {
         ShapeParamEx shape = rect != null
                 ? new ShapeParamEx(ShapeParamEx.Shape.G2Rect, radius, rect)
                 : new ShapeParamEx(ShapeParamEx.Shape.G2Rect, radius);

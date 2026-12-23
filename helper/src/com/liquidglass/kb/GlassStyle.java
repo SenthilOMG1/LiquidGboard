@@ -415,6 +415,13 @@ final class GlassStyle {
                     if (letter == null) { pending = true; break; }
                     letter.inset(-gap, -gap);
                 }
+                // a phone pad's "ABC" next to its 2: Gboard's place beside the digit is already right
+                if (letter != null && ink.left >= letter.right - 2 * gap && ink.centerY() > letter.top && ink.centerY() < letter.bottom
+                        && main.getText() != null && main.getText().length() == 1 && Character.isDigit(main.getText().charAt(0))) {
+                    if (t.getTranslationX() != 0f || t.getTranslationY() != 0f) { t.setTranslationX(0f); t.setTranslationY(0f); }
+                    if (t.getScaleX() != 1f) { t.setScaleX(1f); t.setScaleY(1f); }
+                    continue;
+                }
                 // Gboard's own look: the symbol centred at the top of the key, the letter a little under the
                 // middle. Placed by text size and baseline, not by ink: "_" stays low and "'" high, as typed.
                 float mid = letter != null ? letter.centerX() : cap.centerX();

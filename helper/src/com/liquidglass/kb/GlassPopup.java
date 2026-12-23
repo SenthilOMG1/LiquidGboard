@@ -87,6 +87,7 @@ final class GlassPopup {
         }
 
         private void exit() {
+            UnderPopup.clear(view);
             Object labels = view.getTag(TAG_POPUP_LABEL_STYLE);
             if (labels instanceof GlassPopupLabels) ((GlassPopupLabels) labels).reconcile(view, 0, false);
             Object target = view.getTag(0x6c6b0026);
@@ -110,6 +111,7 @@ final class GlassPopup {
                     if (bubble != null && bubble.getBackground() != null && !ours(bubble.getBackground())) styled.remove(view);
                 }
                 stylePopup(view);
+                coverText(view);
                 if (HonorGlass.available() && !isPicker(view)) {
                     Context context = view.getContext();
                     boolean glassy = Prefs.b(context, Prefs.GLASS_ON) && Prefs.b(context, Prefs.POPUP_GLASS);
@@ -118,6 +120,19 @@ final class GlassPopup {
             } catch (Throwable t) { L.e("popup predraw", t); }
             return true;
         }
+    }
+
+    private static void coverText(View v) {
+        Object t = v.getTag(0x6c6b0026);
+        if (!(t instanceof View) || !((View) t).isAttachedToWindow() || v.getAlpha() < 0.05f) return;
+        View bubble = (View) t;
+        if (isPicker(v)) { UnderPopup.cover(v, pickerPanel(bubble, null, pickerKey(v))); return; }
+        RectF box = bubbleShape(bubble);
+        int[] s = new int[2], w = new int[2];
+        bubble.getLocationOnScreen(s);
+        bubble.getLocationInWindow(w);
+        box.offset(s[0] - w[0], s[1] - w[1]);
+        UnderPopup.cover(v, box);
     }
 
     private static boolean isPicker(View v) {
@@ -443,7 +458,8 @@ final class GlassPopup {
         if (had instanceof RectF && Math.abs(((RectF) had).left - shape.left) < 1f && Math.abs(((RectF) had).top - shape.top) < 1f
                 && Math.abs(((RectF) had).width() - shape.width()) < 1f && Math.abs(((RectF) had).height() - shape.height()) < 1f) return;
         float radius = Math.min(18 * dp, Math.min(target.getWidth(), target.getHeight()) / 2.4f);
-        if (HonorGlass.window(v, c, dark, lastPanel, false, shape, radius)) v.setTag(TAG_PREVIEW_SHAPE, shape);
+        boolean ok = HonorGlass.window(v, c, dark, lastPanel, false, shape, radius);
+        if (ok) v.setTag(TAG_PREVIEW_SHAPE, shape);
     }
 
     /** The bubble's rectangle in its window's coordinates (window glass shape). */

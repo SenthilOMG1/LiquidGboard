@@ -20,6 +20,9 @@ final class ModsHome {
         r.toggle(look, Prefs.GLASS_ON, "Liquid glass keyboard", "Restarts the keyboard when switched");
         r.nav(look, "Glass options", "Transparency, blur, glass keys and popups, fine-tuning", r.goTo("glass"));
 
+        r.toggle(look, Prefs.PURE, "Pure mode", "Just letters, space and return. Your Gboard settings come back when it is off");
+        r.toggle(look, Prefs.PURE_WORDS, "Suggestions in Pure mode", "The bar above the keys appears only when there are words to pick. Off: it never does");
+
         LinearLayout feel = r.section(SettingsIcons.FEEL, "Feel", "Honor-style haptics for every key.");
         r.toggle(feel, Prefs.HAPTICS_ON, "Honor haptics",
                 "Uses MagicOS's haptic engine. Needs Gboard's own vibration on");

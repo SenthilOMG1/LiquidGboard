@@ -1,0 +1,199 @@
+package com.liquidglass.kb;
+
+import android.content.Context;
+import android.content.res.Configuration;
+import android.content.res.Resources;
+import android.inputmethodservice.InputMethodService;
+import android.os.Bundle;
+import android.os.SystemClock;
+import android.view.HapticFeedbackConstants;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewConfiguration;
+import android.view.ViewGroup;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.ImageView;
+
+/**
+ * Pure mode, part 2: the two buttons Android draws under the keyboard. The left one (hide keyboard)
+ * opens the emoji panel and the right one (switch keyboard) starts voice typing; holding them does
+ * what they did before. Android's own views stay: only their picture and touch handling change.
+ *
+ * Phones with navigation buttons, and landscape, have no such bar: there the emoji key stays on the keyboard.
+ */
+final class NavKeys {
+    private NavKeys() {}
+
+    private static final int TAG_ICON = 0x6c6b0090;
+    private static final String SEEN = "pure_nav_bar";       // "yes" / "no": this phone draws the bar
+    private static long missingSince;
+    private static java.lang.ref.WeakReference<View> known;                               // the bar last looked at while Pure mode is off
+
+    /** The bar can carry emoji, so the keyboard doesn't need its own key. Asked while a keyboard is built. */
+    static boolean carriesEmoji(Context c) {
+        if (!Prefs.b(c, Prefs.GLASS_ON)) return false;       // the bar is only dressed on the glass keyboard
+        if (c.getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE) return false;
+        String seen = Prefs.s(c, SEEN, "");
+        return seen.isEmpty() ? gestureNavigation() : "yes".equals(seen);
+    }
+
+    private static boolean gestureNavigation() {
+        try {
+            Resources r = Resources.getSystem();
+            int id = r.getIdentifier("config_navBarInteractionMode", "integer", "android");
+            return id != 0 && r.getInteger(id) == 2;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** {@code frame}: Android's bar in the keyboard window, null when there is none. Cheap: runs before every frame. */
+    static void sync(View decor, View frame) {
+        Context c = decor.getContext();
+        boolean pure = PurePrefs.on(c);
+        if (!pure && frame != null && known != null && known.get() == frame) return;    // nothing to dress, and the bar is already noted
+        boolean portrait = c.getResources().getConfiguration().orientation != Configuration.ORIENTATION_LANDSCAPE;
+        if (frame == null || frame.getVisibility() != View.VISIBLE || frame.getHeight() == 0) {
+            if (portrait && decor.isShown() && decor.getHeight() > 0) missing(c);
+            return;
+        }
+        missingSince = 0;
+        known = new java.lang.ref.WeakReference<>(frame);
+        if (!GboardEvents.available(frame.getContext())) { remember(c, "no"); return; }
+        if (!pure) {                                         // learned beforehand: some makers misreport gesture navigation
+            if (portrait) remember(c, named(frame, "input_method_nav_back") instanceof ImageView ? "yes" : "no");
+            else known = null;
+            return;
+        }
+        boolean emoji = dress(frame, "input_method_nav_back", NavIcon.EMOJI);
+        dress(frame, "input_method_nav_ime_switcher", NavIcon.MIC);
+        if (portrait) remember(c, emoji ? "yes" : "no");
+    }
+
+    /** Android adds the bar a moment after the window: only a lasting absence counts. */
+    private static void missing(Context c) {
+        long now = SystemClock.uptimeMillis();
+        if (missingSince == 0) missingSince = now;
+        else if (now - missingSince > 1500) remember(c, "no");
+    }
+
+    private static void remember(Context c, String seen) {
+        if (seen.equals(Prefs.s(c, SEEN, ""))) return;
+        Prefs.get(c).edit().putString(SEEN, seen).apply();
+        L.d("pure mode: nav bar buttons " + seen);
+    }
+
+    private static boolean dress(View frame, String name, int kind) {
+        View v = named(frame, name);
+        if (!(v instanceof ImageView)) return false;
+        if (v.getVisibility() != View.VISIBLE) v.setVisibility(View.VISIBLE);
+        Object tag = v.getTag(TAG_ICON);
+        NavIcon icon;
+        if (tag instanceof NavIcon) {
+            icon = (NavIcon) tag;
+        } else {
+            icon = new NavIcon(kind, v.getResources().getDisplayMetrics().density);
+            v.setTag(TAG_ICON, icon);
+            Touch t = new Touch(kind, icon);
+            v.setOnTouchListener(t);
+            v.setAccessibilityDelegate(t.talkBack);
+            v.setContentDescription(kind == NavIcon.EMOJI ? "Emoji" : "Voice typing");
+        }
+        // never setImageDrawable: Android casts its own drawable type back out of this view
+        ImageView img = (ImageView) v;
+        if (img.getImageAlpha() != 0) img.setImageAlpha(0);
+        if (v.getForeground() != icon) v.setForeground(icon);
+        int color = GlassLabels.labelColor(v.getContext());
+        if (color == 0) color = GlassLabels.universalColor(Glass.dark(v.getContext()));
+        icon.set(color, icon == Touch.down);
+        return true;
+    }
+
+    private static View named(View v, String name) {
+        if (name.equals(Glass.idName(v))) return v;
+        if (!(v instanceof ViewGroup)) return null;
+        ViewGroup g = (ViewGroup) v;
+        for (int i = 0; i < g.getChildCount(); i++) {
+            View f = named(g.getChildAt(i), name);
+            if (f != null) return f;
+        }
+        return null;
+    }
+
+    private static void tap(View v, int kind) {
+        if (kind == NavIcon.EMOJI) GboardEvents.emoji(v.getContext());
+        else GboardEvents.voice(v.getContext());
+    }
+
+    /** What Android's own button did. */
+    private static void hold(View v, int kind) {
+        Context c = v.getContext();
+        if (kind == NavIcon.EMOJI) {
+            InputMethodService ims = GlassWindow.ims(c);
+            if (ims != null) ims.requestHideSelf(0);
+        } else {
+            InputMethodManager imm = (InputMethodManager) c.getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null) imm.showInputMethodPicker();
+        }
+    }
+
+    private static final class Touch implements View.OnTouchListener {
+        static NavIcon down;                                 // the glyph under the finger
+        private final int kind;
+        private final NavIcon icon;
+        private Runnable held;
+
+        Touch(int kind, NavIcon icon) {
+            this.kind = kind;
+            this.icon = icon;
+        }
+
+        @Override public boolean onTouch(final View v, MotionEvent e) {
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    press(v, true);
+                    if (!Haptics.fx(v.getContext(), "common.drag_into"))
+                        v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                    held = () -> {
+                        held = null;
+                        press(v, false);
+                        v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+                        hold(v, kind);
+                    };
+                    v.postDelayed(held, ViewConfiguration.getLongPressTimeout());
+                    break;
+                case MotionEvent.ACTION_UP: {
+                    boolean fire = held != null && e.getX() >= 0 && e.getX() < v.getWidth() && e.getY() >= -v.getHeight() / 2f;
+                    stop(v);
+                    if (fire) tap(v, kind);
+                    break;
+                }
+                case MotionEvent.ACTION_CANCEL:              // the system took it: the swipe up for home starts here
+                    stop(v);
+                    break;
+                default:
+            }
+            return true;
+        }
+
+        private void stop(View v) {
+            if (held != null) v.removeCallbacks(held);
+            held = null;
+            press(v, false);
+        }
+
+        private void press(View v, boolean on) {
+            down = on ? icon : null;
+            icon.press(on);
+        }
+
+        final View.AccessibilityDelegate talkBack = new View.AccessibilityDelegate() {
+            @Override public boolean performAccessibilityAction(View v, int action, Bundle args) {
+                if (action == AccessibilityNodeInfo.ACTION_CLICK) { tap(v, kind); return true; }
+                if (action == AccessibilityNodeInfo.ACTION_LONG_CLICK) { hold(v, kind); return true; }
+                return super.performAccessibilityAction(v, action, args);
+            }
+        };
+    }
+}
