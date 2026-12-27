@@ -24,6 +24,7 @@ final class PureHeader {
     private static ArrayList<WeakReference<View>> parts = new ArrayList<>();
     private static final ArrayList<WeakReference<View>> mics = new ArrayList<>();
     private static WeakReference<View> menu;
+    private static final int TAG_WIDTH = 0x6c6b0093;         // Gboard's own width of a button we narrowed
     private static final long NO_KEYS_MS = 120;
     private static boolean hidden, typing;
     private static long noKeysSince;
@@ -125,8 +126,22 @@ final class PureHeader {
     /** Android's transition opacity: Gboard animates the ordinary one and never sees this. */
     private static void show(View v, boolean on) {
         if (v == null) return;
+        width(v, on);
         float a = on ? 1f : 0f;
         if (v.getTransitionAlpha() != a) v.setTransitionAlpha(a);
+    }
+
+    /** The two buttons at the ends give their room to the words between them (one pixel is left to press the menu by). */
+    private static void width(View v, boolean on) {
+        String id = Glass.idName(v);
+        ViewGroup.LayoutParams p = v.getLayoutParams();
+        if (p == null || !(MENU.equals(id) || MIC.equals(id))) return;
+        Object own = v.getTag(TAG_WIDTH);
+        if (on ? !(own instanceof Integer) : p.width == 1) return;
+        if (on) p.width = (Integer) own;
+        else { v.setTag(TAG_WIDTH, p.width); p.width = 1; }
+        if (on) v.setTag(TAG_WIDTH, null);
+        v.setLayoutParams(p);
     }
 
     // ---- touch
@@ -139,14 +154,16 @@ final class PureHeader {
     static boolean onTouch(View root, MotionEvent e) {
         if (tapping) return false;                               // our own tap on the hidden menu button
         int a = e.getActionMasked();
+        if (a == MotionEvent.ACTION_DOWN || a == MotionEvent.ACTION_UP) PureOpeners.touched(root.getContext());
         if (a == MotionEvent.ACTION_DOWN) {
             stop(root);
             taken = blocking = false;
+            PureStrip.touched();
             returnUntil = 0;                                     // the user is typing: whatever page they are on is theirs
         }
-        if (PureMic.onTouch(root, e)) return true;
+        if (PureMic.onTouch(root, e) || PureIdle.onTouch(root, e)) return true;
         if (a == MotionEvent.ACTION_DOWN) {
-            blocking = hidden && !PureStrip.folded() && overHidden(e.getX(), e.getY(), root);
+            blocking = hidden && (PureStrip.folded() ? PureStrip.inGap(root, e.getY()) : overHidden(e.getX(), e.getY(), root));
             if (!blocking && hidden) arm(root, e);
         } else if (hold != null) {
             float slop = ViewConfiguration.get(root.getContext()).getScaledTouchSlop();

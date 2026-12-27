@@ -21,7 +21,18 @@ final class ModsHome {
         r.nav(look, "Glass options", "Transparency, blur, glass keys and popups, fine-tuning", r.goTo("glass"));
 
         r.toggle(look, Prefs.PURE, "Pure mode", "Just letters, space and return. Your Gboard settings come back when it is off");
-        r.toggle(look, Prefs.PURE_WORDS, "Suggestions in Pure mode", "The bar above the keys appears only when there are words to pick. Off: it never does");
+        PureField.migrate(r.sp);
+        r.segmented(look, Prefs.PURE_BAR, "Suggestion bar in Pure mode", new String[]{"Smart", "Always", "Never"}, idx -> {
+            r.sp.edit().putInt(Prefs.PURE_BAR, idx).commit();         // on disk before the keyboard restarts
+            r.page.postDelayed(() -> android.os.Process.killProcess(android.os.Process.myPid()), 400);
+        });
+        r.note(look, "Smart: there when you write, gone for search, web addresses, numbers and passwords.");
+        r.toggle(look, Prefs.PURE_LEARN, "Learn my first words", "Before you type, Pure mode's bar shows the words you start messages with");
+        r.action(look, "Forget my first words", "Deletes everything learned so far", v -> {
+            PureOpeners.forget(v.getContext());
+            android.widget.Toast.makeText(v.getContext(), "Forgotten", android.widget.Toast.LENGTH_SHORT).show();
+        });
+        r.note(look, "Only the first word of a message and how often you use it, saved on this phone. Never in passwords, searches, forms or incognito.");
 
         LinearLayout feel = r.section(SettingsIcons.FEEL, "Feel", "Honor-style haptics for every key.");
         r.toggle(feel, Prefs.HAPTICS_ON, "Honor haptics",

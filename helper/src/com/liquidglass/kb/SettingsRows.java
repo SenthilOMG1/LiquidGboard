@@ -143,7 +143,7 @@ final class SettingsRows {
         sw.setTrackTintList(new ColorStateList(new int[][]{{android.R.attr.state_checked}, {}},
                 new int[]{t.accent, t.track}));
         sw.setOnCheckedChangeListener((b, on) -> {
-            if (Prefs.UNIVERSAL.equals(key) || Prefs.GLASS_ON.equals(key) || Prefs.PURE.equals(key) || Prefs.PURE_WORDS.equals(key)
+            if (Prefs.UNIVERSAL.equals(key) || Prefs.GLASS_ON.equals(key) || Prefs.PURE.equals(key)
                     || (Prefs.WINDOW_BLUR.equals(key) && !HonorGlass.available())) {   // universal: its blur is built once per keyboard
                 // every key is rebuilt on the other glass path / with Gboard's own skin back (a live
                 // undo left drawn caps, pills and listeners behind): restart the keyboard (same process)

@@ -40,7 +40,9 @@ public final class Prefs {
     public static final String SPLIT = "hid_split";
     public static final String HIDE_SPACE_LABEL = "hide_space_label";   // no "English" on the space bar
     public static final String PURE = "pure_mode";              // the cleanest layout: letters, space, return
-    public static final String PURE_WORDS = "pure_words";       // word suggestions while Pure mode is on
+    public static final String PURE_WORDS = "pure_words";       // the old on/off switch; read only until PURE_BAR is set
+    public static final String PURE_BAR = "pure_bar";           // suggestion bar in Pure mode: PureField.SMART / ALWAYS / NEVER
+    public static final String PURE_LEARN = "pure_learn";       // Pure mode: remember the words messages start with (PureOpeners)
     public static final String LONG_EDIT = "long_edit";             // long-press A/C/X/V/Z/Y: editing shortcut bubble
     public static final String LONG_EDIT_FIRST = "long_edit_first"; // bubble before (left of) the accents
     public static final String LONG_EDIT_MAP = "long_edit_map";     // "a=1,c=4,..." letter -> Shortcuts action
@@ -222,13 +224,14 @@ public final class Prefs {
             case STRENGTH: return 70;
             case STYLE: return 0;
             case AI_BACKEND: return 0;
+            case PURE_BAR: return -1;     // never chosen: PureField.mode decides
             default: return 50;
         }
     }
 
     static boolean defBool(String k) {
         if (AI_ALL_LANGS.equals(k) || SPLIT.equals(k) || UNIVERSAL.equals(k) || HIDE_SPACE_LABEL.equals(k)
-                || LONG_EDIT_FIRST.equals(k) || PURE.equals(k)) return false;
+                || LONG_EDIT_FIRST.equals(k) || PURE.equals(k) || PURE_LEARN.equals(k)) return false;
         return true;
     }
 }

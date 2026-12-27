@@ -27,7 +27,7 @@ public final class PurePrefs {
             if (!words && !OFF.contains(key)) return false;
             Context c = Flags.context();
             if (!on(c)) return false;
-            if (words) return !Prefs.b(c, Prefs.PURE_WORDS);
+            if (words) return PureField.mode(c) == PureField.NEVER;
             return !"show_emoji_switch_key".equals(key) || NavKeys.carriesEmoji(c);   // no bar to hold it: the key stays
         } catch (Throwable t) {
             return false;

@@ -181,6 +181,11 @@ final class GlassStyle {
         if (honor && keyGlass && accentKeys.containsKey(k)) return;
         boolean cand = isCandidate(k);
         boolean honorAvailable = HonorGlass.available();
+        if (cand && keyGlass && PureWords.wanted(k)) {
+            PureWords.style(k, sig, dp);
+            if (!honorAvailable) styleUniversalLabels(k, dark);
+            return;
+        }
         boolean bareHeader = !honorAvailable && inHeader(k) && wideHeaderKey(k);
         TextView label = cand && honorAvailable ? PillContent.label(k) : null;
         String word = PillContent.word(label);

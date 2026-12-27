@@ -42,6 +42,8 @@ final class GlassCaps {
         private boolean pressed;
         private float press;
         private ValueAnimator anim;
+        /** Set for a suggested word in Pure mode: it has no glass of its own, only this light while pressed. */
+        PureWords.Flash flash;
 
         Probe(View key, RectF cap, float radius) {
             this.key = key;
@@ -54,12 +56,13 @@ final class GlassCaps {
             if (anim != null) { anim.cancel(); anim = null; }
             press = 0f;
             pressed = false;
+            if (flash != null) flash.reset();
             return changed;
         }
 
         boolean isBare() { return cap == null; }
 
-        @Override public void draw(Canvas c) {}
+        @Override public void draw(Canvas c) { if (flash != null) flash.draw(c, getBounds()); }
         @Override public boolean isStateful() { return true; }
 
         @Override protected boolean onStateChange(int[] state) {
@@ -71,6 +74,7 @@ final class GlassCaps {
             for (int s : state) if (s == android.R.attr.state_pressed) p = true;
             if (p == pressed) return false;
             pressed = p;
+            if (flash != null) { flash.press(p); return true; }
             if (Goo.owns(key)) return false; // finger-tracked spring handles it (time gate broke on >2 s holds)
             if (cap != null) {
                 HonorGlass.apply(key, isAccentKey(key) || accentKeys.containsKey(key) ? HonorGlass.Kind.ACCENT : HonorGlass.Kind.KEY,

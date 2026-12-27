@@ -342,8 +342,9 @@ final class HonorGlass {
             else if (kind == Kind.ACCENT) maskColor = (0x50 << 24) | (accent(c) & 0xffffff); // lightly tinted glass, not a solid pill
             else if (kind == Kind.KEY && dark) maskColor = (Tint.keyLift() << 24) | 0xffffff; // lifted dark key: a step above the slab
             g.setMaskColor(maskColor);
-            // the slab refracts gently, keys are lenses, the selection lens magnifies hardest
-            float boost = kind == Kind.BODY || kind == Kind.PANEL ? 0.35f : kind == Kind.HIGHLIGHT || kind == Kind.SELECT || kind == Kind.CHOSEN ? 2.2f : 1f;
+            // the slab refracts gently, keys are lenses, the selection lens magnifies hardest. A letter's bubble is
+            // flat: it lies over other keys, and a lens bent their outlines into a second square round the letter
+            float boost = kind == Kind.POPUP ? 0f : kind == Kind.BODY || kind == Kind.PANEL ? 0.35f : kind == Kind.HIGHLIGHT || kind == Kind.SELECT || kind == Kind.CHOSEN ? 2.2f : 1f;
             g.setRefraction(Math.min(1f, refraction * boost));
             g.setThickness(thickness);
             g.setDepth(depth);

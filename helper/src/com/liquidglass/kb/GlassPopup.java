@@ -161,7 +161,6 @@ final class GlassPopup {
             }
             restoreOwned(v, honor);                   // every background we took (bubble, fallback root, markers, keys) back
             v.setTag(0x6c6b0026, null);
-            v.setTag(TAG_PREVIEW_SHAPE, null);
             styled.remove(v);
             return;
         }
@@ -205,8 +204,7 @@ final class GlassPopup {
                 // Gboard pops the picker in with a scale animation: the window blur's shape (window
                 // coordinates) follows it until it settles, or it froze offset and too small
                 pickerWindowIfMoved(v, c, dark);
-            } else if (honor) reshapePreview(v, c, dark, dp);
-            else if (curT instanceof View && ((View) curT).getBackground() instanceof KeyDrawable) {
+            } else if (!honor && curT instanceof View && ((View) curT).getBackground() instanceof KeyDrawable) {
                 View target = (View) curT;
                 ((KeyDrawable) target.getBackground()).refreshTuning();
                 if (isPicker) GlassPopupMarkers.update(target, dark, dp);
@@ -261,13 +259,10 @@ final class GlassPopup {
         if (HonorGlass.available()) {
             boolean picker = v.getClass().getName().contains("Rectangular"); // long-press accent / alternates picker
             float radius = Math.min(18 * dp, Math.min(target.getWidth(), target.getHeight()) / 2.4f);
-            // the popup window's own glass takes the bubble's exact shape: unshaped, it drew a
-            // second, bigger box with its own rim round the bubble (the "double" preview)
             v.setTag(0x6c6b0026, target);
             if (picker) { v.setTag(TAG_PICKER_WIN, null); pickerWindowIfMoved(v, c, dark); if (v.isShown()) Focus.on(v); LongPressEdit.onPicker(v); }
             else {
-                RectF shape = bubbleShape(target);
-                if (HonorGlass.window(v, c, dark, lastPanel, false, shape, radius)) v.setTag(TAG_PREVIEW_SHAPE, shape);
+                // no window glass under a letter's bubble: several share one window, and its shape froze mid-animation
                 LongPressEdit.onPreview(v);
             }
             if (picker) pickerMaterial(v, dark, dp);
@@ -289,7 +284,6 @@ final class GlassPopup {
 
     private static int pickerLogs;
 
-    private static final int TAG_PREVIEW_SHAPE = 0x6c6b0029;
     private static final int TAG_PICKER_SEEN = 0x6c6b002a;
     private static final int TAG_MARKER_LENS = 0x6c6b002b;
     private static final int TAG_PICKER_KEY = 0x6c6b002d;
@@ -442,25 +436,6 @@ final class GlassPopup {
         return false;
     }
 
-
-    /**
-     * Gboard reuses one preview window and moves the bubble inside it from key to key: the window
-     * glass stayed where the first bubble was, a second glass square next to the letter (the
-     * intermittent "double" while typing). Checked before every frame; re-shaped only on a move.
-     */
-    private static void reshapePreview(View v, Context c, boolean dark, float dp) {
-        Object tg = v.getTag(0x6c6b0026);
-        if (!(tg instanceof View)) return;
-        View target = (View) tg;
-        if (target.getWidth() == 0 || target.getHeight() == 0 || !target.isAttachedToWindow()) return;
-        RectF shape = bubbleShape(target);
-        Object had = v.getTag(TAG_PREVIEW_SHAPE);
-        if (had instanceof RectF && Math.abs(((RectF) had).left - shape.left) < 1f && Math.abs(((RectF) had).top - shape.top) < 1f
-                && Math.abs(((RectF) had).width() - shape.width()) < 1f && Math.abs(((RectF) had).height() - shape.height()) < 1f) return;
-        float radius = Math.min(18 * dp, Math.min(target.getWidth(), target.getHeight()) / 2.4f);
-        boolean ok = HonorGlass.window(v, c, dark, lastPanel, false, shape, radius);
-        if (ok) v.setTag(TAG_PREVIEW_SHAPE, shape);
-    }
 
     /** The bubble's rectangle in its window's coordinates (window glass shape). */
     /**
