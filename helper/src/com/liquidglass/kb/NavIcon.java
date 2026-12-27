@@ -16,6 +16,7 @@ final class NavIcon extends Drawable {
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
     private int color;
     private boolean pressed, shaded;
+    private GlassCaps.KeyDrawable pane;          // universal look: the keys' glass, round, behind the glyph
 
     NavIcon(int kind, float density) {
         this.kind = kind;
@@ -40,11 +41,23 @@ final class NavIcon extends Drawable {
         invalidateSelf();
     }
 
+    /** Drawn glass: white on a see-through sheet needs a pane of its own over a white app. */
+    void pane(android.view.View host) {
+        boolean want = PureBand.wanted(host.getContext());
+        if (want == (pane != null)) { if (want) pane.refreshTuning(); return; }
+        pane = want ? new GlassCaps.KeyDrawable(host, Glass.dark(host.getContext()), host.getResources().getDisplayMetrics().density) : null;
+        if (want) { pane.round = true; pane.setBounds(getBounds()); }
+        invalidateSelf();
+    }
+
+    @Override protected void onBoundsChange(Rect b) { if (pane != null) pane.setBounds(b); }
+
     void press(boolean on) { set(color, on); }
 
     @Override public void draw(Canvas c) {
         Rect b = getBounds();
         if (b.isEmpty()) return;
+        if (pane != null) pane.draw(c);
         p.setColor(color);
         if (pressed) p.setAlpha(p.getAlpha() / 2);
         float s = Math.min(size, Math.min(b.width(), b.height())) / 24f * (pressed ? 0.9f : 1f);

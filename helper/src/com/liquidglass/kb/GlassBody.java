@@ -459,12 +459,20 @@ final class GlassBody {
 
         /** Emoji / GIF panel: a denser layer, like Honor's PANEL material (the grid sits on it, not on the app). */
         private boolean panel;
+        private float panelK;                                // 0 = keys, 1 = panel
+        private android.animation.ValueAnimator panelAnim;
         private float milkShown = -1f;
 
         void setPanel(boolean p) {
             if (panel == p) return;
             panel = p;
-            invalidateSelf();
+            // glides: the keys leave a moment before Gboard has its emoji ready, a jump to the thicker sheet then flashed
+            if (panelAnim != null) panelAnim.cancel();
+            if (!host.isShown()) { panelK = p ? 1f : 0f; invalidateSelf(); return; }
+            panelAnim = android.animation.ValueAnimator.ofFloat(panelK, p ? 1f : 0f);
+            panelAnim.setDuration(160);
+            panelAnim.addUpdateListener(a -> { panelK = (Float) a.getAnimatedValue(); invalidateSelf(); });
+            panelAnim.start();
         }
 
         private void drawSlab(Canvas c) {
@@ -502,8 +510,8 @@ final class GlassBody {
             if (!(flat && underSlab())) {   // edge to edge the slab is here already: a second sheet showed as a darker strip
                 // one sheet of frosted glass over the blur. (It was four: veil, tint, sheen and frost, muddy together.)
                 Context context = host.getContext();
-                float share = GlassTune.milkShare(context, blurred, panel);
-                sheet.setAlpha(Math.round(255 * GlassTune.sheet(context, blurred, panel)));
+                float share = GlassTune.milkShare(context, blurred, panelK);
+                sheet.setAlpha(Math.round(255 * GlassTune.sheet(context, blurred, panelK)));
                 Shader plain = sheet.getShader();
                 if (backdrop.set(sheet, host, share)) sheet.setColorFilter(null);
                 else if (milkShown != share || sheet.getColorFilter() == null) {   // no shaders on this phone: the same milk over the plain gradient

@@ -79,18 +79,18 @@ final class GlassLabels {
         text.setShadowLayer(on ? SHADE_DP * text.getResources().getDisplayMetrics().density : 0f, 0f, 0f, on ? SHADE : 0);
     }
 
-    static final float SHADE_DP = 1.8f;      // tight: a wide blur of thin strokes washed out over white
-    static final int SHADE = 0xf0000000;
+    static final float SHADE_DP = 4f;
+    static final int SHADE = 0xb3000000;
 
-    /** Drawn glass only: white text or icons with no key pane under them need that shadow. */
+    /** Drawn glass only: white text or icons with no pane under them need that shadow (a phone without shaders draws the pane too thin). */
     static boolean shaded(Context c) {
-        return !HonorGlass.available() && Glass.dark(c) && Prefs.b(c, Prefs.READABLE);
+        return !HonorGlass.available() && !(PureBand.wanted(c) && Universal.shaders()) && Glass.dark(c) && Prefs.b(c, Prefs.READABLE);
     }
 
     /** One key: its letter in full strength, the small long-press symbol beside it softer (as with Honor's glass). */
     static void paintUniversalKey(View key, int color) {
         universalMain = color != 0 && key instanceof ViewGroup && !GlassCandidates.isCandidate(key) ? mainText(key) : null;
-        onKey = !(GlassCandidates.isCandidate(key) && PureWords.wanted(key));   // Pure mode's words have no pane
+        onKey = !(GlassCandidates.isCandidate(key) && PureWords.wanted(key) && shaded(key.getContext()));   // Pure mode's words may have no pane
         try { paintUniversal(key, color); } finally { universalMain = null; onKey = false; }
     }
 

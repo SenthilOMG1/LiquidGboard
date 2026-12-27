@@ -371,19 +371,9 @@ final class HonorGlass {
                 // hard cuts. The slider now mostly widens the light; brightness stays below saturation.
                 float k = edge / 0.7f;
                 int ea = (int) Math.min(dark ? 0xc0 : 0xd8, (dark ? 0x99 : 0xb3) * Math.min(1f, 0.5f + 0.5f * k));
-                float width = 4f * (0.6f + 0.4f * k), maxLinear = 1.2f, spread = 0.65f;
-                if (dark && (kind == Kind.KEY || kind == Kind.ACCENT) && Tint.bare()) {
-                    // near-black behind the keys (an app that ends above the keyboard, Chrome): nothing to bend, so
-                    // the rim alone says "glass". Brighter, and lit all round the key: a SMALLER spread reaches
-                    // further (seen side by side 2026-12-27: 0.95 left two short arcs, 2.0 no rim at all)
-                    ea = Math.min(0xf0, ea * 5 / 4);
-                    width *= 1.5f;
-                    maxLinear = 0.6f;
-                    spread = 0.3f;
-                }
-                EdgeLightParamEx e = new EdgeLightParamEx(235, Math.min(7f, width));
+                EdgeLightParamEx e = new EdgeLightParamEx(235, Math.min(7f, 4f * (0.6f + 0.4f * k)));
                 e.setColor((ea << 24) | 0xffffff);
-                edgeFalloff(e, maxLinear, spread);
+                edgeFalloff(e, 1.2f, 0.65f);
                 m.setEdgeLightParamEx(e);
             }
             if (touch >= 0) {

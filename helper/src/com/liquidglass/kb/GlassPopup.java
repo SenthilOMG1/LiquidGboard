@@ -88,6 +88,7 @@ final class GlassPopup {
 
         private void exit() {
             UnderPopup.clear(view);
+            HeldWord.gone(view);
             Object labels = view.getTag(TAG_POPUP_LABEL_STYLE);
             if (labels instanceof GlassPopupLabels) ((GlassPopupLabels) labels).reconcile(view, 0, false);
             Object target = view.getTag(0x6c6b0026);
@@ -110,6 +111,7 @@ final class GlassPopup {
                     View bubble = bubbleOf(view);
                     if (bubble != null && bubble.getBackground() != null && !ours(bubble.getBackground())) styled.remove(view);
                 }
+                if (HeldWord.is(view)) HeldWord.dress(view);
                 stylePopup(view);
                 coverText(view);
                 if (HonorGlass.available() && !isPicker(view)) {

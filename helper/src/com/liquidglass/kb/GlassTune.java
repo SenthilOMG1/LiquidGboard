@@ -47,12 +47,12 @@ final class GlassTune {
      * phones, battery saver) the app would read straight through, so Frost thickens the sheet there instead:
      * both sliders do something on every phone.
      */
-    static float sheet(Context c, boolean blurred) { return sheet(c, blurred, false); }
+    static float sheet(Context c, boolean blurred) { return sheet(c, blurred, 0f); }
 
-    /** {@code panel}: emoji / GIF pages have no keys covering the app, so their dark part is a little thicker. */
-    static float sheet(Context c, boolean blurred, boolean panel) {
+    /** {@code panel} 0..1: emoji / GIF pages have no keys covering the app, so their dark part is a little thicker. */
+    static float sheet(Context c, boolean blurred, float panel) {
         float through = 1f - dark(c, blurred);
-        if (panel) through *= 1f - 0.40f * (1f - 0.65f * clear01(c));
+        through *= 1f - panel * 0.40f * (1f - 0.65f * clear01(c));
         return 1f - through * (1f - milk(c));
     }
 
@@ -77,7 +77,7 @@ final class GlassTune {
     }
 
     /** How much of the finished sheet's colour is that milk, 0..1. */
-    static float milkShare(Context c, boolean blurred, boolean panel) {
+    static float milkShare(Context c, boolean blurred, float panel) {
         return milk(c) / Math.max(0.001f, sheet(c, blurred, panel));
     }
 

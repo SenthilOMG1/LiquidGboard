@@ -21,7 +21,8 @@ import com.hihonor.android.graphics.material.atomiceffect.ShadowParamEx;
 
 /**
  * What the tab lens ({@link TabLens}) is made of. MagicOS: the recipe of its bottom tabs' "follow indicator"
- * (Gallery, Clock): clear, untinted glass that bends whatever is under it. Other phones: a drawn clear drop.
+ * (Gallery, Clock): clear, untinted glass that bends whatever is under it. Other phones: a clear drop of light
+ * from our own shader ({@link LightGlass}), its icons bent by {@link LensBend}; painted plainly before Android 13.
  */
 final class LensGlass {
     private LensGlass() {}
@@ -71,6 +72,7 @@ final class LensGlass {
         private final RectF r = new RectF();
         private final float stroke;
         private final boolean dark;
+        private final LightGlass light = new LightGlass();
 
         Drop(boolean dark, float dp) {
             this.dark = dark;
@@ -90,6 +92,7 @@ final class LensGlass {
 
         @Override public void draw(Canvas c) {
             r.set(getBounds());
+            if (dark && light.draw(c, r, r.height() / 2f, stroke / 1.5f, 0.05f, 1f)) return;
             c.drawRoundRect(r, r.height() / 2f, r.height() / 2f, fill);
             r.inset(stroke / 2f, stroke / 2f);
             c.drawRoundRect(r, r.height() / 2f, r.height() / 2f, rim);

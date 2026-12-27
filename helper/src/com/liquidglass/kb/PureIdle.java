@@ -32,6 +32,8 @@ final class PureIdle extends View {
     private static boolean ours;                             // the finger now down began on a mark
 
     private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG), light = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final LightGlass glass = new LightGlass();
+    private final android.graphics.RectF press = new android.graphics.RectF();
     private final float dp;
     private int down = -1;
     private String[] cells = {};
@@ -139,8 +141,12 @@ final class PureIdle extends View {
         for (int i = 0; i < cells.length; i++) {
             if (i == down) {
                 float h = Math.max(0f, Math.min(getHeight() - 12 * dp, 40 * dp)) / 2f;
-                light.setAlpha(0x2e);
-                c.drawRoundRect(i * w + 6 * dp, cy - h, (i + 1) * w - 6 * dp, cy + h, h, h, light);
+                press.set(i * w + 4 * dp, cy - h, (i + 1) * w - 4 * dp, cy + h);
+                if (!glass.draw(c, press, h, dp, 0.14f, 1f)) {
+                    light.setAlpha(0x2e);
+                    press.inset(2 * dp, 0);
+                    c.drawRoundRect(press, h, h, light);
+                }
             }
             text.setTextSize(size);
             float room = w - 16 * dp, wide = text.measureText(cells[i]);

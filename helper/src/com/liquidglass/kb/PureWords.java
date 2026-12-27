@@ -47,6 +47,7 @@ final class PureWords {
         private final RectF shape = new RectF();
         private ValueAnimator anim;
         private float light;
+        private final LightGlass glass = new LightGlass();
 
         Flash(Drawable host, float dp, float drop) {
             this.host = host;
@@ -76,6 +77,7 @@ final class PureWords {
             if (light <= 0f) return;
             float h = Math.max(0f, Math.min(b.height() - 12 * dp, 40 * dp)), cy = b.exactCenterY() + drop;
             shape.set(b.left + 4 * dp, cy - h / 2f, b.right - 4 * dp, cy + h / 2f);
+            if (glass.draw(c, shape, h / 2f, dp, 0.14f, light)) return;
             fill.setAlpha(Math.round(0x2e * light));
             rim.setAlpha(Math.round(0x4d * light));
             c.drawRoundRect(shape, h / 2f, h / 2f, fill);
