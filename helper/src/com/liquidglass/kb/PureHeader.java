@@ -22,6 +22,7 @@ final class PureHeader {
     private static final String MENU = "key_pos_header_access_points_menu", MIC = "key_pos_header_power_key";
 
     private static ArrayList<WeakReference<View>> parts = new ArrayList<>();
+    private static final ArrayList<WeakReference<View>> mics = new ArrayList<>();
     private static WeakReference<View> menu;
     private static final long NO_KEYS_MS = 120;
     private static boolean hidden, typing;
@@ -50,7 +51,15 @@ final class PureHeader {
         menu = null;
         typing = false;
         letters = null;
-        if (pure) collect(root, NavKeys.carriesEmoji(root.getContext()));
+        mics.clear();
+        boolean micKey = PureMic.sync(root);
+        if (pure) {
+            collect(root);
+            // Gboard's voice button goes when there is another one: under the keyboard, in the row, or (on a
+            // symbols page) one tap back on the letters, where the strip coming up for it would be a jump
+            if (micKey || NavKeys.carriesEmoji(root.getContext()) || PureFloat.showing()
+                    || (letters != null && PureMic.wanted(root.getContext()))) parts.addAll(mics);
+        }
         // told by what the page lacks, not by the menu's class: that differs between Gboard versions.
         // A page being swapped has no keys for a frame or two either, so it has to last
         long now = SystemClock.uptimeMillis();
@@ -92,17 +101,16 @@ final class PureHeader {
         return false;
     }
 
-    /**
-     * Also what is not visible yet: Gboard may show it without another layout.
-     * {@code micBelow}: the bar under the keyboard has the voice button, so this one can go.
-     */
-    private static void collect(View v, boolean micBelow) {
+    /** Also what is not visible yet: Gboard may show it without another layout. */
+    private static void collect(View v) {
         String cls = v.getClass().getName(), id = Glass.idName(v);
         if (MENU.equals(id)) {
             WeakReference<View> r = new WeakReference<>(v);
             if (menu == null || v.isShown()) menu = r;
             parts.add(r);
-        } else if ((micBelow && MIC.equals(id)) || cls.endsWith("AccessPointsBar")) {
+        } else if (MIC.equals(id)) {
+            mics.add(new WeakReference<>(v));
+        } else if (cls.endsWith("AccessPointsBar")) {
             parts.add(new WeakReference<>(v));
         } else if (cls.endsWith("SoftKeyView")) {
             boolean shown = v.getHeight() > 0 && (!typing || letters == null) && v.isShown();
@@ -110,7 +118,7 @@ final class PureHeader {
             if (shown && id.equals("key_pos_back_to_prime")) letters = v;
         } else if (v instanceof ViewGroup) {
             ViewGroup g = (ViewGroup) v;
-            for (int i = 0; i < g.getChildCount(); i++) collect(g.getChildAt(i), micBelow);
+            for (int i = 0; i < g.getChildCount(); i++) collect(g.getChildAt(i));
         }
     }
 
@@ -133,8 +141,11 @@ final class PureHeader {
         int a = e.getActionMasked();
         if (a == MotionEvent.ACTION_DOWN) {
             stop(root);
-            taken = false;
+            taken = blocking = false;
             returnUntil = 0;                                     // the user is typing: whatever page they are on is theirs
+        }
+        if (PureMic.onTouch(root, e)) return true;
+        if (a == MotionEvent.ACTION_DOWN) {
             blocking = hidden && !PureStrip.folded() && overHidden(e.getX(), e.getY(), root);
             if (!blocking && hidden) arm(root, e);
         } else if (hold != null) {
