@@ -123,6 +123,7 @@ final class NavKeys {
         if (v.getForeground() != icon) v.setForeground(icon);
         int color = GlassLabels.labelColor(v.getContext());
         if (color == 0) color = GlassLabels.universalColor(Glass.dark(v.getContext()));
+        icon.shade(GlassLabels.shaded(v.getContext()));
         icon.set(color, icon == Touch.down);
     }
 

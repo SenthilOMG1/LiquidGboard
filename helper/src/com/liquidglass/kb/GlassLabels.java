@@ -76,13 +76,21 @@ final class GlassLabels {
         if (on == (text.getTag(TAG_SHADOW) != null)) return;
         if (on && text.getShadowRadius() > 0f) return;              // Gboard's own shadow stays
         text.setTag(TAG_SHADOW, on ? Boolean.TRUE : null);
-        text.setShadowLayer(on ? 4f * text.getResources().getDisplayMetrics().density : 0f, 0f, 0f, on ? 0xb3000000 : 0);
+        text.setShadowLayer(on ? SHADE_DP * text.getResources().getDisplayMetrics().density : 0f, 0f, 0f, on ? SHADE : 0);
+    }
+
+    static final float SHADE_DP = 1.8f;      // tight: a wide blur of thin strokes washed out over white
+    static final int SHADE = 0xf0000000;
+
+    /** Drawn glass only: white text or icons with no key pane under them need that shadow. */
+    static boolean shaded(Context c) {
+        return !HonorGlass.available() && Glass.dark(c) && Prefs.b(c, Prefs.READABLE);
     }
 
     /** One key: its letter in full strength, the small long-press symbol beside it softer (as with Honor's glass). */
     static void paintUniversalKey(View key, int color) {
         universalMain = color != 0 && key instanceof ViewGroup && !GlassCandidates.isCandidate(key) ? mainText(key) : null;
-        onKey = true;
+        onKey = !(GlassCandidates.isCandidate(key) && PureWords.wanted(key));   // Pure mode's words have no pane
         try { paintUniversal(key, color); } finally { universalMain = null; onKey = false; }
     }
 

@@ -39,6 +39,17 @@ final class Tint {
         return lifted;
     }
 
+    /**
+     * Dark enough that the keys have nothing to bend: only their rim says "glass", so it is lit brighter.
+     * Wider than {@link #lifted}, which also greys the slab: Chrome's dark strip samples at 0.11 to 0.12.
+     */
+    private static volatile boolean bare;
+    private static long bareSince;
+
+    static boolean bare() {
+        return bare;
+    }
+
     /** Lift of dark-glass keys (alpha of the white mask): stronger over near-black so keys read as glass. */
     static int keyLift() {
         return lifted ? 0x5c : 0x34;
@@ -115,6 +126,8 @@ final class Tint {
             value = -1f;
             settle();
             lifted = false;
+            bare = false;
+            bareSince = 0;
             liftSince = 0;            // a half-elapsed hold belongs to the old keyboard's backdrop
         }
         if (!started) return;
@@ -172,6 +185,17 @@ final class Tint {
             if (now - liftSince < (typing ? 400 : 180)) liftWant = lifted;
         } else {
             liftSince = 0;
+        }
+        boolean bareWant = bare ? v < 0.22f : v < 0.16f;
+        if (bareWant == bare) {
+            bareSince = 0;
+        } else if (bareSince == 0) {
+            bareSince = now;
+        } else if (now - bareSince >= (typing ? 400 : 180)) {
+            bareSince = 0;
+            bare = bareWant;
+            L.d("bright rims " + (bare ? "on" : "off") + " value=" + String.format("%.2f", v));
+            if (liftWant == lifted) Glass.contrastChanged(root);     // else the lift just below restyles both
         }
         if (liftWant != lifted) {
             liftSince = 0;

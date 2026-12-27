@@ -15,7 +15,7 @@ final class NavIcon extends Drawable {
     private final float size;
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
     private int color;
-    private boolean pressed;
+    private boolean pressed, shaded;
 
     NavIcon(int kind, float density) {
         this.kind = kind;
@@ -28,6 +28,15 @@ final class NavIcon extends Drawable {
         if (this.color == color && this.pressed == pressed) return;
         this.color = color;
         this.pressed = pressed;
+        invalidateSelf();
+    }
+
+    /** A soft shadow round the glyph: white on a see-through sheet over a white app. */
+    void shade(boolean on) {
+        if (shaded == on) return;
+        shaded = on;
+        if (on) p.setShadowLayer(GlassLabels.SHADE_DP * 24f / 25f, 0f, 0f, GlassLabels.SHADE);   // in grid units
+        else p.clearShadowLayer();
         invalidateSelf();
     }
 

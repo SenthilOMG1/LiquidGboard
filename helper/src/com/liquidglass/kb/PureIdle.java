@@ -131,6 +131,8 @@ final class PureIdle extends View {
         int color = GlassLabels.labelColor(getContext());
         if (color == 0) color = GlassLabels.universalColor(Glass.dark(getContext()));
         text.setColor(color);
+        if (GlassLabels.shaded(getContext())) text.setShadowLayer(GlassLabels.SHADE_DP * dp, 0f, 0f, GlassLabels.SHADE);
+        else text.clearShadowLayer();
         if (cells.length == 0) return;
         float size = (words ? 18 : 22) * getResources().getDisplayMetrics().scaledDensity;
         float w = getWidth() / (float) cells.length, cy = getHeight() / 2f + GlassStyle.headerDrop(dp);
