@@ -151,10 +151,17 @@ final class SettingsRows {
                 b.postDelayed(() -> android.os.Process.killProcess(android.os.Process.myPid()), 400);
             } else {
                 sp.edit().putBoolean(key, on).apply();
+                if (Prefs.LIVE.equals(key)) LiveLink.turn(act, on);
             }
         });
         r.setOnClickListener(v -> sw.toggle());
         r.addView(sw);
+    }
+
+    /** A note whose text can change while the page is open. */
+    TextView live(LinearLayout card, String s) {
+        note(card, s);
+        return (TextView) card.getChildAt(card.getChildCount() - 1);
     }
 
     /** Small explanatory text inside a card. */

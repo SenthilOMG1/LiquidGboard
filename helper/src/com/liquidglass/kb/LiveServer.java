@@ -24,6 +24,8 @@ public final class LiveServer extends Binder {
     static final int PICTURE = 1, PRINT = 2;
     static final int NONE = 0, OK = 1, PROTECTED = 2;
 
+    private static final int END = 16777115;
+
     private final int owner;
     private Camera camera;
 
@@ -33,6 +35,11 @@ public final class LiveServer extends Binder {
     LiveServer(int owner) { this.owner = owner; }
 
     @Override protected boolean onTransact(int code, Parcel in, Parcel out, int flags) throws android.os.RemoteException {
+        if (code == END) {                                   // Shizuku stops us this way
+            int who = Binder.getCallingUid();
+            if (who == 0 || who == 2000 || who == owner) System.exit(0);
+            return true;
+        }
         if (code != PICTURE && code != PRINT) return super.onTransact(code, in, out, flags);
         if (Binder.getCallingUid() != owner) throw new SecurityException("not the keyboard");
         int display = in.readInt(), uid = in.readInt();

@@ -5,21 +5,91 @@ import android.graphics.Bitmap;
 import android.graphics.ColorSpace;
 import android.graphics.Rect;
 import android.hardware.HardwareBuffer;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.os.Parcel;
 import android.os.RemoteException;
+import android.os.SystemClock;
 
-/** The keyboard's line to {@link LiveServer}. */
+/** The keyboard's line to {@link LiveServer}: starts it through Shizuku when real refraction is on, and asks it for pictures. */
 final class LiveLink {
     private LiveLink() {}
 
+    private static final int RETRY_MS = 10000;
     private static volatile IBinder server;
+    private static volatile Shizuku shizuku;
+    private static volatile long triedAt;
+    private static volatile Runnable changed;                // the open settings page wants to know
 
-    static void offer(IBinder s) { server = s; }
+    /** Shizuku has announced itself. */
+    static void shizuku(Context c, IBinder b) {
+        Context app = c.getApplicationContext() != null ? c.getApplicationContext() : c;
+        shizuku = new Shizuku(b, new Shizuku.Events() {
+            @Override public void answered(boolean yes) { if (yes) connect(app, false); tell(); }
+            @Override public void connected(IBinder s) { server = s; L.d("live: helper up"); tell(); }
+            @Override public void died() { server = null; L.d("live: helper ended"); tell(); }
+        });
+        triedAt = 0;
+        if (Prefs.b(app, Prefs.LIVE)) connect(app, false);
+    }
 
-    static boolean ready(Context c) {
+    /** Turned on or off in the settings. Only here may Shizuku's own question come up. */
+    static void turn(Context c, boolean on) {
+        Context app = c.getApplicationContext();
+        if (on) { connect(app, true); return; }
+        IBinder was = server;
+        Shizuku z = shizuku;
+        server = null;
+        if (was != null && z != null) run(() -> z.stop(app));
+    }
+
+    private static void connect(Context c, boolean mayAsk) {
+        Shizuku z = shizuku;
+        triedAt = SystemClock.uptimeMillis();
+        if (z == null || !z.alive() || alive()) return;
+        run(() -> {
+            z.attach(c);
+            boolean may = z.allowed();
+            L.d("live: Shizuku " + (may ? "allows it" : mayAsk ? "asks the user" : "does not allow it yet"));
+            if (may) z.start(c);
+            else if (mayAsk) z.ask();
+        });
+    }
+
+    private interface Job { void run() throws Exception; }
+
+    private static void run(Job j) {
+        new Thread(() -> {
+            try { j.run(); } catch (Exception e) { L.e("live: shizuku", e); }
+            tell();
+        }, "liquid-shizuku").start();
+    }
+
+    private static boolean alive() {
         IBinder s = server;
         return s != null && s.isBinderAlive();
+    }
+
+    static boolean ready(Context c) {
+        if (alive()) return true;
+        if (shizuku != null && SystemClock.uptimeMillis() - triedAt > RETRY_MS) connect(c.getApplicationContext(), false);
+        return false;
+    }
+
+    /** One line for the settings page. */
+    static String state(Context c) {
+        Shizuku z = shizuku;
+        if (z == null || !z.alive()) return "Shizuku isn't running. Install and start it, then come back";
+        if (!Prefs.b(c, Prefs.LIVE)) return "Shizuku is running";
+        return alive() ? "Working" : "Waiting for Shizuku. Allow LiquidGboard there";
+    }
+
+    static void listen(Runnable r) { changed = r; }
+
+    private static void tell() {
+        Runnable r = changed;
+        if (r != null) new Handler(Looper.getMainLooper()).post(r);
     }
 
     /** What the app shows there; null when there is nothing to show or the window is protected. */

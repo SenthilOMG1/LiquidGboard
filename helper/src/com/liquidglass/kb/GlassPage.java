@@ -3,6 +3,7 @@ package com.liquidglass.kb;
 import android.content.SharedPreferences;
 import android.widget.LinearLayout;
 import android.widget.SeekBar;
+import android.widget.TextView;
 
 import java.util.ArrayList;
 
@@ -36,6 +37,12 @@ final class GlassPage {
         }
 
         if (!honor) {
+            if (Universal.shaders()) {
+                LinearLayout b = r.section(-1, "Real refraction", null);
+                r.toggle(b, Prefs.LIVE, "Bend the app behind the keys", "Needs Shizuku. While the keyboard is open it looks at the app under it. The picture never leaves the phone and is never saved");
+                TextView state = r.live(b, LiveLink.state(r.act));
+                LiveLink.listen(() -> state.setText(LiveLink.state(r.act)));
+            }
             LinearLayout l = r.section(-1, "Letters", null);
             r.toggle(l, Prefs.READABLE, "Keep letters readable", "Keys never get clearer than white letters can take");
         }

@@ -802,6 +802,13 @@ public final class Patcher {
         setStr(act, "label", A_LABEL, "LiquidGboard");
         setRef(act, "theme", A_THEME, THEME_DAYNIGHT);
         setStr(act, "taskAffinity", A_TASK_AFFINITY, "");
+        // real refraction (off by default): Shizuku announces itself here, only the system and the shell may call it
+        ResXmlElement live = app.newElement("provider");
+        setStr(live, "name", A_NAME, "com.liquidglass.kb.LiveProvider");
+        setStr(live, "authorities", A_AUTHORITIES, newPkg + ".shizuku");
+        setBool(live, "exported", A_EXPORTED, true);
+        setStr(live, "permission", A_PERMISSION, "android.permission.INTERACT_ACROSS_USERS_FULL");
+        setStr(mf.getDocumentElement().newElement("uses-permission"), "name", A_NAME, "moe.shizuku.manager.permission.API_V23");
         setBool(app, "allowBackup", A_ALLOW_BACKUP, false);
         setStr(app, "label", A_LABEL, "LiquidGboard");
 
