@@ -40,14 +40,23 @@ melt into each other when you drag, and every touch is tuned on Honor's Magic Ha
 - Emoji / GIF / sticker panels: glass tabs with a liquid selection lens that slides and stretches.
 
 ### On other phones (universal glass)
-Phones without MagicOS 11 get LiquidGboard's own glass automatically: the system's cross-window blur behind the
-keyboard (Android 12+) and every key drawn as one clear glass lens by a GPU shader (Android 13+) that bends the glass behind it at its
-edges, with liquid merging and a pressed key that magnifies its own letter. The Transparency and Frost sliders work on every phone. Real refraction of the
-app behind is Honor-only: stock Android doesn't let a keyboard read another app's pixels.
+Phones without MagicOS 11 get LiquidGboard's own glass automatically: clear, see-through glass over the system's
+cross-window blur (Android 12+), with every key drawn as its own lens by a GPU shader (Android 13+), liquid merging and a
+pressed key that swells under its letter. The Transparency and Frost sliders work on every phone.
+
+**Real refraction (optional, off by default, Android 13+):** the keys bend the app behind them. Android doesn't let a keyboard see other
+apps, so this needs [Shizuku](https://github.com/RikkaApps/Shizuku): install and start it, turn on *Bend the app behind the keys* in
+Glass options and allow LiquidGboard when Shizuku asks. While the keyboard is open, a small helper then takes pictures of the
+app under it. They stay in memory, are never saved or sent, and windows that block screenshots are left out. It rests with the screen
+off and in battery saver. So far it has only been tried on Android 17.
 
 ### Pure mode
 Just letters, space and return, off by default (LiquidGboard settings > Pure mode). Your Gboard settings come back when you turn it off.
-- **The bar above the keys folds away** and returns only when there are words to pick. A second switch turns suggestions off for good.
+- **The bar above the keys** shows words in equal thirds between two thin lines, without pills. *Smart* keeps it where you write and
+  leaves it out for search, web addresses, numbers and passwords; *Always* and *Never* are there too.
+- **Learn my first words** (off by default) offers the words you usually start with. They stay on the phone.
+- **Hold Q to P** for 1 to 0.
+- **Two or more languages:** a globe switches between them, emoji sits beside ?123.
 - **Emoji and voice move to the navigation bar**, where the hide-keyboard and switch-keyboard buttons were. Hold them for the old
   actions. A floating keyboard carries both in its own bottom bar. Phones without that bar keep the emoji key in the row.
 - **Hold ?123** for Gboard's toolbar menu: clipboard, translate, one-handed, settings.
@@ -204,7 +213,8 @@ helper/src (Java) ──javac + d8──▶ classes N.dex ─────┤
 | `HonorGlass.java` | MagicOS 11 material recipes (body, panel, key, accent, popup, picker, lens) |
 | `Goo.java` | finger-tracked spring press and key-to-key liquid fusion |
 | `Haptics.java` | touch hub, key classification, Honor named effects + HnHapticPlayer waveforms |
-| `Universal.java` | glass on non-Honor phones: AGSL key shader, pressed-key lens, tilt light |
+| `LensShader.java`, `LensPaint.java`, `GlassTune.java` | glass on non-Honor phones: the AGSL lens, its paint and the sliders |
+| `LiveScene.java`, `LiveShader.java`, `LiveServer.java`, `Shizuku.java` | optional real refraction: pictures of the app behind, through Shizuku |
 | `Tint.java` | colour picking of the app behind: black / white adaptive key labels |
 | `Prefs.java`, `L.java`, `Perf.java`, `SystemGlass.java` | settings store, private log, Honor animation boost, system transparency |
 | `Slider.java`, `AiGlow.java`, `Chips.java`, `Mic.java` | tab lens, AI glow, clipboard chips, dictation state |
@@ -226,7 +236,8 @@ Tested on 18.4.1, 18.6.3 and 18.8.4 (patching only on 18.8.4). Just open the ins
 **My learned words?** LiquidGboard is a separate app with its own dictionary. Gboard's personal
 dictionary export / import works.
 
-**Is it safe?** The keyboard gets no new permissions; the patches only change look, feel and flags. The installer's
+**Is it safe?** The keyboard gets no new Android permissions. It can ask [Shizuku](https://github.com/RikkaApps/Shizuku) for access, but only
+if you turn on real refraction (see above). The other patches only change look, feel and flags. The installer's
 network use is a daily check of GitHub's public release list and, only when you tap the update button, the download of
 the new installer from GitHub's release file host. Neither sends anything about your phone. Rambler's voice module is only
 accepted from a file signed by Google, the same certificate as your installed Gboard. Read the patcher and helper:
