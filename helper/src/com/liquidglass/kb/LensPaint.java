@@ -96,7 +96,7 @@ final class LensPaint {
         put(GLOW, s.isEmpty() ? 0f : glow);              // the light is laid out over the slab, which may not be known yet
         put(AREA, s.left, s.top, s.width(), s.height());
         if (!live) return;
-        LiveScene.Picture p = LiveScene.picture();
+        LiveTaker.Picture p = LiveScene.picture();
         if (picture != p.shader) shader.setInputShader("pic", picture = p.shader);
         put(PIC_AT, p.left, p.top, p.scaleX, p.scaleY);
     }

@@ -20,13 +20,18 @@ import java.lang.reflect.Method;
  * window that forbids screenshots is never shown.
  */
 public final class LiveServer extends Binder {
-    /** In: display, app uid, left, top, right, bottom, scale. PICTURE out: state, buffer, wide colours. PRINT out: state, a fingerprint. */
-    static final int PICTURE = 1, PRINT = 2;
+    /**
+     * In: display, app uid, left, top, right, bottom, scale. PICTURE also: how soft, and the numbers of the pictures the keyboard is
+     * done with. Out: state; PICTURE: see {@link LiveLoans#lend}; PRINT: a fingerprint. REST: the keyboard is closed.
+     * (1 and 2 were those of keyboards up to 1.08.)
+     */
+    static final int PICTURE = 3, PRINT = 4, REST = 5;
     static final int NONE = 0, OK = 1, PROTECTED = 2;
 
     private static final int END = 16777115;
 
     private final int owner;
+    private final LiveLoans loans = new LiveLoans();
     private Camera camera;
 
     /** Shizuku makes it this way. */
@@ -40,23 +45,23 @@ public final class LiveServer extends Binder {
             if (who == 0 || who == 2000 || who == owner) System.exit(0);
             return true;
         }
-        if (code != PICTURE && code != PRINT) return super.onTransact(code, in, out, flags);
+        if (code != PICTURE && code != PRINT && code != REST) return super.onTransact(code, in, out, flags);
         if (Binder.getCallingUid() != owner) throw new SecurityException("not the keyboard");
+        if (code == REST) { loans.rest(); return true; }
         int display = in.readInt(), uid = in.readInt();
         Rect crop = new Rect(in.readInt(), in.readInt(), in.readInt(), in.readInt());
-        float scale = in.readFloat();
+        float scale = in.readFloat(), sigma = 0f;
+        if (code == PICTURE) {
+            sigma = in.readFloat();
+            loans.back(in.createIntArray());
+        }
         long id = Binder.clearCallingIdentity();
         try {
-            if (camera == null) camera = new Camera();
-            Shot s = camera.take(display, uid, crop, scale);
+            Shot s = camera().take(display, uid, crop, scale);
             out.writeInt(s == null ? NONE : s.secure ? PROTECTED : OK);
             if (s == null) return true;
-            if (!s.secure && code == PICTURE) {
-                s.buffer.writeToParcel(out, 0);
-                out.writeInt(s.wide ? 1 : 0);
-            } else if (!s.secure) {
-                out.writeLong(print(s));
-            }
+            if (!s.secure && code == PICTURE) loans.lend(s.buffer, s.wide, sigma, out);
+            else if (!s.secure) out.writeLong(print(s));
             s.buffer.close();
         } catch (Exception e) {
             out.setDataPosition(0);
@@ -69,7 +74,16 @@ public final class LiveServer extends Binder {
         return true;
     }
 
-    /** Two pictures with the same number look the same. */
+    /** Two pictures can be on their way at the same time, each on a thread of its own. */
+    private synchronized Camera camera() throws Exception {
+        if (camera == null) camera = new Camera();
+        return camera;
+    }
+
+    /** Set in a fingerprint: the app fills the whole rectangle, nothing behind it shows through. */
+    static final long SOLID = 1;
+
+    /** Two pictures with the same number look the same. Never 0. */
     private static long print(Shot s) {
         Bitmap hard = Bitmap.wrapHardwareBuffer(s.buffer, ColorSpace.get(s.wide ? ColorSpace.Named.DISPLAY_P3 : ColorSpace.Named.SRGB));
         Bitmap soft = hard.copy(Bitmap.Config.ARGB_8888, false);
@@ -78,8 +92,12 @@ public final class LiveServer extends Binder {
         soft.getPixels(px, 0, soft.getWidth(), 0, 0, soft.getWidth(), soft.getHeight());
         soft.recycle();
         long h = 0xcbf29ce484222325L;
-        for (int p : px) h = (h ^ p & 0xfffefefeL) * 0x100000001b3L;
-        return h;
+        int through = 0xff;
+        for (int p : px) {
+            h = (h ^ p & 0xfffefefeL) * 0x100000001b3L;
+            through &= p >>> 24;
+        }
+        return h & ~SOLID | 2 | (through == 0xff ? SOLID : 0);
     }
 
     private static final class Shot {

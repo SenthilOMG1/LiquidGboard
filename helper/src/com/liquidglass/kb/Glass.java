@@ -388,8 +388,9 @@ public final class Glass {
         boolean honor = HonorGlass.available();
         int lc = honor ? labelColor(c) : 0;
         if (!honor) GuardPace.next(root);
+        int number = 0;
         for (View k : (ArrayList<View>) o) {
-            if (!honor && GuardPace.skip(k)) continue;
+            if (!honor && GuardPace.skip(k, number++)) continue;
             if (k.getWidth() == 0 || !k.isAttachedToWindow() || k.getVisibility() != View.VISIBLE) continue;
             Drawable bg = k.getBackground();
             if (!(bg instanceof Probe) && !(bg instanceof KeyDrawable)) {
@@ -423,7 +424,7 @@ public final class Glass {
             if (honor && (lc != 0 || k.getTag(TAG_LBL) != null)) labelCheck(k, lc);
         }
         if (!honor) {
-            GlassHeader.styleUniversalLabels(root, GlassLabels.universalColor(dark(c)), !GuardPace.all);
+            GlassHeader.styleUniversalLabels(root, GlassLabels.universalColor(dark(c)), !GuardPace.labels);
             Chips.recolor(root, dark(c));
         }
         if (relabel) {

@@ -21,6 +21,7 @@ final class OwnPage {
     private OwnPage() {}
 
     private static volatile WeakReference<Activity> page;
+    private static final Handler ui = Handler.createAsync(Looper.getMainLooper());   // not held up by a drawing already planned
 
     static void open(Activity a) { page = new WeakReference<>(a); }
 
@@ -50,7 +51,7 @@ final class OwnPage {
         CountDownLatch done = new CountDownLatch(1);
         int[] result = {PixelCopy.ERROR_UNKNOWN};
         try {
-            PixelCopy.request(a.getWindow(), from, copy, r -> { result[0] = r; done.countDown(); }, new Handler(Looper.getMainLooper()));
+            PixelCopy.request(a.getWindow(), from, copy, r -> { result[0] = r; done.countDown(); }, ui);
             if (!done.await(300, TimeUnit.MILLISECONDS) || result[0] != PixelCopy.SUCCESS) return null;
         } catch (IllegalArgumentException e) {               // the page has no surface (yet, or any more)
             return null;
@@ -72,7 +73,7 @@ final class OwnPage {
         int[] px = new int[b.getWidth() * b.getHeight()];
         b.getPixels(px, 0, b.getWidth(), 0, 0, b.getWidth(), b.getHeight());
         b.recycle();
-        return java.util.Arrays.hashCode(px) | 1L << 40;
+        return java.util.Arrays.hashCode(px) & ~LiveServer.SOLID | 1L << 40;
     }
 
     private static int size(int px, float scale) { return Math.max(1, Math.round(px * scale)); }

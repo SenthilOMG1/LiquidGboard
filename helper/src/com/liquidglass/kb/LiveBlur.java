@@ -13,39 +13,26 @@ import android.hardware.HardwareBuffer;
 import android.media.Image;
 import android.media.ImageReader;
 
-/** One blur pass on the graphics chip: a picture in, a softer one out, both stay in graphics memory. One thread only. Android 13+. */
+/** One blur pass on the graphics chip: a picture in, a softer one out, both stay in graphics memory. One caller at a time. Android 13+. */
 final class LiveBlur {
     private final RenderNode node = new RenderNode("liquid live blur");
     private HardwareRenderer renderer;
     private ImageReader reader;
+    private final int most;
     private int width, height;
     private float sigma = -1f;
 
-    /** The softened picture; close the image once nothing draws with it any more. */
-    static final class Soft {
-        final Image image;
-        final Bitmap bitmap;
+    /** {@code most}: how many of its pictures there can be at the same time, the one in the making counted. */
+    LiveBlur(int most) { this.most = most; }
 
-        Soft(Image image, Bitmap bitmap) {
-            this.image = image;
-            this.bitmap = bitmap;
-        }
-
-        void close() {
-            bitmap.recycle();
-            image.close();
-        }
-    }
-
-    /** {@code sigma}: how soft, in this picture's own px. */
-    Soft run(Bitmap in, float sigma) throws java.io.IOException {
+    /** {@code sigma}: how soft, in this picture's own px. Close the softened picture once nothing draws with it any more. */
+    Image run(Bitmap in, float sigma) throws java.io.IOException {
         int w = in.getWidth(), h = in.getHeight();
         if (renderer == null || w != width || h != height) {
             close();
             width = w;
             height = h;
-            // five: one drawn with, two that a late frame may still use, one being made, one spare
-            reader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 5,
+            reader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, most,
                     HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE | HardwareBuffer.USAGE_GPU_COLOR_OUTPUT);
             renderer = new HardwareRenderer();
             renderer.setSurface(reader.getSurface());
@@ -63,16 +50,19 @@ final class LiveBlur {
         c.drawColor(Color.TRANSPARENT, android.graphics.PorterDuff.Mode.CLEAR);
         c.drawBitmap(in, 0f, 0f, null);
         node.endRecording();
-        renderer.createRenderRequest().setWaitForPresent(true).syncAndDraw();
+        // its own time: Android leaves out a second drawing with the same one
+        renderer.createRenderRequest().setVsyncTime(System.nanoTime()).setWaitForPresent(true).syncAndDraw();
         Image image = reader.acquireNextImage();
-        if (image == null) return null;
-        image.getFence().awaitForever();
+        if (image != null) image.getFence().awaitForever();
+        return image;
+    }
+
+    static Bitmap bitmap(Image image) {
         HardwareBuffer b = image.getHardwareBuffer();
-        Bitmap out = b != null ? Bitmap.wrapHardwareBuffer(b, ColorSpace.get(ColorSpace.Named.SRGB)) : null;
-        if (b != null) b.close();
-        if (out != null) return new Soft(image, out);
-        image.close();
-        return null;
+        if (b == null) return null;
+        Bitmap m = Bitmap.wrapHardwareBuffer(b, ColorSpace.get(ColorSpace.Named.SRGB));
+        b.close();
+        return m;
     }
 
     void close() {

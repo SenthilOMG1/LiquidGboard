@@ -12,6 +12,8 @@ import android.os.Parcel;
 import android.os.RemoteException;
 import android.os.SystemClock;
 
+import java.util.ArrayList;
+
 /** The keyboard's line to {@link LiveServer}: starts it through Shizuku when real refraction is on, and asks it for pictures. */
 final class LiveLink {
     private LiveLink() {}
@@ -92,25 +94,65 @@ final class LiveLink {
         if (r != null) new Handler(Looper.getMainLooper()).post(r);
     }
 
+    /** A picture from the helper. {@code loan}: the number it is given back under, 0 = it still has to be softened here. */
+    static final class Shot {
+        final Bitmap bitmap;
+        final int loan;
+
+        Shot(Bitmap bitmap, int loan) {
+            this.bitmap = bitmap;
+            this.loan = loan;
+        }
+    }
+
+    private static final ArrayList<Integer> done = new ArrayList<>();
+
+    /** Nothing draws with this picture any more: the helper hears of it with the next request. */
+    static void back(int loan) {
+        synchronized (done) { done.add(loan); }
+    }
+
+    private static int[] takeDone() {
+        synchronized (done) {
+            int[] n = new int[done.size()];
+            for (int i = 0; i < n.length; i++) n[i] = done.get(i);
+            done.clear();
+            return n;
+        }
+    }
+
     /** What the app shows there; null when there is nothing to show or the window is protected. */
-    static Bitmap picture(LiveScene.Place p) {
+    static Shot picture(LiveScene.Place p) {
         Parcel r = ask(LiveServer.PICTURE, p, p.scale);
         if (r == null) return null;
         try {
+            int loan = r.readInt();
             HardwareBuffer b = HardwareBuffer.CREATOR.createFromParcel(r);
             Bitmap m = Bitmap.wrapHardwareBuffer(b, ColorSpace.get(r.readInt() != 0 ? ColorSpace.Named.DISPLAY_P3 : ColorSpace.Named.SRGB));
             b.close();
-            return m;
+            if (m != null) return new Shot(m, loan);
+            if (loan != 0) back(loan);
+            return null;
         } finally {
             r.recycle();
         }
     }
 
-    /** A number that changes when the app's picture does; 0 when there is none. */
+    /** A number that changes when the app's picture does (see {@link LiveServer#SOLID}); 0 when there is none. */
     static long print(LiveScene.Place p) {
         Parcel r = ask(LiveServer.PRINT, p, 48f / p.crop.width());
         if (r == null) return 0;
         try { return r.readLong(); } finally { r.recycle(); }
+    }
+
+    /** The keyboard is closed: the helper can let its pictures go. */
+    static void rest() {
+        IBinder s = server;
+        takeDone();
+        if (s == null) return;
+        Parcel in = Parcel.obtain();
+        try { s.transact(LiveServer.REST, in, null, IBinder.FLAG_ONEWAY); } catch (RemoteException ignored) {}
+        finally { in.recycle(); }
     }
 
     private static Parcel ask(int what, LiveScene.Place p, float scale) {
@@ -127,9 +169,13 @@ final class LiveLink {
             in.writeInt(r.right);
             in.writeInt(r.bottom);
             in.writeFloat(scale);
+            if (what == LiveServer.PICTURE) {
+                in.writeFloat(p.sigma);
+                in.writeIntArray(takeDone());
+            }
             good = s.transact(what, in, out, 0) && out.dataSize() >= 4 && out.readInt() == LiveServer.OK;
         } catch (RemoteException e) {
-            server = null;
+            if (server == s) server = null;
             L.d("live: the helper is gone");
         } finally {
             in.recycle();

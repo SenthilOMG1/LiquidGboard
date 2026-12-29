@@ -145,6 +145,7 @@ final class TabLens {
         running = true;
         lastNs = 0;
         Perf.hold(700);
+        FullRate.ask(track);
         Choreographer.getInstance().postFrameCallback(FRAME);
     }
 
@@ -172,6 +173,7 @@ final class TabLens {
             if (moving || (!touching && show.to != 0)) Choreographer.getInstance().postFrameCallback(FRAME);
             else {
                 running = false;
+                FullRate.done(track);
                 if (show.x == 0) hideLens();
             }
         } catch (Throwable t) {
@@ -190,6 +192,7 @@ final class TabLens {
         pullY.jump(1);
         show.jump(0);
         hideLens();
+        FullRate.done(track);
         release(track);
         track = null;
     }

@@ -497,8 +497,10 @@ final class GlassBody {
                 host.post(TiltRim::redraw);   // the strip may have drawn first
             }
             if (blur != null) {
+                boolean seen = !FrostWindow.covered();       // else the picture below hides all of it: Android needn't make it
+                if (blur.isVisible() != seen) blur.setVisible(seen, false);
                 blur.setBounds((int) slab.left, (int) slab.top, (int) slab.right, (int) slab.bottom);
-                blur.draw(c);
+                if (seen) blur.draw(c);
             }
             TiltRim.register(this);
             if (!flat && host.getTag(TAG_POPUP_ROOT) == null) TiltRim.slab(host, slab);   // follows a moved / floating keyboard
@@ -539,6 +541,7 @@ final class GlassBody {
                         h = s.height();
                     }
                     if (flat || docked) h += 200 * dp;       // it runs off the screen: no edge down there, so no lens
+                    if (flat) FrostWindow.strip(glass.live ? stripAt[1] + Math.round(slab.bottom) : 0);
                     glass.tune(context, dp);
                     glass.smoke(glass.live ? GlassTune.denser(context, GlassTune.tone(context), panelK) : smoke, milk);
                     glass.place(x, y, w, h, 26 * dp, stripAt[0] + x, stripAt[1] + y);

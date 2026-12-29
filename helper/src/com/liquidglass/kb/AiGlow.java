@@ -65,6 +65,7 @@ final class AiGlow extends View {
     private float t, alpha, target;
     private long lastNs;
     private boolean ticking;
+    private final Pace pace = new Pace();
 
     private AiGlow(Context c) {
         super(c);
@@ -200,19 +201,26 @@ final class AiGlow extends View {
         if (ticking) return;
         ticking = true;
         lastNs = 0;
+        pace.start();
+        FullRate.ask(this);                           // no finger on the screen: Android would let it go slower
         Choreographer.getInstance().postFrameCallback(frame);
+    }
+
+    private void halt() {
+        ticking = false;
+        pace.stop();
+        FullRate.done(this);
     }
 
     private final Choreographer.FrameCallback frame = new Choreographer.FrameCallback() {
         @Override public void doFrame(long ns) {
-            try { frame(ns); } catch (Throwable e) { L.e("ai glow frame", e); ticking = false; }
+            try { frame(ns); } catch (Throwable e) { L.e("ai glow frame", e); halt(); }
         }
     };
 
     private void frame(long ns) {
         {
-            // it flows slowly: sixty pictures a second on a screen that shows more (each one redraws the whole keyboard)
-            if (!honor && lastNs != 0 && ns - lastNs < 10_500_000L) { Choreographer.getInstance().postFrameCallback(frame); return; }
+            if (!pace.due()) { Choreographer.getInstance().postFrameCallback(frame); return; }
             float dt = lastNs == 0 ? 1f / 120f : Math.min(0.05f, (ns - lastNs) / 1e9f);
             lastNs = ns;
             t += dt;
@@ -220,11 +228,11 @@ final class AiGlow extends View {
             float rate = target > prog ? 3f : 2f;
             prog += Math.signum(target - prog) * Math.min(Math.abs(target - prog), rate * dt);
             alpha = prog * prog * (3f - 2f * prog);       // smoothstep: eases in and out, no hard start/stop
-            driveHonorEdge(ns);                       // universal too: its slab / strip rim takes the colour
+            driveHonorEdge();                         // universal too: its slab / strip rim takes the colour
             invalidate();
             if (prog <= 0.001f && target == 0f) {
                 alpha = 0f; prog = 0f;
-                ticking = false;
+                halt();
                 HonorGlass.aiEdgeColor = 0;
                 View kr = kb();
                 if (kr != null && honor) GlassBody.refreshBody(kr);
@@ -233,7 +241,7 @@ final class AiGlow extends View {
                 return;
             }
             if (target > 0f && !isShown()) { // keyboard hidden: stop until shown again
-                ticking = false;
+                halt();
                 return;
             }
             Choreographer.getInstance().postFrameCallback(frame);
@@ -242,11 +250,9 @@ final class AiGlow extends View {
 
     /** Honor's renderer available: the glow is the glass's own edge light (rainbow, rotating). */
     private final boolean honor = HonorGlass.available();
-    private long lastEdgeNs;
 
-    private void driveHonorEdge(long ns) {
-        if (ns - lastEdgeNs < 50_000_000L) return; // ~20 updates/s: each one rebuilds the slab material
-        lastEdgeNs = ns;
+    /** With every picture, like the light itself: one update of MagicOS's glass takes 0.1 ms (it is no system call). */
+    private void driveHonorEdge() {
         float hue = (t * 0.18f) % 1f;
         int rgb = android.graphics.Color.HSVToColor(new float[]{hue * 360f, 0.75f, 1f}) & 0xffffff;
         int a = (int) (255 * Math.min(1f, alpha) * (0.85f + 0.15f * (float) Math.sin(t * 2.2f)));
@@ -287,7 +293,7 @@ final class AiGlow extends View {
 
     /** Stop and forget this glow: no frame loop, no rainbow left on the rim, no static reference to its window. */
     private void retire(boolean removeFromParent) {
-        ticking = false;
+        halt();
         try { Choreographer.getInstance().removeFrameCallback(frame); } catch (RuntimeException ignored) {}
         if (removeFromParent && getParent() instanceof ViewGroup && !moving) {
             moving = true;                       // removing it ourselves must not re-enter retire()

@@ -217,6 +217,7 @@ final class Slider {
         running = true;
         lastNs = 0;
         Perf.hold(700);
+        FullRate.ask(track);
         Choreographer.getInstance().postFrameCallback(frame);
     }
 
@@ -225,8 +226,6 @@ final class Slider {
             try { frame(ns); } catch (Throwable t) { L.e("slider frame", t); running = false; }
         }
     };
-
-    private long lastRenderNs;
 
     private void frame(long ns) {
         // the track left its window, or glass went off: no more frames, nothing put back on it
@@ -255,8 +254,9 @@ final class Slider {
                 cx = tx; w = tw; vx = 0; vw = 0;
                 render();
                 running = false;
+                FullRate.done(track);
             } else {
-                if (ns - lastRenderNs > 15_000_000L) { lastRenderNs = ns; render(); } // material rebuild <= ~60 Hz
+                render();
                 Choreographer.getInstance().postFrameCallback(frame);
             }
         }

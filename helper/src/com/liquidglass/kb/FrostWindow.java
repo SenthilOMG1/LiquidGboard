@@ -39,10 +39,9 @@ final class FrostWindow implements ViewTreeObserver.OnPreDrawListener, View.OnAt
     void request(Rect bounds, int radius, float corner, boolean docked) {
         this.bounds.set(bounds);
         this.toBottom = docked;
-        if (this.radius != radius && showing()) {
-            try { dialog.getWindow().setBackgroundBlurRadius(radius); } catch (RuntimeException e) { L.e("frost radius", e); }
-        }
+        boolean other = this.radius != radius;
         this.radius = radius;
+        if (other && showing()) blur();
         this.corner = corner;
         if (!watching && !failed && host.isAttachedToWindow()) {
             watching = true;
@@ -52,6 +51,36 @@ final class FrostWindow implements ViewTreeObserver.OnPreDrawListener, View.OnAt
             observer.addOnPreDrawListener(this);
             host.post(show);
         }
+    }
+
+    private void blur() {
+        try { dialog.getWindow().setBackgroundBlurRadius(off ? 0 : radius); } catch (RuntimeException e) { L.e("frost radius", e); }
+    }
+
+    private static boolean covered;
+    private static int stripEnd;                 // on the screen: how far down the gesture-bar strip shows the picture too
+    private boolean off;
+
+    /**
+     * Real refraction: a picture of the app, softened already, hides all of the blur. Android would go on blurring under it all the
+     * same, for every picture the app draws, and nobody could see it.
+     */
+    static void cover(boolean c) {
+        if (covered == c) return;
+        covered = c;
+        TiltRim.redraw();                        // onPreDraw sees to it; a phone with a blur of its own, BodyDrawable
+    }
+
+    static boolean covered() { return covered; }
+
+    static void strip(int end) { stripEnd = end; }
+
+    /** There is a picture over all of this window, down to its last row. */
+    private boolean hidden() {
+        if (!covered) return false;
+        if (!toBottom) return true;
+        host.getLocationOnScreen(hostScreen);
+        return Math.max(hostScreen[1] + bounds.bottom, stripEnd) >= screenBottom() - 2;
     }
 
     private boolean visible() {
@@ -89,6 +118,7 @@ final class FrostWindow implements ViewTreeObserver.OnPreDrawListener, View.OnAt
             w.setAttributes(a);
             w.getDecorView().setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
             w.setBackgroundBlurRadius(radius);
+            off = false;
             dialog.show();
             live = new java.lang.ref.WeakReference<>(this);
             host.invalidate();
@@ -163,6 +193,7 @@ final class FrostWindow implements ViewTreeObserver.OnPreDrawListener, View.OnAt
     @Override public boolean onPreDraw() {
         if (!visible()) close();
         else if (showing()) {
+            if (hidden() != off) { off = !off; blur(); }
             Window w = dialog.getWindow();
             WindowManager.LayoutParams a = w.getAttributes();
             if (position(a)) { w.setAttributes(a); settle = 3; host.invalidate(); }

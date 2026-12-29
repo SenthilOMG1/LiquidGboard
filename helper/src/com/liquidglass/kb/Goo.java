@@ -40,7 +40,7 @@ final class Goo {
     private View partner;
     private boolean connected, bridgeShown;
     private float downLx, downLy, maxMoved;   // a merge needs a real drag, not a tap
-    private long shownAt, lastDetentAt, lastBridgeNs;
+    private long shownAt, lastDetentAt;
     private int lastDetent;
     private int bdirX, bdirY;
     private static final ArrayList<java.lang.ref.WeakReference<View>> keys = new ArrayList<>();
@@ -49,7 +49,7 @@ final class Goo {
         keys.clear();
         for (View k : ks) keys.add(new java.lang.ref.WeakReference<>(k));
     }
-    private long lastLightAt;
+    private boolean lit, lightBehind;   // the fingertip light is on / the finger has moved on since
     long downAt;
     private long lastTouchAt;
     private int gesture;
@@ -133,9 +133,8 @@ final class Goo {
         g.ly = p[1];
         g.maxMoved = Math.max(g.maxMoved, (float) Math.hypot(p[0] - g.downLx, p[1] - g.downLy));
         g.setOffsetTarget();
-        long now = android.os.SystemClock.uptimeMillis();
-        g.lastTouchAt = now;
-        if (now - g.lastLightAt > 100) g.light(2);
+        g.lastTouchAt = android.os.SystemClock.uptimeMillis();
+        g.lightBehind = true;                                 // the next frame takes the light along
         g.start();
     }
 
@@ -164,11 +163,10 @@ final class Goo {
     }
 
     private void light(final int event) {
-        lastLightAt = android.os.SystemClock.uptimeMillis();
+        lit = false;
         if (bridgeShown) return; // the bridge render carries the light while connected
         if (!HonorGlass.available()) return;
-        // Honor's material call is a synchronous system call: run it right after this touch event,
-        // so Gboard commits the key (and plays its haptic) first
+        // right after this touch event, so Gboard commits the key (and plays its haptic) first
         int current = gesture;
         key.post(() -> { if (current == gesture) lightNow(event); });
     }
@@ -182,6 +180,7 @@ final class Goo {
         float radius = GlassStyle.capRadius(key, r, key.getResources().getDisplayMetrics().density);
         HonorGlass.apply(key, GlassStyle.kindOf(key), r, radius, Glass.dark(key.getContext()),
                 Math.max(r.left, Math.min(r.right, lx)), Math.max(r.top, Math.min(r.bottom, ly)), event);
+        lit = event != 1;
     }
 
     // ------------------------------------------------------------------ physics
@@ -239,6 +238,7 @@ final class Goo {
         WATCH.removeCallbacks(watchdog);   // in the frame loop again: it runs the lost-input check itself
         resting.remove(this);
         Perf.hold(900);
+        FullRate.ask(key);
         if (!active.contains(this)) active.add(this);
         if (!ticking) {
             ticking = true;
@@ -304,19 +304,16 @@ final class Goo {
             rem -= h;
         }
         applyTransform(amount);
-        long nowNs = System.nanoTime();
-        if (nowNs - lastBridgeNs > 15_000_000L) {                  // neck geometry at most ~60 Hz
-            lastBridgeNs = nowNs;
-            try { updateBridge(amount); } catch (Throwable t) {
-                L.e("bridge", t);
-                try {
-                    if (bridgeShown) {
-                        restoreHidden(Glass.dark(key.getContext()), key.getResources().getDisplayMetrics().density);
-                        GlassStyle.reglass(key);
-                    }
-                } catch (Throwable ignored) {}
-                bridgeShown = false; connected = false; partner = null; bridge.target = 0f; bridge.reset();
-            }
+        if (lightBehind && lit && down) { lightBehind = false; lightNow(2); }
+        try { updateBridge(amount); } catch (Throwable t) {
+            L.e("bridge", t);
+            try {
+                if (bridgeShown) {
+                    restoreHidden(Glass.dark(key.getContext()), key.getResources().getDisplayMetrics().density);
+                    GlassStyle.reglass(key);
+                }
+            } catch (Throwable ignored) {}
+            bridgeShown = false; connected = false; partner = null; bridge.target = 0f; bridge.reset();
         }
         if (down && resting()) {
             // held still (delete held down, a finger parked on a key): nothing moves, so no frames and no
@@ -333,6 +330,7 @@ final class Goo {
             key.setScaleX(1f); key.setScaleY(1f);
             key.setTranslationX(0f); key.setTranslationY(0f);
             key.setTranslationZ(0f);
+            FullRate.done(key);
             if (!HonorGlass.available()) {
                 Magnify.set(key, 0f, 0, 0);
                 if (key.getBackground() instanceof GlassCaps.KeyDrawable) key.getBackground().invalidateSelf();
@@ -437,11 +435,12 @@ final class Goo {
         }
 
         boolean want = partner != null && bridge.value > 0.02f;
-        android.graphics.Path body = want ? fusedOutline(cap, dp) : null;
+        boolean honor = HonorGlass.available();
+        want = want && drops(cap, dp);
+        android.graphics.Path body = want && honor ? fusedOutline(cap, dp) : null;
         float radius = GlassStyle.capRadius(key, cap, dp);
         boolean dark = Glass.dark(key.getContext());
-        boolean honor = HonorGlass.available();
-        if (body != null) {
+        if (honor ? body != null : want && touching(cap, radius)) {
             if (honor) {
                 HonorGlass.applyShape(key, GlassStyle.kindOf(key), body, dark,
                         Math.max(cap.left, Math.min(cap.right, lx)), Math.max(cap.top, Math.min(cap.bottom, ly)), down ? 2 : 1);
@@ -521,25 +520,49 @@ final class Goo {
         return b + (a - b) * h - k * h * (1f - h);
     }
 
+    /** The two drops as they lie now: the partner's cap in this key's coordinates, its radius, and how far they reach for each other. */
+    private boolean drops(RectF cap, float dp) {
+        RectF pr = layoutCap(partner);
+        if (pr == null) return false;
+        float[] a = toLocal(pr.left, pr.top), b = toLocal(pr.right, pr.bottom);
+        lastN = new RectF(Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1]));
+        lastRb = GlassStyle.capRadius(partner, lastN, dp);
+        // blend radius grows with the bridge spring: the drops reach out, fuse, and on letting go
+        // the shrinking k pinches the neck off by itself
+        lastK = (Math.max(1f, restGap(partner, bdirX, bdirY)) * 3f + 4 * dp) * Math.max(0f, Math.min(1.15f, bridge.value));
+        return true;
+    }
+
+    /**
+     * Is there a neck between the two? All the universal look needs to know, its shader draws the shape itself: every step across the
+     * gap must have a point inside. (Looking for the whole outline took fifty times as many.)
+     */
+    private boolean touching(RectF cap, float ra) {
+        boolean hor = bdirX != 0;
+        RectF n = lastN;
+        float from = hor ? Math.min(cap.right, n.right) : Math.min(cap.bottom, n.bottom);
+        float to = hor ? Math.max(cap.left, n.left) : Math.max(cap.top, n.top);
+        float lo = hor ? Math.max(cap.top, n.top) : Math.max(cap.left, n.left);
+        float hi = hor ? Math.min(cap.bottom, n.bottom) : Math.min(cap.right, n.right);
+        for (float u = from; u <= to; u += 3f) {
+            boolean in = false;
+            for (int i = 0; i <= 8 && !in; i++) in = field(hor, u, lo + (hi - lo) * i / 8f, cap, ra, n, lastRb, lastK) < 0;
+            if (!in) return false;
+        }
+        return true;
+    }
+
     /**
      * Outline of the fused drop: the zero iso-line of smin(capA, capB, k), traced column by column
      * along the pull axis (the fused body is monotone along that axis). Returns null when the field
      * has split into two separate drops, which is exactly the pinch-off moment.
      */
     private android.graphics.Path fusedOutline(RectF cap, float dp) {
-        RectF pr = layoutCap(partner);
-        if (pr == null) return null;
-        float[] a = toLocal(pr.left, pr.top), b = toLocal(pr.right, pr.bottom);
-        RectF n = new RectF(Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1]));
-        float ra = GlassStyle.capRadius(key, cap, dp), rb = GlassStyle.capRadius(partner, n, dp);
-        float rest = Math.max(1f, restGap(partner, bdirX, bdirY));
-        // blend radius grows with the bridge spring: the drops reach out, fuse, and on letting go
-        // the shrinking k pinches the neck off by itself
-        float k = (rest * 3f + 4 * dp) * Math.max(0f, Math.min(1.15f, bridge.value));
-        lastN = n; lastK = k; lastRb = rb;
+        RectF n = lastN;
+        float ra = GlassStyle.capRadius(key, cap, dp), rb = lastRb, k = lastK;
         boolean hor = bdirX != 0;
         // a held, merged pair stops changing once its springs settle: same inputs (to a quarter pixel),
-        // same outline. The scan below allocates and walks the whole field: up to 60 times a second
+        // same outline. The scan below allocates and walks the whole field, in every frame of a drag
         if (outlineValid && hor == oHor && near(cap, oCap) && near(n, oN) && Math.abs(k - oK) < 0.25f
                 && Math.abs(ra - oRa) < 0.25f && Math.abs(rb - oRb) < 0.25f) return oPath;
         oCap.set(cap); oN.set(n); oK = k; oRa = ra; oRb = rb; oHor = hor;
