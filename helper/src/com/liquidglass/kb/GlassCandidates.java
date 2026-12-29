@@ -10,6 +10,7 @@ import static com.liquidglass.kb.GlassStyle.shiftContent;
 
 import android.graphics.RectF;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.TextView;
 
 final class GlassCandidates {
@@ -34,6 +35,7 @@ final class GlassCandidates {
         String word = PillContent.word(label);
         if (word.equals(key.getTag(TAG_WORD))) return;
         key.setTag(TAG_WORD, word);
+        if (key instanceof ViewGroup) WordLines.hide((ViewGroup) key);
         if (word.trim().isEmpty()) {
             pill.setPill(new RectF());
             key.setTag(TAG_CAP, null);
@@ -57,6 +59,7 @@ final class GlassCandidates {
     /** Honor suggestion pill hugging its word (re-run from the frame guard when the word changes). */
     static void candidatePill(View k, TextView label, String word, boolean dark, float dp) {
         k.setTag(TAG_WORD, word);
+        if (k instanceof ViewGroup) WordLines.hide((ViewGroup) k);
         if (word.trim().isEmpty()) {
             HonorGlass.clear(k);
             k.setTag(TAG_CAP, null);

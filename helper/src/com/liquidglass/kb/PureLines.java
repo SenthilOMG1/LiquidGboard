@@ -72,14 +72,14 @@ final class PureLines extends View {
     private int[] spots(ViewGroup strip, boolean empty) {
         if (row == null || !row.isAttachedToWindow()) {
             row = row(strip);
-            if (row != null) { even(row); hideOwn(strip); }
+            if (row != null) { even(row); WordLines.hide(strip); }
         }
         int words = 0, places = 0;
         View only = null;
         for (int i = 0; row != null && i < row.getChildCount(); i++) {
             View cell = row.getChildAt(i);
             if (cell.getVisibility() == GONE || cell.getWidth() == 0) continue;
-            if (cell instanceof ViewGroup) hideOwn((ViewGroup) cell);       // built anew with a word
+            if (cell instanceof ViewGroup) WordLines.hide((ViewGroup) cell);       // built anew with a word
             places++;
             if (!cell.isShown() || word(cell) == null) continue;
             words++;
@@ -145,16 +145,6 @@ final class PureLines extends View {
             if (f != null) return f;
         }
         return null;
-    }
-
-    /** Gboard draws its line at the end of each word's place, in some of its bars in a layer of its own beside the row. */
-    private static void hideOwn(ViewGroup g) {
-        for (int i = 0; i < g.getChildCount(); i++) {
-            View v = g.getChildAt(i);
-            Object tag = v.getTag();
-            if (tag instanceof String && ((String) tag).endsWith("divider.vertical.for-candidate-key")) Unseen.set(v, true);
-            else if (v instanceof ViewGroup) hideOwn((ViewGroup) v);
-        }
     }
 
     /**
