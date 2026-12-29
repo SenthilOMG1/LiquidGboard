@@ -36,6 +36,7 @@ final class PureIdle extends View {
 
     private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG), light = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final LightGlass glass = new LightGlass();
+    private final Paint.FontMetricsInt line = new Paint.FontMetricsInt();
     private final RectF press = new RectF();
     private final float dp;
     private int down = -1;
@@ -138,13 +139,16 @@ final class PureIdle extends View {
         if (GlassLabels.shaded(getContext())) text.setShadowLayer(GlassLabels.SHADE_DP * dp, 0f, 0f, GlassLabels.SHADE);
         else text.clearShadowLayer();
         float size = 18 * getResources().getDisplayMetrics().scaledDensity;
-        float w = getWidth() / (float) words.length, cy = getHeight() / 2f + GlassStyle.headerDrop(dp);
+        int[] places = PureLines.places((ViewGroup) getParent());
+        float w = places[1], cy = getHeight() / 2f + GlassStyle.headerDrop(dp);
         for (int i = 0; i < words.length; i++) {
-            if (i == down) light(c, i * w, w, cy);
+            float left = places[0] + i * w;
+            if (i == down) light(c, left, w, cy);
             text.setTextSize(size);
             float room = w - 16 * dp, wide = text.measureText(words[i]);
             if (wide > room) text.setTextSize(size * room / wide);
-            c.drawText(words[i], (i + 0.5f) * w, cy - (text.ascent() + text.descent()) / 2f, text);
+            text.getFontMetricsInt(line);                     // the line with its padding: where Gboard's own labels put the letters
+            c.drawText(words[i], left + w / 2f, Math.round(cy - (line.top + line.bottom) / 2f), text);
         }
     }
 
@@ -156,6 +160,12 @@ final class PureIdle extends View {
         light.setAlpha(0x2e);
         press.inset(2 * dp, 0);
         c.drawRoundRect(press, h, h, light);
+    }
+
+    /** The word whose place is at {@code x}: the first and the last reach to the bar's ends. */
+    private int at(float x) {
+        int[] places = PureLines.places((ViewGroup) getParent());
+        return Math.max(0, Math.min(words.length - 1, (int) ((x - places[0]) / Math.max(1, places[1]))));
     }
 
     /** The gesture going on, or the last one, began on one of the words. */
@@ -184,7 +194,7 @@ final class PureIdle extends View {
         float x = e.getX() + r[0] - p[0], y = e.getY() + r[1] - p[1];
         if (a == MotionEvent.ACTION_DOWN) {
             if (v.words.length == 0 || x < 0 || y < 0 || x >= v.getWidth() || y >= v.getHeight()) return false;
-            v.down = (int) (x * v.words.length / v.getWidth());
+            v.down = v.at(x);
             ours = true;
             Haptics.pick(v.getContext());
             v.invalidate();
@@ -194,7 +204,7 @@ final class PureIdle extends View {
         if (a == MotionEvent.ACTION_MOVE) return true;
         int word = v.down;
         release();
-        boolean still = y > -v.getHeight() && y < v.getHeight() * 1.5f && (int) Math.floor(x * v.words.length / v.getWidth()) == word;
+        boolean still = y > -v.getHeight() && y < v.getHeight() * 1.5f && x >= 0 && x < v.getWidth() && v.at(x) == word;
         if (a == MotionEvent.ACTION_UP && still) type(v.getContext(), v.words[word]);
         return true;
     }

@@ -33,10 +33,11 @@ final class UnderPopup {
         Cover c = covers.get(popup);
         if (c == null) covers.put(popup, c = new Cover());
         if (!c.box.isEmpty() && near(c.box, box)) return;
-        ArrayList<WeakReference<View>> old = new ArrayList<>(c.views);
-        c.views.clear();
+        ArrayList<WeakReference<View>> old = new ArrayList<>(c.views), now = new ArrayList<>();
         c.box.set(box);
-        collect(root, popup, box, c.views, new int[2]);
+        collect(root, popup, box, now, new int[2]);
+        c.views.clear();
+        c.views.addAll(now);
         for (WeakReference<View> r : old) release(r.get());
         for (WeakReference<View> r : c.views) if (r.get() != null) r.get().setTransitionAlpha(0f);
     }
@@ -46,12 +47,15 @@ final class UnderPopup {
         if (c != null) for (WeakReference<View> r : c.views) release(r.get());
     }
 
-    /** Shown again, unless another finger's popup lies over it too. */
+    /** Shown again, unless another finger's popup lies over it too or it was hidden for good meanwhile. */
     private static void release(View v) {
-        if (v == null) return;
+        if (v != null && !covered(v) && !Unseen.is(v)) v.setTransitionAlpha(1f);
+    }
+
+    private static boolean covered(View v) {
         for (Map.Entry<View, Cover> e : covers.entrySet())
-            for (WeakReference<View> r : e.getValue().views) if (r.get() == v) return;
-        v.setTransitionAlpha(1f);
+            for (WeakReference<View> r : e.getValue().views) if (r.get() == v) return true;
+        return false;
     }
 
     private static boolean near(RectF a, RectF b) {
@@ -68,6 +72,7 @@ final class UnderPopup {
             return;
         }
         if (!leaf || v.getWidth() == 0 || v.getHeight() == 0) return;
+        if (v.getTransitionAlpha() == 0f && !covered(v)) return;       // hidden by somebody else: not ours to show again
         v.getLocationOnScreen(at);
         float w = v.getWidth(), h = v.getHeight();
         float over = Math.max(0f, Math.min(box.right, at[0] + w) - Math.max(box.left, at[0]))

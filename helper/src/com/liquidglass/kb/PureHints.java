@@ -13,9 +13,7 @@ import java.util.ArrayList;
 final class PureHints {
     private PureHints() {}
 
-    private static final int TAG_HID = 0x6c6b0095;           // a label we hid: its view may get another job later
-
-    static boolean hidden(View label) { return label.getTransitionAlpha() == 0f; }
+    static boolean hidden(View label) { return Unseen.is(label); }
 
     /** Before the keys are measured. */
     static void hide(ArrayList<View> keys) {
@@ -31,10 +29,7 @@ final class PureHints {
 
     private static void labels(View v, TextView main, boolean onLetter) {
         if (v instanceof TextView) {
-            boolean off = onLetter && v != main && sign((TextView) v);
-            if (off == (v.getTag(TAG_HID) != null)) return;
-            v.setTag(TAG_HID, off ? Boolean.TRUE : null);
-            v.setTransitionAlpha(off ? 0f : 1f);             // Gboard sets the ordinary opacity and never sees this one
+            Unseen.set(v, onLetter && v != main && sign((TextView) v));
         } else if (v instanceof ViewGroup) {
             ViewGroup g = (ViewGroup) v;
             for (int i = 0; i < g.getChildCount(); i++) labels(g.getChildAt(i), main, onLetter);

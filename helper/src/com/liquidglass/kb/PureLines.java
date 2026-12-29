@@ -26,11 +26,11 @@ final class PureLines extends View {
     private static final int[] NONE = {};
 
     private static WeakReference<PureLines> ref;
-    private static WeakReference<ViewGroup> rowRef;
 
     private final float dp;
     private final Paint line = new Paint();
     private int[] at = NONE;                                 // the lines' middles, in px from the left
+    private ViewGroup row;                                   // Gboard's words, in the same strip as this view
 
     private PureLines(Context c) {
         super(c);
@@ -48,13 +48,13 @@ final class PureLines extends View {
             v = null;
         }
         if (strip == null) return;
-        int[] spots = open && strip.getWidth() > 0 ? spots(strip, empty) : NONE;
         if (v == null) {
-            if (spots.length == 0) return;
+            if (!open) return;
             v = new PureLines(strip.getContext());
             strip.addView(v, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             ref = new WeakReference<>(v);
         }
+        int[] spots = open && strip.getWidth() > 0 ? v.spots(strip, empty) : NONE;
         if (Arrays.equals(v.at, spots)) return;
         v.at = spots;
         v.invalidate();
@@ -69,35 +69,31 @@ final class PureLines extends View {
     }
 
     /** Between Gboard's words where they are, in equal parts while there are none, nowhere next to a chip or a message. */
-    private static int[] spots(ViewGroup strip, boolean empty) {
-        ViewGroup row = rowRef != null ? rowRef.get() : null;
-        if (row == null || !row.isAttachedToWindow() || row.getRootView() != strip.getRootView()) {
+    private int[] spots(ViewGroup strip, boolean empty) {
+        if (row == null || !row.isAttachedToWindow()) {
             row = row(strip);
-            rowRef = row != null ? new WeakReference<>(row) : null;
+            if (row != null) { even(row); hideOwn(strip); }
         }
-        int slots = 0, words = 0, cells = 0;
+        int words = 0, places = 0;
         View only = null;
         for (int i = 0; row != null && i < row.getChildCount(); i++) {
             View cell = row.getChildAt(i);
-            if (!cell.getClass().getName().endsWith("SoftKeyView")) continue;
-            slots++;
-            hideOwn(cell);
             if (cell.getVisibility() == GONE || cell.getWidth() == 0) continue;
-            cells++;
-            if (cell.getVisibility() != VISIBLE || !cell.isShown() || word(cell) == null) continue;
+            if (cell instanceof ViewGroup) hideOwn((ViewGroup) cell);       // built anew with a word
+            places++;
+            if (!cell.isShown() || word(cell) == null) continue;
             words++;
             only = cell;
         }
-        if (row != null) even(row, slots);
         int w = strip.getWidth();
-        if (words == 0) return empty ? parts(w) : NONE;
-        if (cells == 1) return fits(only, w) ? parts(w) : NONE;             // one word in the middle of the whole bar
+        if (words == 0) return empty ? parts(strip) : NONE;
+        if (places == 1) return fits(only, places(strip)[1]) ? parts(strip) : NONE;      // one word in the middle of the whole bar
         Rect r = new Rect();
-        int[] found = new int[cells + 1];
+        int[] found = new int[places + 1];
         int n = 0, end = -1;
         for (int i = 0; i < row.getChildCount(); i++) {
             View cell = row.getChildAt(i);
-            if (!cell.getClass().getName().endsWith("SoftKeyView") || cell.getVisibility() == GONE || cell.getWidth() == 0) continue;
+            if (cell.getVisibility() == GONE || cell.getWidth() == 0) continue;
             r.set(0, 0, cell.getWidth(), cell.getHeight());
             strip.offsetDescendantRectToMyCoords(cell, r);
             if (r.left > w / 10) found[n++] = end >= 0 ? (end + r.left) / 2 : r.left;
@@ -107,15 +103,28 @@ final class PureLines extends View {
         return Arrays.copyOf(found, n);
     }
 
-    private static int[] parts(int width) {
-        int[] r = new int[IDLE - 1];
-        for (int i = 0; i < r.length; i++) r[i] = Math.round((i + 1) * width / (float) IDLE);
+    /**
+     * Where the first of the bar's equal places begins and how wide each is, in px. Gboard's words stand in them and
+     * ours ({@link PureIdle}) do too, so nothing moves when one kind takes over from the other.
+     */
+    static int[] places(ViewGroup strip) {
+        PureLines v = ref != null ? ref.get() : null;
+        ViewGroup row = v != null && v.getParent() == strip ? v.row : null;
+        if (row == null || !row.isAttachedToWindow() || row.getWidth() < strip.getWidth() / 2) return new int[]{0, strip.getWidth() / IDLE};
+        Rect r = new Rect(0, 0, row.getWidth(), row.getHeight());
+        strip.offsetDescendantRectToMyCoords(row, r);
+        return new int[]{r.left, r.width() / IDLE};
+    }
+
+    private static int[] parts(ViewGroup strip) {
+        int[] at = places(strip), r = new int[IDLE - 1];
+        for (int i = 0; i < r.length; i++) r[i] = at[0] + (i + 1) * at[1];
         return r;
     }
 
-    private static boolean fits(View cell, int width) {
+    private static boolean fits(View cell, int room) {
         TextView t = word(cell);
-        return t != null && t.getPaint().measureText(t.getText().toString()) < width / (float) IDLE - 2 * ROOM * t.getResources().getDisplayMetrics().density;
+        return t != null && t.getPaint().measureText(t.getText().toString()) < room - 2 * ROOM * t.getResources().getDisplayMetrics().density;
     }
 
     private static TextView word(View cell) {
@@ -123,26 +132,28 @@ final class PureLines extends View {
         return t != null && t.getText() != null && t.getText().toString().trim().length() > 0 ? t : null;
     }
 
-    /** Gboard's row with a fixed number of words. Its other rows (Chinese, Japanese) have as many as fit and keep their own lines. */
-    private static ViewGroup row(View v) {
-        if (v.getVisibility() != VISIBLE || !(v instanceof ViewGroup)) return null;
-        if (v.getClass().getName().endsWith("FixedCountCandidatesHolderView")) return (ViewGroup) v;
-        ViewGroup g = (ViewGroup) v;
+    /**
+     * Gboard's row with a fixed number of words, also while it is still hidden: its first words have to be in place
+     * already. Each child is one word's place; the last one is a box that can hold several emoji. Gboard's other
+     * rows (Chinese, Japanese) have as many words as fit and keep their own lines.
+     */
+    private static ViewGroup row(ViewGroup g) {
+        if (g.getClass().getName().endsWith("FixedCountCandidatesHolderView")) return g;
         for (int i = 0; i < g.getChildCount(); i++) {
-            ViewGroup f = row(g.getChildAt(i));
+            View v = g.getChildAt(i);
+            ViewGroup f = v instanceof ViewGroup ? row((ViewGroup) v) : null;
             if (f != null) return f;
         }
         return null;
     }
 
-    /** Transition opacity: Gboard shows and hides its line by visibility and never sees this. */
-    private static void hideOwn(View cell) {
-        if (!(cell instanceof ViewGroup)) return;
-        ViewGroup g = (ViewGroup) cell;
+    /** Gboard draws its line at the end of each word's place, in some of its bars in a layer of its own beside the row. */
+    private static void hideOwn(ViewGroup g) {
         for (int i = 0; i < g.getChildCount(); i++) {
             View v = g.getChildAt(i);
             Object tag = v.getTag();
-            if (tag instanceof String && ((String) tag).contains("divider") && v.getTransitionAlpha() != 0f) v.setTransitionAlpha(0f);
+            if (tag instanceof String && ((String) tag).endsWith("divider.vertical.for-candidate-key")) Unseen.set(v, true);
+            else if (v instanceof ViewGroup) hideOwn((ViewGroup) v);
         }
     }
 
@@ -150,8 +161,9 @@ final class PureLines extends View {
      * Gboard gives the middle word two fifths of the bar and keeps that share in the row's only float. An equal share
      * goes there instead and counts from the next word on. Pure mode restarts the keyboard when it is switched off.
      */
-    private static void even(ViewGroup row, int slots) {
-        if (slots < 2 || row.getTag(TAG_EVEN) != null) return;
+    private static void even(ViewGroup row) {
+        int places = row.getChildCount();
+        if (places < 2 || row.getTag(TAG_EVEN) != null) return;
         row.setTag(TAG_EVEN, Boolean.TRUE);
         try {
             Field share = null;
@@ -164,8 +176,8 @@ final class PureLines extends View {
             share.setAccessible(true);
             float was = share.getFloat(row);
             if (was <= 0f || was >= 1f) return;
-            share.setFloat(row, 1f / slots);
-            L.d("pure mode: words in " + slots + " equal parts, was " + was);
+            share.setFloat(row, 1f / places);
+            L.d("pure mode: words in " + places + " equal parts, was " + was);
         } catch (Throwable t) {
             L.e("even words", t);
         }
