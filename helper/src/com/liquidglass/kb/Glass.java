@@ -614,12 +614,14 @@ public final class Glass {
     private static void privacyDefaults(Context c) {
         if (privacyDone) return;
         try {
-            SharedPreferences gp = c.getApplicationContext().getSharedPreferences(c.getPackageName() + "_preferences", Context.MODE_PRIVATE);
-            privacyDone = true;   // set only once Gboard's prefs were readable (not before first unlock)
-            // once per install: a user who turns them back on keeps their choice
+            SharedPreferences gp = GboardPrefs.get(c);
+            if (gp == null) return;
+            privacyDone = true;   // set only once Gboard's prefs were found
+            // once per install, and never over the user's own choice
             if (!gp.getBoolean("lkb_privacy_defaults_done", false)) {
-                gp.edit().putBoolean("user_enable_federated_training", false).putBoolean("enable_user_metrics", false)
-                        .putBoolean("lkb_privacy_defaults_done", true).apply();
+                SharedPreferences.Editor e = gp.edit().putBoolean("lkb_privacy_defaults_done", true);
+                for (String k : new String[]{"user_enable_federated_training", "enable_user_metrics"}) if (!gp.contains(k)) e.putBoolean(k, false);
+                e.apply();
                 L.d("privacy: federated training + usage metrics off");
             }
         } catch (Throwable t) {
