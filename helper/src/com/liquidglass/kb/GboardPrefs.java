@@ -12,20 +12,25 @@ final class GboardPrefs {
 
     static final String LANGUAGES = "enabled_input_method_entries";
 
+    private static final int FEW = 5;                        // Gboard writes many more than this on its first start; we once wrote three
+
     private static SharedPreferences found;
 
-    /** Null when neither place has them yet (a new install before its setup). */
+    /** Null while neither place has them (a new install that hasn't started properly yet). */
     static SharedPreferences get(Context c) {
         if (found != null) return found;
         Context app = c.getApplicationContext();
+        SharedPreferences best = null;
+        int most = FEW;
         for (Context at : new Context[]{app.createDeviceProtectedStorageContext(), app}) {
             try {
                 SharedPreferences p = at.getSharedPreferences(c.getPackageName() + "_preferences", Context.MODE_PRIVATE);
-                if (p.contains(LANGUAGES)) return found = p;
+                int n = p.getAll().size();
+                if (n > most) { most = n; best = p; }
             } catch (Throwable locked) {
                 // the ordinary place before the first unlock
             }
         }
-        return null;
+        return found = best;
     }
 }

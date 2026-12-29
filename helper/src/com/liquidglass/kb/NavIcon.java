@@ -7,11 +7,11 @@ import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
 
-/** Pure mode's two glyphs in the bottom bar, drawn as thin outlines on a 24-unit grid. */
+/** Pure mode's glyphs for the bottom bar and the keys beside the space bar, drawn as thin outlines on a 24-unit grid. */
 final class NavIcon extends Drawable {
-    static final int EMOJI = 0, MIC = 1;
+    static final int EMOJI = 0, MIC = 1, GLOBE = 2;
 
-    private final int kind;
+    final int kind;
     private final float size;
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
     private int color;
@@ -71,6 +71,11 @@ final class NavIcon extends Drawable {
             p.setStyle(Paint.Style.FILL);
             c.drawCircle(-3.3f, -2.6f, 1.25f, p);
             c.drawCircle(3.3f, -2.6f, 1.25f, p);
+        } else if (kind == GLOBE) {
+            p.setStyle(Paint.Style.STROKE);
+            c.drawCircle(0, 0, 9.4f, p);
+            c.drawOval(-4.2f, -9.4f, 4.2f, 9.4f, p);
+            c.drawLine(-9.4f, 0, 9.4f, 0, p);
         } else {
             p.setStyle(Paint.Style.STROKE);
             c.drawRoundRect(-3f, -9.6f, 3f, 2.4f, 3f, 3f, p);

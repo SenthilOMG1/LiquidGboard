@@ -722,7 +722,7 @@ public final class Glass {
         pills.clear();
         lenses.clear();
         tracks.clear();
-        hideSpaceLabel = Prefs.b(c, Prefs.HIDE_SPACE_LABEL) || PurePrefs.on(c);
+        hideSpaceLabel = Prefs.b(c, Prefs.HIDE_SPACE_LABEL) || PurePrefs.on(c) && !Languages.many(c);   // which language it is matters once there are two
         // floating keyboard: a frame inside the full-screen IME window; its width is the skin width
         // (a small floating keyboard kept Gboard's own frame fill: under 0.6 of the window it wasn't "wide")
         boolean floating = root.getTag(FloatHost.TAG_HOST) != null ? hostFloats[0]

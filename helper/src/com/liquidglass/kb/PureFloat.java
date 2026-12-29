@@ -47,7 +47,7 @@ final class PureFloat {
         }
         float dp = c.getResources().getDisplayMetrics().density;
         int slot = (int) Math.min(SLOT * dp, (bar.getWidth() / 2f - (HANDLE + EDGE) * dp) / 2f);
-        place(bar, 0, NavIcon.EMOJI, slot, (int) (EDGE * dp) + slot);
+        place(bar, 0, NavKeys.left(c), slot, (int) (EDGE * dp) + slot);
         place(bar, 1, NavIcon.MIC, slot, (int) (EDGE * dp));
         NavKeys.floated();
     }
@@ -56,10 +56,10 @@ final class PureFloat {
         View v = buttons[i];
         if (v == null || v.getParent() != bar) {
             v = new View(bar.getContext());
-            NavKeys.wire(v, kind);
             bar.addView(v, new FrameLayout.LayoutParams(width, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.RIGHT));
             buttons[i] = v;
         }
+        if (NavKeys.kind(v) != kind) NavKeys.wire(v, kind, true);
         FrameLayout.LayoutParams p = (FrameLayout.LayoutParams) v.getLayoutParams();
         if (p.width != width || p.rightMargin != fromRight) {
             p.width = width;

@@ -12,7 +12,8 @@ import java.lang.ref.WeakReference;
 /**
  * Pure mode, part 7: keys of our own in the bottom row. Keyboards without Android's bar under them (landscape,
  * phones with navigation buttons) get a voice key: Gboard's own voice button sits in the strip above the keys,
- * which could never fold away because of it.
+ * which could never fold away because of it. With two or more languages they get a globe too; where there is a
+ * bar, the globe has taken the emoji button's place in it and emoji gets the key.
  *
  * They go right before the space bar: that is next to the emoji key in every language, and Gboard's row takes
  * their width from the space bar by itself.
@@ -23,7 +24,7 @@ final class PureKeys {
     private static final float LETTER = 0.1f;                // of the row, when there is no neighbour to copy
     /** A page being swapped has no space bar for a few frames: the strip must not come back for those. */
     private static final long GRACE_MS = 400;
-    private static final int[] NONE = {}, VOICE = {NavIcon.MIC};
+    private static final int[] NONE = {}, VOICE = {NavIcon.MIC}, GLOBE_VOICE = {NavIcon.GLOBE, NavIcon.MIC}, EMOJI = {NavIcon.EMOJI};
 
     private static WeakReference<ViewGroup> rowRef;          // the row our keys stand in
     private static WeakReference<View> spaceRef;
@@ -33,7 +34,9 @@ final class PureKeys {
     /** What this keyboard has no other place for. */
     private static int[] wanted(Context c) {
         if (!PurePrefs.on(c) || !Prefs.b(c, Prefs.GLASS_ON) || !GboardEvents.available(c)) return NONE;
-        return NavKeys.carriesEmoji(c) || PureFloat.showing() ? NONE : VOICE;
+        boolean many = Languages.many(c), away = NavKeys.carriesEmoji(c);       // away: Gboard's own emoji key is not in the row
+        if (away || PureFloat.showing()) return many && away ? EMOJI : NONE;
+        return many ? GLOBE_VOICE : VOICE;
     }
 
     /** Voice typing belongs in the row here (on a symbols page it is one tap away, on the letters). */
@@ -108,10 +111,12 @@ final class PureKeys {
             LinearLayout.LayoutParams p = new LinearLayout.LayoutParams((LinearLayout.LayoutParams) like.getLayoutParams());
             if (plain) p.weight = row.getWeightSum() * LETTER;
             RowSoftKeyView key = new RowSoftKeyView(row.getContext(), kind);
+            key.weight = p.weight;
             row.addView(key, at++, p);
             L.d("pure mode: key " + kind + " in the row, weight " + p.weight + " of " + row.getWeightSum());
         }
         rowRef = new WeakReference<>(row);
+        PureRow.size(row);
         PureFrame.changed();
         return true;
     }
@@ -124,6 +129,7 @@ final class PureKeys {
             row.removeViewAt(i);
             PureFrame.changed();
         }
+        if (row instanceof LinearLayout) PureRow.size((LinearLayout) row);
     }
 
     private static View space(View v) {

@@ -7,7 +7,7 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 
 /**
- * Sends Gboard one of its own key events (open the emoji panel, start voice typing), exactly as one of
+ * Sends Gboard one of its own key events (open the emoji panel, start voice typing, next language), exactly as one of
  * its keys would. The names are scrambled in every Gboard build, so both halves are found by shape:
  * the keyboard service's public method taking a single event, and the event class's own factory
  * (int code, Object data) that returns an event.
@@ -15,8 +15,8 @@ import java.lang.reflect.Modifier;
 final class GboardEvents {
     private GboardEvents() {}
 
-    /** Gboard's own OPEN_EXTENSION and LAUNCH_VOICE_IME key codes (its layout files name them; same in 18.4 and 18.6). */
-    private static final int OPEN_EXTENSION = -10058, VOICE = -10042;
+    /** Gboard's own key codes (its layout files name them; the same in 18.4, 18.6 and 18.8). */
+    private static final int OPEN_EXTENSION = -10058, VOICE = -10042, NEXT_LANGUAGE = -10011, KEYBOARD_PICKER = -10022;
     private static final String EMOJI = "com.google.android.apps.inputmethod.libs.expression.extension.IEmojiOrGifExtension";
 
     private static Method dispatch, make;
@@ -28,6 +28,11 @@ final class GboardEvents {
         Mic.expect();
         return send(c, VOICE, "");
     }
+
+    /** What Gboard's globe key does when it is pressed, and when it is held. */
+    static boolean nextLanguage(Context c) { return send(c, NEXT_LANGUAGE, "globe"); }
+
+    static boolean languages(Context c) { return send(c, KEYBOARD_PICKER, "globe"); }
 
     /** The service can take our events: checked before a button that depends on it is shown. */
     static boolean available(Context c) {
