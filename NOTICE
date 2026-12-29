@@ -25,3 +25,6 @@ sponsored by Google LLC or Honor Device Co., Ltd.
 - The universal glass edge lighting (fresnel rim, glare streaks, dark edge band in Universal.java) is adapted from
   liquid-glass-studio (https://github.com/iyinchao/liquid-glass-studio), Copyright (c) iyinchao, MIT License.
   The MIT notice is in licenses/MIT-liquid-glass-studio.txt.
+- Optional real refraction talks to Shizuku (https://github.com/RikkaApps/Shizuku) when the user has installed and allowed it.
+  Shizuku.java, LiveProvider.java and ShizukuBinderContainer.java are our own code; the names and numbers of its protocol
+  follow the Shizuku API library (https://github.com/RikkaApps/Shizuku-API), MIT License. The library itself is not included.
