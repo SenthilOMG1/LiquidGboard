@@ -136,8 +136,7 @@ final class PureIdle extends View {
         int color = GlassLabels.labelColor(getContext());
         if (color == 0) color = GlassLabels.universalColor(Glass.dark(getContext()));
         text.setColor(color);
-        if (GlassLabels.shaded(getContext())) text.setShadowLayer(GlassLabels.SHADE_DP * dp, 0f, 0f, GlassLabels.SHADE);
-        else text.clearShadowLayer();
+        Halo.paint(text, getContext(), dp);
         float size = 18 * getResources().getDisplayMetrics().scaledDensity;
         int[] places = PureLines.places((ViewGroup) getParent());
         float w = places[1], cy = getHeight() / 2f + GlassStyle.headerDrop(dp);

@@ -25,6 +25,7 @@ public final class Prefs {
     public static final String FOLLOW_SYSTEM = "follow_system"; // MagicOS transparency slider
     public static final String ADAPT_COLOR = "adapt_color";     // tint glass to the app behind
     public static final String CLEAR = "clear";                 // drawn glass: transparency 0..100, on any phone
+    public static final String LIVE = "live_refraction";        // drawn glass bends the app itself (needs Shizuku or root)
     public static final String READABLE = "readable";           // drawn glass: shade behind the letters
     public static final String SMART_CLIP = "smart_clip";       // clipboard chips
     public static final String RAMBLER = "rambler";             // next-gen voice typing flags
@@ -231,7 +232,8 @@ public final class Prefs {
 
     static boolean defBool(String k) {
         if (AI_ALL_LANGS.equals(k) || SPLIT.equals(k) || UNIVERSAL.equals(k) || HIDE_SPACE_LABEL.equals(k)
-                || LONG_EDIT_FIRST.equals(k) || PURE.equals(k) || PURE_LEARN.equals(k)) return false;
+                || LONG_EDIT_FIRST.equals(k) || PURE.equals(k) || PURE_LEARN.equals(k)
+                || LIVE.equals(k)) return false;
         return true;
     }
 }

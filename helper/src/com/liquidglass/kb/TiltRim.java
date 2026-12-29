@@ -84,14 +84,14 @@ final class TiltRim {
             float cx = (l + r) / 2f - p[0], cy = (t + b) / 2f - p[1];
             float hw = (r - l) / 2f, hh = (b - t) / 2f;
             float x0 = cx - nx * hw, y0 = cy - ny * hh, x1 = cx + nx * hw, y1 = cy + ny * hh;
-            int bright = scale(dark ? 0x70ffffff : 0xe6ffffff, edgeK);
-            int mid = scale(dark ? 0x30ffffff : 0x80ffffff, edgeK);
-            int far = scale(dark ? 0x14ffffff : 0x40ffffff, edgeK);
+            int bright = scale(dark ? 0x58ffffff : 0xe6ffffff, edgeK);
+            int mid = scale(dark ? 0x20ffffff : 0x80ffffff, edgeK);
+            int far = scale(dark ? 0x24ffffff : 0x40ffffff, edgeK);
             rim.setColor(Color.WHITE);
             rim.setShader(new LinearGradient(x0, y0, x1, y1, new int[]{bright, mid, far},
                     new float[]{0f, 0.45f, 1f}, Shader.TileMode.CLAMP));
         }
-        return 1.2f * dp;
+        return dp;
     }
 
     private static int scale(int color, float k) {

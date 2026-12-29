@@ -72,7 +72,7 @@ final class PureStrip {
         View last = strip != null ? strip.get() : null;
         boolean was = folded;
         if (last != null && last != s) { fold(last, false); last.setTransitionAlpha(1f); last = null; }
-        if (s == null) { strip = null; folded = false; PureIdle.sync(null, false, false, false); PureLines.sync(null, false, false); PureBand.sync(null, false); return; }
+        if (s == null) { strip = null; folded = false; PureIdle.sync(null, false, false, false); PureLines.sync(null, false, false); return; }
         long now = SystemClock.uptimeMillis();
         boolean fresh = last == null;
         strip = new WeakReference<>(s);
@@ -92,7 +92,6 @@ final class PureStrip {
         boolean room = inner instanceof FrameLayout && bar && idle && !folded;
         ViewGroup in = inner instanceof FrameLayout ? (ViewGroup) inner : null;
         boolean empty = room && !has(s, true);
-        PureBand.sync(in, room);
         PureLines.sync(in, room, empty);
         PureIdle.sync(in, room, empty, fresh || was);
     }

@@ -20,13 +20,11 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorFilter;
-import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.graphics.RectF;
-import android.graphics.Shader;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.inputmethodservice.InputMethodService;
@@ -378,8 +376,7 @@ final class GlassBody {
         private final RectF slab = new RectF();
         private Drawable blur;
         private boolean blurTried;
-        private final Backdrop.Fill backdrop = new Backdrop.Fill();
-        private final Paint sheet = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint plain = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint rim = new Paint(Paint.ANTI_ALIAS_FLAG);
         private int blurRadius = -1;
         private FrostWindow windowBlur;
@@ -387,8 +384,8 @@ final class GlassBody {
         private final Path clip = new Path();
         private final RectF edge = new RectF();
         private static boolean slabBlurred;
-        private float sheetFactor = -1f, milkFactor = -1f;
         private float edgeFactor = -1f;
+        private int tuned = -1;
 
         void resetBlur() {
             if (windowBlur != null) { windowBlur.close(); windowBlur = null; }
@@ -403,7 +400,6 @@ final class GlassBody {
             this.dark = dark;
             this.dp = dp;
             rim.setStyle(Paint.Style.STROKE);
-            rim.setStrokeWidth(1.2f * dp);
         }
 
         /** Docked at the screen's bottom: only the top corners round (the display's own cut the rest). */
@@ -426,11 +422,9 @@ final class GlassBody {
                 // a frost window takes the new radius live (request below): rebuilt, it blinked at every step of the slider
                 if (windowBlur == null || !windowBlur.showing() || radiusPx <= 0) resetBlur();
             }
-            float thick = GlassTune.sheet(context, true);
             boolean sameBounds = slab.left == r.left && slab.top == r.top && slab.right == r.right && slab.bottom == r.bottom;
-            float milk = GlassTune.frost01(context);
-            if (sameBounds && !blurChanged && edgeFactor == edgeK && sheetFactor == thick && milkFactor == milk) return;
-            milkFactor = milk;
+            if (sameBounds && !blurChanged && tuned == Glass.generation) return;
+            tuned = Glass.generation;
             slab.set(r);
             if (!flat && !slab.isEmpty() && host.getTag(TAG_POPUP_ROOT) == null) TiltRim.slab(host, slab);
             if (!sameBounds) {
@@ -440,15 +434,10 @@ final class GlassBody {
                 clip.addRoundRect(slab, new float[]{radius, radius, radius, radius, low, low, low, low}, Path.Direction.CW);
                 edge.set(slab.left + 0.6f * dp, slab.top + 0.6f * dp, slab.right - 0.6f * dp,
                         docked ? slab.bottom + radius : slab.bottom - 0.6f * dp);
-                int bottom = dark ? 0xff20232a : 0xffe6e9ef;   // the strip goes on in the slab's own bottom colour
-                sheet.setColor(bottom);
-                sheet.setShader(flat || slab.isEmpty() ? null : new LinearGradient(0, slab.top, 0, slab.bottom,
-                        dark ? 0xff30343d : 0xfff6f8fc, bottom, Shader.TileMode.CLAMP));
             }
             if (slab.isEmpty()) resetBlur();
             else if (windowBlur != null) windowBlur.request(r, radiusPx, flat ? 0f : 26 * dp, docked);
             edgeFactor = edgeK;
-            sheetFactor = thick;
             invalidateSelf();
         }
 
@@ -463,7 +452,6 @@ final class GlassBody {
         private boolean panel;
         private float panelK;                                // 0 = keys, 1 = panel
         private android.animation.ValueAnimator panelAnim;
-        private float milkShown = -1f;
 
         void setPanel(boolean p) {
             if (panel == p) return;
@@ -509,23 +497,9 @@ final class GlassBody {
                 blur.setBounds((int) slab.left, (int) slab.top, (int) slab.right, (int) slab.bottom);
                 blur.draw(c);
             }
-            if (!(flat && underSlab())) {   // edge to edge the slab is here already: a second sheet showed as a darker strip
-                // one sheet of frosted glass over the blur. (It was four: veil, tint, sheen and frost, muddy together.)
-                Context context = host.getContext();
-                float share = GlassTune.milkShare(context, blurred, panelK);
-                sheet.setAlpha(Math.round(255 * GlassTune.sheet(context, blurred, panelK)));
-                Shader plain = sheet.getShader();
-                if (backdrop.set(sheet, host, share)) sheet.setColorFilter(null);
-                else if (milkShown != share || sheet.getColorFilter() == null) {   // no shaders on this phone: the same milk over the plain gradient
-                    milkShown = share;
-                    sheet.setColorFilter(share <= 0f ? null : new android.graphics.PorterDuffColorFilter(
-                            Math.round(255 * share) << 24 | GlassTune.MILK & 0xffffff, android.graphics.PorterDuff.Mode.SRC_ATOP));
-                }
-                c.drawPath(clip, sheet);
-                sheet.setShader(plain);
-            }
             TiltRim.register(this);
             if (!flat && host.getTag(TAG_POPUP_ROOT) == null) TiltRim.slab(host, slab);   // follows a moved / floating keyboard
+            if (!(flat && underSlab())) sheet(c, blurred);   // edge to edge the slab is here already: a second sheet showed as a darker strip
             float width = rimLight.shade(rim, host, getBounds(), dark, edgeFactor > 0 ? edgeFactor : 1f, dp);
             boolean ai = HonorGlass.aiEdgeColor != 0;
             if (flat) {
@@ -542,6 +516,38 @@ final class GlassBody {
                 return;
             }
             strokeRim(c, null, edge, r, width, ai);
+        }
+
+        /** The sheet over the blur: smoke, Frost's haze and the light caught in the glass. */
+        private void sheet(Canvas c, boolean blurred) {
+            Context context = host.getContext();
+            float smoke = GlassTune.smoke(context, blurred, panelK), milk = GlassTune.milk(context);
+            if (Universal.shaders() && c.isHardwareAccelerated()) {
+                try {
+                    LensPaint glass = LensPaint.slab();
+                    LiveScene.join(this);
+                    host.getLocationOnScreen(stripAt);
+                    float x = slab.left, y = slab.top, w = slab.width(), h = slab.height();
+                    Rect s = TiltRim.slabOnScreen();
+                    if (flat && !s.isEmpty()) {              // the strip is the slab going on: same light, same lens at the sides
+                        x = s.left - stripAt[0];
+                        y = s.top - stripAt[1];
+                        w = s.width();
+                        h = s.height();
+                    }
+                    if (flat || docked) h += 200 * dp;       // it runs off the screen: no edge down there, so no lens
+                    glass.tune(context, dp);
+                    glass.smoke(glass.live ? GlassTune.denser(context, GlassTune.tone(context), panelK) : smoke, milk);
+                    glass.place(x, y, w, h, 26 * dp, stripAt[0] + x, stripAt[1] + y);
+                    c.drawPath(clip, glass.paint);
+                    return;
+                } catch (RuntimeException e) {
+                    Universal.broken = true;
+                    L.e("slab shader off", e);
+                }
+            }
+            plain.setColor(GlassTune.film(smoke, milk));
+            c.drawPath(clip, plain);
         }
 
         private final int[] stripAt = new int[2];
