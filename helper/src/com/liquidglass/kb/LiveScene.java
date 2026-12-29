@@ -60,6 +60,7 @@ final class LiveScene {
     static final class Place {
         final Rect crop = new Rect();                        // on the screen
         int display, app;                                    // app: its uid. Only its own windows, never the keyboard's
+        boolean own;                                         // our settings page, see OwnPage
         android.os.PowerManager power;
         float scale, sigma;                                  // sigma in the picture's px
     }
@@ -70,7 +71,7 @@ final class LiveScene {
     private static final ArrayDeque<Picture> old = new ArrayDeque<>();
     private static final Rect crop = new Rect();
     private static Picture shown;
-    private static WeakReference<View> watched;
+    private static WeakReference<View> watched, open;
 
     static boolean on() { return shown != null; }
 
@@ -80,21 +81,20 @@ final class LiveScene {
         return Prefs.b(c, Prefs.LIVE) && !HonorGlass.available() && Universal.shaders() && LiveLink.ready(c);
     }
 
-    /** A drawable that wants to be drawn again whenever the picture changes. */
-    static void join(Drawable d) {
-        if (place != null) glass.add(d);
-    }
+    /** A drawable that wants to be drawn again whenever the picture changes. Also before there is one: the helper may start after the keys are drawn. */
+    static void join(Drawable d) { glass.add(d); }
 
     /** Before every frame of the open keyboard. */
     static void watch(View root) {
         Context c = root.getContext();
+        if (open == null || open.get() != root) open = new WeakReference<>(root);
         if (!wanted(c)) { if (place != null) stop(); return; }
         InputMethodService ims = GlassWindow.ims(c);
         InputBinding app = ims != null ? ims.getCurrentInputBinding() : null;
         Rect slab = TiltRim.slabOnScreen();
         Display d = root.getDisplay();
-        // our own settings page: the picture would show the keyboard itself
-        if (app == null || app.getUid() == Process.myUid() || d == null || slab.isEmpty()) { if (place != null) stop(); return; }
+        boolean own = app != null && app.getUid() == Process.myUid();
+        if (app == null || own && !OwnPage.showing() || d == null || slab.isEmpty()) { if (place != null) stop(); return; }
         Rect screen = c.getSystemService(WindowManager.class).getCurrentWindowMetrics().getBounds();
         float sigma = Math.max(1f, GlassTune.blurPx(c) / 2f);              // Android's blur of radius r is about a gaussian of r / 2
         int around = Math.round(2 * sigma);                                // the blur at the slab's edge needs what lies beside it
@@ -107,6 +107,7 @@ final class LiveScene {
         n.crop.set(crop);
         n.power = c.getSystemService(android.os.PowerManager.class);
         n.app = app.getUid();
+        n.own = own;
         n.display = d.getDisplayId();
         n.scale = scale;
         n.sigma = sigma * scale;
@@ -121,6 +122,14 @@ final class LiveScene {
         w.removeCallbacks(STEP);
         w.removeCallbacks(REST);
         w.post(STEP);
+    }
+
+    /** The helper has just come up. A keyboard that stands still draws no frame, so nothing else would notice. */
+    static void wake() {
+        ui.post(() -> {
+            View root = open != null ? open.get() : null;
+            if (root != null && root.isShown()) root.invalidate();
+        });
     }
 
     static void stop() {
@@ -197,7 +206,7 @@ final class LiveScene {
             if (!fresh && (now - movedAt > MOVE_MS || now - lookedAt > LOOK_MS / 2)) {
                 lookedAt = now;
                 looks++;
-                long l = LiveLink.print(p);
+                long l = p.own ? OwnPage.print(p) : LiveLink.print(p);
                 if (l != print) { print = l; movedAt = now; }
                 else if (now - movedAt > MOVE_MS) { again(LOOK_MS); return; }
             }
@@ -229,7 +238,7 @@ final class LiveScene {
     };
 
     private static Picture take(Place p) throws java.io.IOException {
-        Bitmap raw = LiveLink.picture(p);
+        Bitmap raw = p.own ? OwnPage.picture(p, p.scale) : LiveLink.picture(p);
         if (raw == null) return null;
         if (blur == null) blur = new LiveBlur();
         LiveBlur.Soft s = blur.run(raw, p.sigma);

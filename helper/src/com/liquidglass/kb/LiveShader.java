@@ -41,7 +41,11 @@ final class LiveShader {
             + "  }\n"
             + "  c = mix(c, float3(accent.rgb), float(accent.a));\n"
             + "  c = c * 1.05 + 0.014 + 0.09 * press;\n"
-            + "  c = c + line * (1.0 - c);\n"
+            + "  // the edge light carries the colour of what lies behind (white over grey and black), and rests on the sides\n"
+            + "  float top = max(c.r, max(c.g, c.b));\n"
+            + "  float3 hue = mix(float3(1.0), c / max(top, 0.05), 0.65 * smoothstep(0.05, 0.30, top));\n"
+            + "  line *= 0.5 + 0.5 * min(1.0, 3.0 * (near * near * near + far * far * far));\n"
+            + "  c = c + line * 1.15 * hue * (1.0 - c);\n"
             + "  float a = max(float(s.a), max(c.r, max(c.g, c.b)));\n"
             + "  return half4(half3(min(c, float3(a))) * half(aa), half(a * aa));\n"
             + "}\n";

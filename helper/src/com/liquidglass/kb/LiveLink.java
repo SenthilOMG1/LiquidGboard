@@ -27,7 +27,7 @@ final class LiveLink {
         Context app = c.getApplicationContext() != null ? c.getApplicationContext() : c;
         shizuku = new Shizuku(b, new Shizuku.Events() {
             @Override public void answered(boolean yes) { if (yes) connect(app, false); tell(); }
-            @Override public void connected(IBinder s) { server = s; L.d("live: helper up"); tell(); }
+            @Override public void connected(IBinder s) { server = s; L.d("live: helper up"); LiveScene.wake(); tell(); }
             @Override public void died() { server = null; L.d("live: helper ended"); tell(); }
         });
         triedAt = 0;

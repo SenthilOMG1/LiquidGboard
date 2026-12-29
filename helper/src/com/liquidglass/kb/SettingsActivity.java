@@ -127,6 +127,12 @@ public class SettingsActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        OwnPage.open(this);
         if (status != null) status.refresh();   // back from the keyboard picker / settings
+    }
+
+    @Override protected void onPause() {
+        OwnPage.closed(this);
+        super.onPause();
     }
 }
