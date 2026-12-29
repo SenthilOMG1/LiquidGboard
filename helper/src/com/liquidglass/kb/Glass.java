@@ -131,7 +131,9 @@ public final class Glass {
                 final Runnable restyle = new Runnable() {
                     @Override public void run() {
                         if (!root.isAttachedToWindow() || root.getWindowVisibility() != View.VISIBLE) return;
+                        long t0 = System.nanoTime();
                         try { apply(root); } catch (Throwable t) { L.e("apply failed", t); }
+                        FrameCost.pass(System.nanoTime() - t0);
                     }
                 };
                 root.setTag(TAG_SIG, restyle);
@@ -145,6 +147,7 @@ public final class Glass {
                             root.removeCallbacks(settle);
                             root.removeCallbacks(refreshNav);
                             GlassWindow.keyboardHidden(root);
+                            if (root.getTag(TAG_POPUP_ROOT) == null) FrameCost.tell();
                             if (!HonorGlass.available()) GlassWindow.resetSurfaceBlur(root.getRootView());
                             return;
                         }
@@ -384,7 +387,9 @@ public final class Glass {
         boolean lost = false;
         boolean honor = HonorGlass.available();
         int lc = honor ? labelColor(c) : 0;
+        if (!honor) GuardPace.next(root);
         for (View k : (ArrayList<View>) o) {
+            if (!honor && GuardPace.skip(k)) continue;
             if (k.getWidth() == 0 || !k.isAttachedToWindow() || k.getVisibility() != View.VISIBLE) continue;
             Drawable bg = k.getBackground();
             if (!(bg instanceof Probe) && !(bg instanceof KeyDrawable)) {
@@ -418,7 +423,7 @@ public final class Glass {
             if (honor && (lc != 0 || k.getTag(TAG_LBL) != null)) labelCheck(k, lc);
         }
         if (!honor) {
-            GlassHeader.styleUniversalLabels(root, GlassLabels.universalColor(dark(c)));
+            GlassHeader.styleUniversalLabels(root, GlassLabels.universalColor(dark(c)), !GuardPace.all);
             Chips.recolor(root, dark(c));
         }
         if (relabel) {
@@ -428,7 +433,7 @@ public final class Glass {
         }
         if (lost) {
             long now = android.os.SystemClock.uptimeMillis();
-            if (now - guardRanAt < 120) return;
+            if (now - guardRanAt < 120) { GuardPace.again(); return; }
             guardRanAt = now;
             root.removeCallbacks(restyle);
             trace("guard lost " + lostWhat);

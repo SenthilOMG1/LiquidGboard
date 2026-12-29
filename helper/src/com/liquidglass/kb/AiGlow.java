@@ -211,6 +211,8 @@ final class AiGlow extends View {
 
     private void frame(long ns) {
         {
+            // it flows slowly: sixty pictures a second on a screen that shows more (each one redraws the whole keyboard)
+            if (!honor && lastNs != 0 && ns - lastNs < 10_500_000L) { Choreographer.getInstance().postFrameCallback(frame); return; }
             float dt = lastNs == 0 ? 1f / 120f : Math.min(0.05f, (ns - lastNs) / 1e9f);
             lastNs = ns;
             t += dt;

@@ -201,8 +201,11 @@ final class GlassHeader {
     static boolean hideSpaceLabel;
 
     /** Reconcile panel and header text without filtering grid artwork or clipboard thumbnails. */
-    static void styleUniversalLabels(View v, int color) {
-        if (v.getVisibility() != View.VISIBLE) return;
+    static void styleUniversalLabels(View v, int color) { styleUniversalLabels(v, color, false); }
+
+    /** {@code changed}: only what Android is about to draw anew, see {@link GuardPace}. */
+    static void styleUniversalLabels(View v, int color, boolean changed) {
+        if (v.getVisibility() != View.VISIBLE || changed && !v.isDirty()) return;
         String cls = v.getClass().getName();
         if (cls.endsWith("SoftKeyView")) return;
         if (KeptFill.clashes(v, color)) {                    // Gboard's own notice pill: its colours belong together
@@ -216,7 +219,7 @@ final class GlassHeader {
         }
         if (!(v instanceof ViewGroup)) return;
         ViewGroup group = (ViewGroup) v;
-        for (int i = 0; i < group.getChildCount(); i++) styleUniversalLabels(group.getChildAt(i), color);
+        for (int i = 0; i < group.getChildCount(); i++) styleUniversalLabels(group.getChildAt(i), color, changed);
     }
 
     /** Space bar without "English": the language name's text goes invisible (keeps its layout). */

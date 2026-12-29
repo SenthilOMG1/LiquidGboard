@@ -14,7 +14,6 @@ import android.os.Process;
 import android.os.SystemClock;
 import android.view.Display;
 import android.view.View;
-import android.view.WindowManager;
 import android.view.inputmethod.InputBinding;
 
 import java.lang.ref.WeakReference;
@@ -77,6 +76,24 @@ final class LiveScene {
 
     static Picture picture() { return shown; }
 
+    private static int serial;                               // of the picture shown
+    private static boolean still;
+
+    /** Nothing moves behind the glass: a piece of it can be drawn once and kept ({@link StillGlass}). While something does, that would be work for nothing. */
+    static boolean still() { return shown == null || still; }
+
+    /** Another number for every picture, 0 = none. */
+    static int serial() { return shown == null ? 0 : serial; }
+
+    private static void redraw() { for (Drawable d : new ArrayList<>(glass)) d.invalidateSelf(); }
+
+    /** The app has come to rest under the picture shown: draw the glass once more, to keep. */
+    private static void settle(Place of) {
+        if (place != of || shown == null || still) return;
+        still = true;
+        redraw();
+    }
+
     private static boolean wanted(Context c) {
         return Prefs.b(c, Prefs.LIVE) && !HonorGlass.available() && Universal.shaders() && LiveLink.ready(c);
     }
@@ -95,7 +112,7 @@ final class LiveScene {
         Display d = root.getDisplay();
         boolean own = app != null && app.getUid() == Process.myUid();
         if (app == null || own && !OwnPage.showing() || d == null || slab.isEmpty()) { if (place != null) stop(); return; }
-        Rect screen = c.getSystemService(WindowManager.class).getCurrentWindowMetrics().getBounds();
+        Rect screen = ScreenBounds.of(c);
         float sigma = Math.max(1f, GlassTune.blurPx(c) / 2f);              // Android's blur of radius r is about a gaussian of r / 2
         int around = Math.round(2 * sigma);                                // the blur at the slab's edge needs what lies beside it
         crop.set(slab.left - around, slab.top - around, slab.right + around, Floating.active() ? slab.bottom + around : screen.bottom);
@@ -150,15 +167,17 @@ final class LiveScene {
         Picture p = shown;
         shown = null;
         old.add(p);
-        for (Drawable d : new ArrayList<>(glass)) d.invalidateSelf();
+        redraw();
         ui.postDelayed(() -> { while (shown == null && !old.isEmpty()) free(old.poll()); }, 300);
     }
 
-    private static void show(Picture p, Place of) {
+    private static void show(Picture p, Place of, boolean moving) {
         if (place != of) { free(p); return; }                              // closed or moved meanwhile
         if (shown != null) old.add(shown);
         shown = p;
-        for (Drawable d : new ArrayList<>(glass)) d.invalidateSelf();
+        still = !moving;
+        serial = serial % 1_000_000 + 1;
+        redraw();
         while (old.size() > 2) free(old.poll());                           // a late frame may still draw with the last two
     }
 
@@ -169,6 +188,7 @@ final class LiveScene {
     private static Handler worker;
     private static Place taken;
     private static long takenAt, lookedAt, movedAt, print;
+    private static boolean moved;                            // the last picture was one of a movement
     private static LiveBlur blur;
     private static int empty;
     private static int pictures, looks;                      // of this opening, for the log
@@ -208,10 +228,16 @@ final class LiveScene {
                 looks++;
                 long l = p.own ? OwnPage.print(p) : LiveLink.print(p);
                 if (l != print) { print = l; movedAt = now; }
-                else if (now - movedAt > MOVE_MS) { again(LOOK_MS); return; }
+                else if (now - movedAt > MOVE_MS) {
+                    if (moved) ui.post(() -> settle(p));
+                    moved = false;
+                    again(LOOK_MS);
+                    return;
+                }
             }
             Picture made = null;
             try { made = take(p); } catch (Throwable t) { L.e("live picture", t); }
+            boolean dragged = taken != null && taken != p;   // the keyboard itself moved
             taken = p;
             takenAt = now;
             if (made == null) {                              // protected window, or the helper is gone: plain glass
@@ -225,9 +251,11 @@ final class LiveScene {
             busy += took;
             slowest = Math.max(slowest, took);
             Picture m = made;
+            boolean moving = moved = dragged || now - movedAt <= MOVE_MS;
+            long pause = Math.max(FRAME_MS, took * 3 / 2);   // a slow graphics chip needs time for the typing too
             ui.post(() -> {                                  // the next one only when this one is on: a busy screen must not pile them up
-                show(m, p);
-                again((int) Math.max(1, FRAME_MS - (SystemClock.uptimeMillis() - now)));
+                show(m, p, moving);
+                again((int) Math.max(1, pause - (SystemClock.uptimeMillis() - now)));
             });
         }
 

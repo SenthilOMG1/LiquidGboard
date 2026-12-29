@@ -121,8 +121,7 @@ final class FrostWindow implements ViewTreeObserver.OnPreDrawListener, View.OnAt
     /** The window area's bottom edge in screen coordinates (bounds can start below y=0 on offset displays). */
     private int screenBottom() {
         try {
-            WindowManager wm = host.getContext().getSystemService(WindowManager.class);
-            return wm.getCurrentWindowMetrics().getBounds().bottom;
+            return ScreenBounds.of(host.getContext()).bottom;
         } catch (RuntimeException e) {
             return 0;
         }

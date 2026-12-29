@@ -313,13 +313,13 @@ final class GlassCaps {
             }
             float pressed = Math.min(1f, Math.max(press, Goo.pressOf(key)));
             if (!panel) LiveScene.join(this);
-            if (!panel && !merged && pressed == 0f && c.isHardwareAccelerated() && !(Universal.shaders() && LiveScene.on())) {
+            if (!panel && !merged && pressed == 0f && c.isHardwareAccelerated() && LiveScene.still()) {
                 Rect s = TiltRim.slabOnScreen();
                 key.getLocationOnScreen(at);
                 if (still == null) still = new StillGlass();
                 // the light is laid out over the slab: a floating keyboard that is dragged keeps its glass
                 if (still.stale(generation, accent >>> 16, accent & 0xffff, r, cap.left, cap.top, cap.right, cap.bottom,
-                        at[0] - s.left, at[1] - s.top, s.width(), s.height(), Universal.shaders() ? 1 : 0)) {
+                        at[0] - s.left, at[1] - s.top, s.width(), s.height(), Universal.shaders() ? 1 : 0, LiveScene.serial())) {
                     boolean made = false;
                     try { glass(still.begin(cap), r, 0f); made = true; }
                     finally { still.end(); if (!made) still.drop(); }
