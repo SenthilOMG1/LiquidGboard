@@ -1,13 +1,6 @@
 package com.liquidglass.kb;
 
-import android.content.Context;
-import android.graphics.RenderEffect;
-import android.graphics.RuntimeShader;
 import android.os.Build;
-import android.view.View;
-
-import java.lang.ref.WeakReference;
-import java.util.ArrayList;
 
 /**
  * Universal liquid glass: the look on phones without Honor's system material (any Android 13+).
@@ -17,8 +10,7 @@ import java.util.ArrayList;
  * free for us), and an AGSL shader draws each key as a glass lens over it: a flat clear
  * pane (rounded-rect SDF) with one hairline of light at its edge, like Honor's keys, under a
  * fixed light, that bends {@link Backdrop} by Snell's law. No painted rainbow: colour at
- * the edge with nothing bending behind it only looks like a sticker. Where we do own the pixels, the
- * refraction is real: a pressed key bends and magnifies its own letter.
+ * the edge with nothing bending behind it only looks like a sticker.
  *
  * Shader maths adapted from QWEA0/Liquid-Glass-Android (MIT) and Honor's HnFusionView approach;
  * the idea of
@@ -146,100 +138,8 @@ final class Universal {
             + "  return half4(half3(col) * half(aa), half(a * aa));\n"
             + "}\n";
 
-    // ------------------------------------------------------------------ pressed-key lens (real refraction)
-
-    static final String LENS = ""
-            + "uniform shader content;\n"
-            + "uniform float2 size;\n"
-            + "uniform float2 at;       // lens centre (finger / key centre)\n"
-            + "uniform float k;         // 0..1 strength\n"
-            + "uniform float refr;      // fine-tune Refraction multiplier, 1 = default\n"
-            + "half4 main(float2 xy) {\n"
-            + "  float2 d = xy - at;\n"
-            + "  float r = length(d) / (min(size.x, size.y) * 0.55);\n"
-            + "  float bulge = k * 0.20 * refr * exp(-r * r * 1.8);   // magnify toward the centre\n"
-            + "  float2 base = at + d * (1.0 - bulge);\n"
-            + "  return content.eval(base);\n"
-            + "}\n";
-
-    private static final int TAG_LENS = 0x6c6b0040;
-    private static final int TAG_LENS_STATE = 0x6c6b0041;
-
-    private static final class LensState {
-        final RuntimeShader shader = new RuntimeShader(LENS);
-        float strength = Float.NaN, x = Float.NaN, y = Float.NaN, refraction = Float.NaN;
-        int width, height;
-    }
-
-    /** Pressed key: its own letter seen through a bulging drop (real refraction of our pixels). */
-    /** The lens shader failed on this GPU: never retried (it ran per frame of every press). */
-    private static volatile boolean lensBroken;
-
-    static void lens(View key, float strength, float fx, float fy) {
-        if (HonorGlass.available()) return;
-        try {
-            if (strength < 0.02f || !shaders() || lensBroken) {
-                if (key.getTag(TAG_LENS) != null) { key.setRenderEffect(null); key.setTag(TAG_LENS, null); }
-                return;
-            }
-            float k = Math.min(1f, strength);
-            float refr = GlassTune.refraction(key.getContext());
-            int width = Math.max(1, key.getWidth()), height = Math.max(1, key.getHeight());
-            LensState state = (LensState) key.getTag(TAG_LENS_STATE);
-            if (state == null) {
-                state = new LensState();
-                key.setTag(TAG_LENS_STATE, state);
-            }
-            boolean sameSize = state.width == width && state.height == height;
-            boolean sameRefraction = state.refraction == refr;
-            if (key.getTag(TAG_LENS) != null && sameSize && sameRefraction
-                    && Math.abs(state.strength - k) < 0.03f
-                    && Math.abs(state.x - fx) < 2f && Math.abs(state.y - fy) < 2f) return;
-
-            if (!sameSize) state.shader.setFloatUniform("size", width, height);
-            if (state.x != fx || state.y != fy) state.shader.setFloatUniform("at", fx, fy);
-            if (state.strength != k) state.shader.setFloatUniform("k", k);
-            if (!sameRefraction) state.shader.setFloatUniform("refr", refr);
-            key.setRenderEffect(RenderEffect.createRuntimeShaderEffect(state.shader, "content"));
-            state.width = width;
-            state.height = height;
-            state.x = fx;
-            state.y = fy;
-            state.strength = k;
-            state.refraction = refr;
-            key.setTag(TAG_LENS, Boolean.TRUE);
-        } catch (Throwable t) {
-            lensBroken = true;
-            if (key.getTag(TAG_LENS) != null) {
-                key.setTag(TAG_LENS, null);
-                try { key.setRenderEffect(null); } catch (Throwable ignored) {}
-            }
-            L.e("lens disabled", t);
-        }
-    }
-
     // ------------------------------------------------------------------ light
 
     /** Light from the top, a little left. Fixed: it used to follow the phone's tilt (a gimmick, and it kept redrawing). */
     static final float lightX = 0.35f, lightY = 0.94f;
-    private static final ArrayList<WeakReference<View>> keys = new ArrayList<>();
-
-    static void setKeys(ArrayList<View> ks) {
-        keys.clear();
-        for (View k : ks) keys.add(new WeakReference<>(k));
-    }
-
-    /** Redraw the caps round a point on the screen (finger light), not the whole board. */
-    static void redraw(float x, float y, float reach) {
-        for (WeakReference<View> w : keys) {
-            View k = w.get();
-            if (k == null || k.getBackground() == null || !k.isShown()) continue;
-            k.getLocationOnScreen(spot);
-            float dx = Math.max(0f, Math.max(spot[0] - x, x - spot[0] - k.getWidth()));
-            float dy = Math.max(0f, Math.max(spot[1] - y, y - spot[1] - k.getHeight()));
-            if (dx * dx + dy * dy < reach * reach) k.getBackground().invalidateSelf();
-        }
-    }
-
-    private static final int[] spot = new int[2];
 }

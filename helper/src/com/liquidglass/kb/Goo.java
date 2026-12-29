@@ -220,8 +220,7 @@ final class Goo {
         if (bridgeShown || hidden != null)
             restoreHidden(Glass.dark(key.getContext()), key.getResources().getDisplayMetrics().density);
         GlassStyle.reglass(key);
-        Backdrop.touch(key, 0f);
-        Universal.lens(key, 0f, 0, 0);
+        Magnify.set(key, 0f, 0, 0);
         key.invalidate();
         bridgeShown = false;
         partner = null;
@@ -271,7 +270,7 @@ final class Goo {
                             g.restoreHidden(Glass.dark(g.key.getContext()), g.key.getResources().getDisplayMetrics().density);
                             GlassStyle.reglass(g.key);
                         }
-                        Universal.lens(g.key, 0f, 0, 0);
+                        Magnify.set(g.key, 0f, 0, 0);
                         g.bridgeShown = false; g.connected = false; g.partner = null; g.bridge.target = 0f; g.bridge.reset();
                     } catch (Throwable ignored) {}
                     active.remove(i);
@@ -335,8 +334,7 @@ final class Goo {
             key.setTranslationX(0f); key.setTranslationY(0f);
             key.setTranslationZ(0f);
             if (!HonorGlass.available()) {
-                Backdrop.touch(key, 0f);
-                Universal.lens(key, 0f, 0, 0);
+                Magnify.set(key, 0f, 0, 0);
                 if (key.getBackground() instanceof GlassCaps.KeyDrawable) key.getBackground().invalidateSelf();
             }
             return false;
@@ -748,10 +746,7 @@ final class Goo {
         // universal glass (no MagicOS 11): the drawn cap glows with the spring, the letter bends under the finger
         if (!HonorGlass.available()) {
             if (key.getBackground() instanceof GlassCaps.KeyDrawable) key.getBackground().invalidateSelf();
-            // no lens while merged: it makes the key an offscreen layer clipped to its own box,
-            // which cut the fused body reaching into the neighbour (the black patch)
-            Backdrop.touch(key, p * amount);
-            Universal.lens(key, bridgeShown || connected ? 0f : p * amount, Math.max(0, Math.min(w, lx)), Math.max(0, Math.min(h, ly)));
+            Magnify.set(key, p * amount, lx, ly);
         }
         float ax = Math.abs(ox.value), ay = Math.abs(oy.value);
         // lens swell under the finger

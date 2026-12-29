@@ -38,7 +38,7 @@ final class TiltRim {
 
     static Rect slabOnScreen() { return slabScreen; }
 
-    /** Redrawn when the finger light or the AI colour changes. */
+    /** Redrawn when the AI colour changes. */
     static void register(Drawable d) {
         for (int i = lit.size() - 1; i >= 0; i--) {
             Drawable x = lit.get(i).get();

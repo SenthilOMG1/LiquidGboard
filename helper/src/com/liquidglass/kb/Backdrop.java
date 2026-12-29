@@ -10,8 +10,7 @@ import android.os.Build;
 /**
  * Universal look: something real for the glass to bend. An app can't read what is behind its own window, so drawn
  * keys had nothing to refract and looked like grey boxes. So the slab carries its own backdrop: deep, soft colour
- * from the phone's theme with a few folds of light, plus the light under a pressing finger. It is a function of the screen position,
- * so the key shader ({@link Universal#CAP}) can evaluate the same picture at the BENT position: true refraction,
+ * from the phone's theme with a few folds of light. It is a function of the screen position, so the key shader ({@link Universal#CAP}) can evaluate the same picture at the BENT position: true refraction,
  * no permission, no copy of the screen. The blurred app still shows through the slab.
  */
 final class Backdrop {
@@ -23,7 +22,6 @@ final class Backdrop {
     /** Shared by the slab and the keys. {@code q}: screen px. Stays dark enough for white letters. */
     static final String FIELD = MILK
             + "uniform float4 area;      // the slab on the screen: left, top, width, height\n"
-            + "uniform float4 touch;     // finger light: screen x, y, strength, reach px\n"
             + "layout(color) uniform half4 c1;\n"
             + "layout(color) uniform half4 c2;\n"
             + "layout(color) uniform half4 c3;\n"
@@ -41,8 +39,6 @@ final class Backdrop {
             + "  f *= f; f *= f; f *= f;\n"
             + "  g *= g; g *= g; g *= g;\n"
             + "  col += (f * 0.17 + g * 0.09) * mix(float3(1.0), float3(c1.rgb), 0.45);\n"
-            + "  float2 h = (q - touch.xy) / touch.w;\n"
-            + "  col += touch.z * 0.17 * exp(-dot(h, h) * 3.0) * mix(float3(1.0), float3(c1.rgb), 0.6);\n"
             + "  return col * min(1.0, 0.54 / max(max(col.r, col.g), max(col.b, 0.01)));   // dimmed as a whole: cut per channel, blue light went yellow\n"
             + "}\n";
 
@@ -79,39 +75,6 @@ final class Backdrop {
         return true;
     }
 
-    // ------------------------------------------------------------------ finger light
-
-    private static float touchX, touchY, touchOn, touchReach = 1f;
-    private static final int[] at = new int[2];
-    private static java.lang.ref.WeakReference<android.view.View> lit;
-
-    static void finger(RuntimeShader s) {
-        s.setFloatUniform("touch", touchX, touchY, touchOn, touchReach);
-    }
-
-    /** The pressed key's spring moved: its light lies under the glass, so the keys near it bend it too. They stay put. */
-    static void touch(android.view.View key, float amount) {
-        if (!Universal.shaders()) return;
-        amount = Math.max(0f, Math.min(1f, amount));
-        android.view.View owner = lit != null ? lit.get() : null;
-        if (owner == key && Math.abs(amount - touchOn) < 0.12f && amount > 0f) return;   // no redraw nobody could see
-        if (owner != key && (amount == 0f || owner != null && amount < touchOn)) return;   // fast typing: the newest press leads
-        if (amount == 0f && touchOn == 0f) return;
-        if (amount > 0f) {
-            if (owner != key) {
-                if (touchOn > 0f) Universal.redraw(touchX, touchY, touchReach * 1.6f);   // the last key's neighbours go dark
-                lit = new java.lang.ref.WeakReference<>(key);
-            }
-            key.getLocationOnScreen(at);
-            touchX = at[0] + key.getWidth() * key.getScaleX() / 2f;
-            touchY = at[1] + key.getHeight() * key.getScaleY() / 2f;
-            touchReach = 62f * key.getResources().getDisplayMetrics().density;
-        }
-        touchOn = amount;
-        Universal.redraw(touchX, touchY, touchReach * 1.6f);
-        TiltRim.redraw();
-    }
-
     /** The slab's (and the strip's) own fill. One per drawable. */
     static final class Fill {
         private RuntimeShader shader;
@@ -131,7 +94,6 @@ final class Backdrop {
                 }
                 host.getLocationOnScreen(host0);
                 shader.setFloatUniform("origin", host0[0], host0[1]);
-                finger(shader);
                 shader.setFloatUniform("milk", milk);
                 paint.setShader(shader);
                 return true;

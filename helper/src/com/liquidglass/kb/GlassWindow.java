@@ -279,7 +279,7 @@ final class GlassWindow {
                 GlassStyle.reglass(key);
             }
             if (squashed) Goo.restoreTransform(key);
-            Universal.lens(key, 0f, 0, 0);
+            Magnify.set(key, 0f, 0, 0);
         }
     }
 

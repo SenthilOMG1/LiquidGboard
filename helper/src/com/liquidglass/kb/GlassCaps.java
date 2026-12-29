@@ -400,7 +400,6 @@ final class GlassCaps {
                         shaderHeight = height;
                     }
                     if (shaderRadius != r) { shader.setFloatUniform("radius", r); shaderRadius = r; }
-                    Backdrop.finger(shader);
                     float amount = Math.min(1f, Math.max(press, Goo.pressOf(key)));
                     if (shaderPress != amount) { shader.setFloatUniform("press", amount); shaderPress = amount; }
                     RectF m = merged ? mergeRect : null;

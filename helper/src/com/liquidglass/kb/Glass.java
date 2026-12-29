@@ -909,7 +909,6 @@ public final class Glass {
         if (root.getTag(TAG_POPUP_ROOT) == null) {
             if (honor || springRoot == null || springRoot.get() != root || !keys.equals(root.getTag(TAG_KEYS))) {
                 Goo.setKeys(keys);
-                Universal.setKeys(keys);
                 springRoot = new WeakReference<>(root);
             }
         }   // a popup's keys must not replace the board's (liquid merge)
