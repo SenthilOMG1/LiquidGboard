@@ -733,7 +733,7 @@ public final class Glass {
             walk((ViewGroup) root, root, slab, keys, false);
         } finally {
             passPanel = panelShowing;
-            if (!popupPass) PureRow.sync(keys);
+            if (!popupPass) { PurePad.sync(keys); PureRow.sync(keys); }
             passAi = aiSeen;
             if (popupPass) { panelShowing = mainPanel; aiSeen = mainAi; }
         }
