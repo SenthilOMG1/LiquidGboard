@@ -273,14 +273,18 @@ final class GlassPopup {
             if (target instanceof ViewGroup) glassHighlights((ViewGroup) target, dark, dp, picker);
         } else {
             // universal: the bubble is one glass panel (system blur + lens shader), denser than keys
-            KeyDrawable kd = new KeyDrawable(target, dark, dp);
-            kd.panel = true;
-            kd.noBlur = true;   // the blur ignores Gboard's popup scale (a second, offset box) and never reaches the keys anyway
-            kd.panelRadius = Math.min(18 * dp, Math.min(target.getWidth(), target.getHeight()) / 2.4f);
-            target.setBackground(kd);
+            float round = Math.min(18 * dp, Math.min(target.getWidth(), target.getHeight()) / 2.4f);
+            Drawable worn = target.getBackground();
+            boolean keep = worn instanceof KeyDrawable && ((KeyDrawable) worn).isPanel(target, dark, dp);
+            if (keep) ((KeyDrawable) worn).panelRadius(round);      // another size only: a toolbar tile changes it in every frame while it is dragged
+            else {
+                KeyDrawable kd = KeyDrawable.panel(target, dark, dp, round);
+                kd.noBlur = true;   // the blur ignores Gboard's popup scale (a second, offset box) and never reaches the keys anyway
+                target.setBackground(kd);
+            }
             if (isPicker) GlassPopupMarkers.update(target, dark, dp);
             if (isPicker && v.isShown()) Focus.on(v);
-            L.d("popup universal glass on " + target.getClass().getSimpleName());
+            if (!keep) L.d("popup universal glass on " + target.getClass().getSimpleName());
         }
     }
 

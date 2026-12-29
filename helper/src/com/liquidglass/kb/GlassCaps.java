@@ -220,6 +220,16 @@ final class GlassCaps {
 
         float capRadius() { return pill != null ? Math.min(cap.width(), cap.height()) / 2f : round ? cap.height() / 2f : GlassStyle.capRadius(cap, dp); }
 
+        /** Already the glass of this popup, whatever its size. */
+        boolean isPanel(View view, boolean dark, float dp) {
+            return panel && noBlur && key == view && this.dark == dark && this.dp == dp;
+        }
+
+        void panelRadius(float r) {
+            panelRadius = r;
+            refreshCap();
+        }
+
         boolean matches(boolean dark, float dp, boolean round) {
             return this.dark == dark && this.dp == dp && this.round == round && !panel && pill == null;
         }
