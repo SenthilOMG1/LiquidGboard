@@ -56,10 +56,10 @@ Just letters, space and return, off by default (LiquidGboard settings > Pure mod
   leaves it out for search, web addresses, numbers and passwords; *Always* and *Never* are there too.
 - **Learn my first words** (off by default) offers the words you usually start with. They stay on the phone.
 - **Hold Q to P** for 1 to 0.
-- **Two or more languages:** a globe switches between them, emoji sits beside ?123.
+- **Two or more languages:** a globe switches between them, emoji sits beside 123.
 - **Emoji and voice move to the navigation bar**, where the hide-keyboard and switch-keyboard buttons were. Hold them for the old
   actions. A floating keyboard carries both in its own bottom bar. Phones without that bar keep the emoji key in the row.
-- **Hold ?123** for Gboard's toolbar menu: clipboard, translate, one-handed, settings.
+- **Hold 123** for Gboard's toolbar menu: clipboard, translate, one-handed, settings.
 
 ### Liquid motion
 - **Finger-tracked press.** The key swells under your finger, leans and stretches toward it, then

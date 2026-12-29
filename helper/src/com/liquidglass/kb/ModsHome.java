@@ -21,7 +21,7 @@ final class ModsHome {
         r.nav(look, "Glass options", "Transparency, blur, glass keys and popups, fine-tuning", r.goTo("glass"));
 
         r.toggle(look, Prefs.PURE, "Pure mode", "Just letters, space and return. Your Gboard settings come back when it is off");
-        r.note(look, "Hold ?123 for Gboard's toolbar and Q to P for the numbers. With two or more languages a globe switches between them.");
+        r.note(look, "Hold 123 for Gboard's toolbar and Q to P for the numbers. With two or more languages a globe switches between them.");
         PureField.migrate(r.sp);
         r.segmented(look, Prefs.PURE_BAR, "Suggestion bar in Pure mode", new String[]{"Smart", "Always", "Never"}, idx -> {
             r.sp.edit().putInt(Prefs.PURE_BAR, idx).commit();         // on disk before the keyboard restarts
