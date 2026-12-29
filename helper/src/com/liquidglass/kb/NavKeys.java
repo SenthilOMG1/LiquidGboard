@@ -153,7 +153,7 @@ final class NavKeys {
     private static void tap(View v, int kind) {
         if (kind == NavIcon.EMOJI) GboardEvents.emoji(v.getContext());
         else if (kind == NavIcon.GLOBE) GboardEvents.nextLanguage(v.getContext());
-        else GboardEvents.voice(v.getContext());
+        else VoiceStart.start(v.getContext());
     }
 
     /** What Android's own button did; for the globe, what Gboard's does. */

@@ -22,6 +22,12 @@ final class Mic {
 
     static boolean listening() { return listening; }
 
+    /** Something is recording, whatever app and kind it is. */
+    static boolean recording() { return recording; }
+
+    /** When a recording of any kind was last seen running, in uptime. */
+    static long heardAt() { return heardAt; }
+
     static void init(Context c, Runnable changed) {
         onChange = changed;
         if (registered) return;
@@ -49,7 +55,9 @@ final class Mic {
      * VOICE_RECOGNITION (or UNPROCESSED); screen recorders use MIC / CAMCORDER / REMOTE_SUBMIX.
      */
     private static boolean dictating(List<AudioRecordingConfiguration> configs) {
-        if (configs == null || configs.isEmpty()) return false;
+        recording = configs != null && !configs.isEmpty();
+        if (!recording) return false;
+        heardAt = android.os.SystemClock.uptimeMillis();
         boolean speech = false;
         StringBuilder src = new StringBuilder();
         for (AudioRecordingConfiguration c : configs) {
@@ -63,7 +71,8 @@ final class Mic {
         return speech;
     }
 
-    private static long stoppedAt, expectedAt;
+    private static long heardAt, stoppedAt, expectedAt;
+    private static boolean recording;
     private static boolean foreign;   // a speech session that started without the keyboard: not ours
 
     /**

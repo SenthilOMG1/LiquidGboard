@@ -16,7 +16,8 @@ final class GboardEvents {
     private GboardEvents() {}
 
     /** Gboard's own key codes (its layout files name them; the same in 18.4, 18.6 and 18.8). */
-    private static final int OPEN_EXTENSION = -10058, VOICE = -10042, NEXT_LANGUAGE = -10011, KEYBOARD_PICKER = -10022;
+    private static final int OPEN_EXTENSION = -10058, VOICE = -10042, RAMBLER = -10217, RAMBLER_DOWN = -10224, RAMBLER_UP = -10225,
+            NEXT_LANGUAGE = -10011, KEYBOARD_PICKER = -10022;
     private static final String EMOJI = "com.google.android.apps.inputmethod.libs.expression.extension.IEmojiOrGifExtension";
 
     private static Method dispatch, make;
@@ -24,9 +25,15 @@ final class GboardEvents {
 
     static boolean emoji(Context c) { return send(c, OPEN_EXTENSION, EMOJI); }
 
-    static boolean voice(Context c) {
-        Mic.expect();
-        return send(c, VOICE, "");
+    /** Standard voice typing. The buttons go through {@link VoiceStart}, which picks between the two. */
+    static boolean voice(Context c) { return send(c, VOICE, ""); }
+
+    /**
+     * What a tap on Gboard's own Rambler key sends: finger down, finger up, click. Its newer mode (the one our flags
+     * switch on) only listens to the first two and ignores the click, the older one only to the click.
+     */
+    static boolean rambler(Context c) {
+        return send(c, RAMBLER_DOWN, null) && send(c, RAMBLER_UP, null) && send(c, RAMBLER, null);
     }
 
     /** What Gboard's globe key does when it is pressed, and when it is held. */
