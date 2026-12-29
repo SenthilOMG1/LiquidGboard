@@ -1,5 +1,6 @@
 package com.liquidglass.kb;
 
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.FrameMetrics;
@@ -12,7 +13,7 @@ import java.util.ArrayList;
  * What moves by itself (the app behind the glass, the voice light) is drawn anew for every picture the screen shows, 120 times a
  * second at 120 Hz, for as long as the phone keeps up with it. When the keyboard's frames come late it moves with every second
  * one, then with every third and fourth, and faster again once there is room: typing goes first. The glass looks the same at
- * any pace. UI thread. Android 12+.
+ * any pace. UI thread. Before Android 12 it always moves with every picture.
  */
 final class Pace {
     private static final int FRAMES = 30;                    // between two decisions
@@ -30,6 +31,7 @@ final class Pace {
         if (moving.contains(this)) return;
         moving.add(this);
         waited = SLOWEST;                                    // the first one at once
+        if (Build.VERSION.SDK_INT < 31) return;              // no deadline in its frame times: every frame would count as late
         Window w = GlassWindow.imeWindow != null ? GlassWindow.imeWindow.get() : null;
         if (w == null || watched != null && watched.get() == w) return;
         unwatch();
