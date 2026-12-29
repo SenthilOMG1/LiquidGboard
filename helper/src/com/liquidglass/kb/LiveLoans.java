@@ -39,6 +39,16 @@ final class LiveLoans {
         b.close();
     }
 
+    /** Setting the graphics up takes a fifth of a second the first time: better before the first keyboard opens than while it does. */
+    synchronized void warm() {
+        Bitmap b = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).copy(Bitmap.Config.HARDWARE, false);
+        HardwareBuffer raw = b.getHardwareBuffer();
+        Image i = soften(raw, false, 2.5f);
+        if (i != null) i.close();
+        raw.close();
+        b.recycle();
+    }
+
     private Image soften(HardwareBuffer raw, boolean wide, float sigma) {
         if (broken || lent.size() >= MOST - 1) return null;
         Bitmap in = Bitmap.wrapHardwareBuffer(raw, ColorSpace.get(wide ? ColorSpace.Named.DISPLAY_P3 : ColorSpace.Named.SRGB));

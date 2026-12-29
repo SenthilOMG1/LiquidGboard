@@ -73,6 +73,14 @@ final class FrostWindow implements ViewTreeObserver.OnPreDrawListener, View.OnAt
 
     static boolean covered() { return covered; }
 
+    private static int switched;                 // for the log
+
+    static int switched() {
+        int n = switched;
+        switched = 0;
+        return n;
+    }
+
     static void strip(int end) { stripEnd = end; }
 
     /** There is a picture over all of this window, down to its last row. */
@@ -92,6 +100,7 @@ final class FrostWindow implements ViewTreeObserver.OnPreDrawListener, View.OnAt
         if (!visible()) { close(); return; }
         try {
             dialog = new Dialog(host.getContext(), android.R.style.Theme_Translucent_NoTitleBar);
+            dialog.setCancelable(false);
             Window w = dialog.getWindow();
             w.setType(WindowManager.LayoutParams.TYPE_APPLICATION_MEDIA);
             w.addFlags(WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
@@ -101,6 +110,13 @@ final class FrostWindow implements ViewTreeObserver.OnPreDrawListener, View.OnAt
             // blur sat one status bar too high wherever the keyboard's window starts below the status bar.
             w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
                     | WindowManager.LayoutParams.FLAG_LAYOUT_INSET_DECOR);
+            if (Prefs.b(host.getContext(), Prefs.LIVE)) {     // real refraction wants to know when a finger comes down on the app
+                w.addFlags(WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH);
+                w.getDecorView().setOnTouchListener((v, e) -> {
+                    if (e.getActionMasked() == android.view.MotionEvent.ACTION_OUTSIDE) LiveScene.touched();
+                    return true;
+                });
+            }
             w.setWindowAnimations(0);
             w.setDecorFitsSystemWindows(false);
             GradientDrawable background = new GradientDrawable();
@@ -193,7 +209,7 @@ final class FrostWindow implements ViewTreeObserver.OnPreDrawListener, View.OnAt
     @Override public boolean onPreDraw() {
         if (!visible()) close();
         else if (showing()) {
-            if (hidden() != off) { off = !off; blur(); }
+            if (hidden() != off) { off = !off; switched++; blur(); }
             Window w = dialog.getWindow();
             WindowManager.LayoutParams a = w.getAttributes();
             if (position(a)) { w.setAttributes(a); settle = 3; host.invalidate(); }

@@ -331,24 +331,29 @@ final class GlassCaps {
 
         private StillGlass still;
 
+        private void pane(Canvas c, LensPaint glass, float r, float pressed) {
+            glass.tune(key.getContext(), dp);
+            glass.place(cap.left, cap.top, cap.width(), cap.height(), r, at[0] + cap.left, at[1] + cap.top);
+            glass.key(pressed, accent, merged ? mergeRect : null, mergeRadius, mergeK);
+            if (!merged) { c.drawRect(cap, glass.paint); return; }
+            // the fused drop reaches over the neighbour: draw the union (ancestors are unclipped)
+            reach.set(mergeRect);
+            reach.offset(cap.left, cap.top);
+            reach.union(cap);
+            reach.inset(-mergeK, -mergeK);
+            c.drawRect(reach, glass.paint);
+        }
+
         /** The cap itself: glass from the shader, or its stand-in from gradients. */
         private void glass(Canvas c, float r, float pressed) {
             if (Universal.shaders() && c.isHardwareAccelerated()) {
                 try {
-                    LensPaint glass = LensPaint.key(!panel);
-                    glass.tune(key.getContext(), dp);
                     key.getLocationOnScreen(at);
-                    glass.place(cap.left, cap.top, cap.width(), cap.height(), r, at[0] + cap.left, at[1] + cap.top);
-                    glass.key(pressed, accent, merged ? mergeRect : null, mergeRadius, mergeK);
-                    if (merged) {
-                        // the fused drop reaches over the neighbour: draw the union (ancestors are unclipped)
-                        reach.set(mergeRect);
-                        reach.offset(cap.left, cap.top);
-                        reach.union(cap);
-                        reach.inset(-mergeK, -mergeK);
-                        c.drawRect(reach, glass.paint);
-                    } else {
-                        c.drawRect(cap, glass.paint);
+                    float live = panel ? 0f : LiveScene.strength();          // a popup lies over keys, which are not in the picture
+                    if (live < 1f) pane(c, LensPaint.key(false), r, pressed);
+                    if (live > 0f) {
+                        LensPaint.key(true).strength(live);
+                        pane(c, LensPaint.key(true), r, pressed);
                     }
                     Universal.failures = 0;                                  // "in a row": a good frame clears it
                     return;

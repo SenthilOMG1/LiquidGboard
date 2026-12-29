@@ -529,7 +529,6 @@ final class GlassBody {
             float smoke = GlassTune.smoke(context, blurred, panelK), milk = GlassTune.milk(context);
             if (Universal.shaders() && c.isHardwareAccelerated()) {
                 try {
-                    LensPaint glass = LensPaint.slab();
                     LiveScene.join(this);
                     host.getLocationOnScreen(stripAt);
                     float x = slab.left, y = slab.top, w = slab.width(), h = slab.height();
@@ -541,16 +540,13 @@ final class GlassBody {
                         h = s.height();
                     }
                     if (flat || docked) h += 200 * dp;       // it runs off the screen: no edge down there, so no lens
-                    if (flat) FrostWindow.strip(glass.live ? stripAt[1] + Math.round(slab.bottom) : 0);
-                    glass.tune(context, dp);
-                    glass.smoke(glass.live ? GlassTune.denser(context, GlassTune.tone(context), panelK) : smoke, milk);
-                    glass.place(x, y, w, h, 26 * dp, stripAt[0] + x, stripAt[1] + y);
-                    if (!LiveScene.still() || panelAnim != null && panelAnim.isRunning()) { c.drawPath(clip, glass.paint); return; }
+                    if (flat) FrostWindow.strip(LiveScene.strength() > 0f ? stripAt[1] + Math.round(slab.bottom) : 0);
+                    if (!LiveScene.still() || panelAnim != null && panelAnim.isRunning()) { panes(c, smoke, milk, x, y, w, h); return; }
                     if (still == null) still = new StillGlass();
                     if (still.stale(Glass.generation, smoke, x, y, w, h, stripAt[0] - s.left, stripAt[1] - s.top, s.width(), s.height(),
                             slab.left, slab.top, slab.right, slab.bottom, panelK, LiveScene.serial())) {
                         boolean made = false;
-                        try { still.begin(slab).drawPath(clip, glass.paint); made = true; }
+                        try { panes(still.begin(slab), smoke, milk, x, y, w, h); made = true; }
                         finally { still.end(); if (!made) still.drop(); }
                     }
                     still.draw(c);
@@ -562,6 +558,20 @@ final class GlassBody {
             }
             plain.setColor(GlassTune.film(smoke, milk));
             c.drawPath(clip, plain);
+        }
+
+        /** The plain sheet or the one that bends the app, both while one turns into the other. */
+        private void panes(Canvas c, float smoke, float milk, float x, float y, float w, float h) {
+            Context context = host.getContext();
+            float live = LiveScene.strength();
+            for (int i = live < 1f ? 0 : 1; i <= (live > 0f ? 1 : 0); i++) {
+                LensPaint glass = LensPaint.slab(i == 1);
+                glass.tune(context, dp);
+                glass.smoke(i == 1 ? GlassTune.denser(context, GlassTune.tone(context), panelK) : smoke, milk);
+                glass.place(x, y, w, h, 26 * dp, stripAt[0] + x, stripAt[1] + y);
+                glass.strength(i == 1 ? live : 1f);
+                c.drawPath(clip, glass.paint);
+            }
         }
 
         private StillGlass still;

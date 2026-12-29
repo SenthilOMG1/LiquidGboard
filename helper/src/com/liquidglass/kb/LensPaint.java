@@ -26,15 +26,15 @@ final class LensPaint {
 
     private static LensPaint slab, key, liveSlab, liveKey;
 
-    /** For the keyboard's slab; {@link #live} when there is a picture of the app to bend. */
-    static LensPaint slab() {
-        if (LiveScene.on()) return liveSlab != null ? liveSlab : (liveSlab = new LensPaint(LiveShader.SLAB, true, true));
+    /** For the keyboard's slab. {@code live}: with the app bent in it, there must be a picture. */
+    static LensPaint slab(boolean live) {
+        if (live) return liveSlab != null ? liveSlab : (liveSlab = new LensPaint(LiveShader.SLAB, true, true));
         return slab != null ? slab : (slab = new LensPaint(LensShader.SLAB, true, false));
     }
 
-    /** For what lies on it. {@code bends} false: it lies over keys (a popup), which are not in the picture. */
-    static LensPaint key(boolean bends) {
-        if (bends && LiveScene.on()) return liveKey != null ? liveKey : (liveKey = new LensPaint(LiveShader.KEY, false, true));
+    /** For what lies on it. */
+    static LensPaint key(boolean live) {
+        if (live) return liveKey != null ? liveKey : (liveKey = new LensPaint(LiveShader.KEY, false, true));
         return key != null ? key : (key = new LensPaint(LensShader.KEY, false, false));
     }
 
@@ -74,6 +74,12 @@ final class LensPaint {
         smoke(GlassTune.tone(c), GlassTune.milk(c));
         put(CAP, Prefs.b(c, Prefs.READABLE) ? 0.50f : 1f);
         if (this != liveSlab) put(DISPERSION, Prefs.i(c, Prefs.DISPERSION) / 100f);
+    }
+
+    /** Below 1 while plain glass turns into a picture or back: the plain glass shows through it. */
+    void strength(float s) {
+        int a = Math.round(255 * s);
+        if (paint.getAlpha() != a) paint.setAlpha(a);
     }
 
     void smoke(float smoke, float milk) {

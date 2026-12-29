@@ -37,7 +37,17 @@ public final class LiveServer extends Binder {
     /** Shizuku makes it this way. */
     public LiveServer(Context app) { this(app.getApplicationInfo().uid); }
 
-    LiveServer(int owner) { this.owner = owner; }
+    LiveServer(int owner) {
+        this.owner = owner;
+        new Thread(() -> {
+            try {
+                camera();
+                loans.warm();
+            } catch (Exception | LinkageError e) {
+                android.util.Log.w("LiquidGboard", "not warmed up", e);
+            }
+        }, "warm").start();
+    }
 
     @Override protected boolean onTransact(int code, Parcel in, Parcel out, int flags) throws android.os.RemoteException {
         if (code == END) {                                   // Shizuku stops us this way
