@@ -98,6 +98,7 @@ final class Focus {
             shade = s;
             on = true;
             if (nav != null) NavDim.on(nav, SHADE, FADE_IN);   // only once the shade is really up
+            dropBeforeNextFrame(rv);
             s.postDelayed(WATCH, 60);
         } catch (Throwable t) {
             NavDim.off(0);
@@ -148,6 +149,21 @@ final class Focus {
             L.d("popup sheet dropped " + v.getWidth() + "x" + v.getHeight());
             v.setBackground(null);
         }
+    }
+
+    /**
+     * Gboard puts its sheet up together with the popup, but the sheet has no size until the window is laid out for the
+     * next frame: looked for right before that frame is drawn. WATCH alone found it 60 ms later, and until then the keys
+     * were dimmed twice: a dark flash at the first long press after every new keyboard view.
+     */
+    private static void dropBeforeNextFrame(final View window) {
+        window.getViewTreeObserver().addOnPreDrawListener(new android.view.ViewTreeObserver.OnPreDrawListener() {
+            @Override public boolean onPreDraw() {
+                window.getViewTreeObserver().removeOnPreDrawListener(this);
+                try { if (shade != null) dropGboardSheet(window, shade.getWidth(), shade.getHeight() / 2, 0); } catch (Throwable t) { L.e("popup sheet", t); }
+                return true;
+            }
+        });
     }
 
     static void cancel(View root) {
