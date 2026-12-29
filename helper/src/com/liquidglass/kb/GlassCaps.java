@@ -311,14 +311,35 @@ final class GlassCaps {
                 popupFrost.setColor(GlassTune.milky(popupFrost.getColor(), GlassTune.milk(key.getContext())));
                 c.drawRoundRect(cap, r, r, popupFrost);
             }
+            float pressed = Math.min(1f, Math.max(press, Goo.pressOf(key)));
+            if (!panel) LiveScene.join(this);
+            if (!panel && !merged && pressed == 0f && c.isHardwareAccelerated() && !(Universal.shaders() && LiveScene.on())) {
+                Rect s = TiltRim.slabOnScreen();
+                key.getLocationOnScreen(at);
+                if (still == null) still = new StillGlass();
+                // the light is laid out over the slab: a floating keyboard that is dragged keeps its glass
+                if (still.stale(generation, accent >>> 16, accent & 0xffff, r, cap.left, cap.top, cap.right, cap.bottom,
+                        at[0] - s.left, at[1] - s.top, s.width(), s.height(), Universal.shaders() ? 1 : 0)) {
+                    boolean made = false;
+                    try { glass(still.begin(cap), r, 0f); made = true; }
+                    finally { still.end(); if (!made) still.drop(); }
+                }
+                still.draw(c);
+            } else glass(c, r, pressed);
+            if (!panel && !merged) finger.draw(c, key, cap, r, dark, dp);   // Honor's fingertip light, drawn
+        }
+
+        private StillGlass still;
+
+        /** The cap itself: glass from the shader, or its stand-in from gradients. */
+        private void glass(Canvas c, float r, float pressed) {
             if (Universal.shaders() && c.isHardwareAccelerated()) {
                 try {
                     LensPaint glass = LensPaint.key(!panel);
-                    if (!panel) LiveScene.join(this);
                     glass.tune(key.getContext(), dp);
                     key.getLocationOnScreen(at);
                     glass.place(cap.left, cap.top, cap.width(), cap.height(), r, at[0] + cap.left, at[1] + cap.top);
-                    glass.key(Math.min(1f, Math.max(press, Goo.pressOf(key))), accent, merged ? mergeRect : null, mergeRadius, mergeK);
+                    glass.key(pressed, accent, merged ? mergeRect : null, mergeRadius, mergeK);
                     if (merged) {
                         // the fused drop reaches over the neighbour: draw the union (ancestors are unclipped)
                         reach.set(mergeRect);
@@ -328,7 +349,6 @@ final class GlassCaps {
                         c.drawRect(reach, glass.paint);
                     } else {
                         c.drawRect(cap, glass.paint);
-                        if (!panel) finger.draw(c, key, cap, r, dark, dp);   // Honor's fingertip light, drawn
                     }
                     Universal.failures = 0;                                  // "in a row": a good frame clears it
                     return;
@@ -344,12 +364,11 @@ final class GlassCaps {
             }
             updatePaints();
             c.drawRoundRect(cap, r, r, fill);
-            if (press > 0.01f) {
-                glow.setColor(white(23, press));
+            if (pressed > 0.01f) {
+                glow.setColor(white(23, pressed));
                 c.drawRoundRect(cap, r, r, glow);
             }
             c.drawRoundRect(outerEdge, r, r, rim);
-            if (!panel && !merged) finger.draw(c, key, cap, r, dark, dp);
         }
 
         @Override public boolean isStateful() { return true; }

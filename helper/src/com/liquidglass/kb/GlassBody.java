@@ -539,7 +539,15 @@ final class GlassBody {
                     glass.tune(context, dp);
                     glass.smoke(glass.live ? GlassTune.denser(context, GlassTune.tone(context), panelK) : smoke, milk);
                     glass.place(x, y, w, h, 26 * dp, stripAt[0] + x, stripAt[1] + y);
-                    c.drawPath(clip, glass.paint);
+                    if (glass.live || panelAnim != null && panelAnim.isRunning()) { c.drawPath(clip, glass.paint); return; }
+                    if (still == null) still = new StillGlass();
+                    if (still.stale(Glass.generation, smoke, x, y, w, h, stripAt[0] - s.left, stripAt[1] - s.top, s.width(), s.height(),
+                            slab.left, slab.top, slab.right, slab.bottom)) {
+                        boolean made = false;
+                        try { still.begin(slab).drawPath(clip, glass.paint); made = true; }
+                        finally { still.end(); if (!made) still.drop(); }
+                    }
+                    still.draw(c);
                     return;
                 } catch (RuntimeException e) {
                     Universal.broken = true;
@@ -550,6 +558,7 @@ final class GlassBody {
             c.drawPath(clip, plain);
         }
 
+        private StillGlass still;
         private final int[] stripAt = new int[2];
 
         /** The keyboard's slab reaches down behind this whole strip. */
