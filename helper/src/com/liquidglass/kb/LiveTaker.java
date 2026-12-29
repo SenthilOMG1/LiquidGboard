@@ -62,7 +62,7 @@ final class LiveTaker {
 
     private final Handler handler;
     private LiveBlur blur;                                   // when the helper leaves the softening to us
-    private final LiveBlur own = new LiveBlur(6);            // for our own page
+    private final LiveBlur own = new LiveBlur(16);           // for our own page; 5 are in use at most, the rest is room for what Android draws unasked
     private boolean busy;                                    // UI thread
 
     LiveTaker(String name) {

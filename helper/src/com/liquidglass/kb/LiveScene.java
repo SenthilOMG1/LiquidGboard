@@ -129,7 +129,7 @@ final class LiveScene {
         Place p = place;
         long now = SystemClock.uptimeMillis();
         ui.removeCallbacks(GONE);
-        if (!running) { running = true; openedAt = now; first = -1; saving = n.power.isPowerSaveMode(); }
+        if (!running) { running = true; openedAt = now; first = -1; pageFrom = OwnPage.frames(); saving = n.power.isPowerSaveMode(); }
         place = n;
         move();
         if (n.fits(p)) {                                                   // just moved
@@ -203,8 +203,10 @@ final class LiveScene {
                 + (movingMs > 0 ? movingPictures * 1000L / movingMs + " a second while it moved (" + movingMs + " ms)" : "nothing moved")
                 + "; first after " + first + " ms, one takes " + busy / pictures + ", slowest " + slowest
                 + (Pace.every() > 1 ? "; every " + Pace.every() + ". frame" : "")
+                + (OwnPage.frames() != pageFrom ? "; our own page drew " + (OwnPage.frames() - pageFrom) + " frames" : "")
                 + "; held " + holds + "x, plain again " + losses + "x, " + touches + " touches, blur switched " + FrostWindow.switched() + "x");
         pictures = byHelper = movingPictures = slowest = holds = losses = touches = 0;
+        pageFrom = OwnPage.frames();
         busy = movingMs = 0;
     }
 
@@ -217,7 +219,7 @@ final class LiveScene {
     private static long openedAt, arrivedAt, againAt;
     private static long movingSince;
     private static int pictures, byHelper, movingPictures, slowest;   // of this opening, for the log
-    private static int first, holds, losses, touches;
+    private static int first, holds, losses, touches, pageFrom;
     private static long busy, movingMs;
     private static float usual;                              // ms for one picture
     private static boolean solid;                            // the app fills all that lies under the glass

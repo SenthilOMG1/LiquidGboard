@@ -22,6 +22,7 @@ final class LiveBlur {
     private final int most;
     private int width, height;
     private float sigma = -1f;
+    private boolean stopped;                                      // the drawing thread leaves it alone
 
     /** {@code most}: how many of its pictures there can be at the same time, the one in the making counted. */
     LiveBlur(int most) { this.most = most; }
@@ -30,8 +31,8 @@ final class LiveBlur {
 
     /** Of a picture. Close the softened one once nothing draws with it any more. */
     Image run(Bitmap in, float sigma) throws java.io.IOException {
-        begin(in.getWidth(), in.getHeight(), sigma, c -> c.drawBitmap(in, 0f, 0f, null), true);
-        Image image = reader.acquireNextImage();
+        if (!begin(in.getWidth(), in.getHeight(), sigma, c -> c.drawBitmap(in, 0f, 0f, null), true)) return null;
+        Image image = reader.acquireLatestImage();
         if (image != null) image.getFence().awaitForever();
         return image;
     }
@@ -51,6 +52,7 @@ final class LiveBlur {
             renderer.setSurface(reader.getSurface());
             renderer.setOpaque(false);
             renderer.setContentRoot(node);
+            stopped = false;
             node.setPosition(0, 0, w, h);
             this.sigma = -1f;
         }
@@ -63,28 +65,46 @@ final class LiveBlur {
         c.drawColor(Color.TRANSPARENT, android.graphics.PorterDuff.Mode.CLEAR);
         what.draw(c);
         node.endRecording();
+        if (stopped) renderer.start();
+        stopped = false;
         // its own time: Android leaves out a second drawing with the same one
         int done = renderer.createRenderRequest().setVsyncTime(System.nanoTime()).setWaitForPresent(wait).syncAndDraw();
-        return (done & (HardwareRenderer.SYNC_FRAME_DROPPED | HardwareRenderer.SYNC_LOST_SURFACE_REWARD_IF_FOUND | HardwareRenderer.SYNC_CONTEXT_IS_STOPPED)) == 0;
+        if ((done & (HardwareRenderer.SYNC_FRAME_DROPPED | HardwareRenderer.SYNC_LOST_SURFACE_REWARD_IF_FOUND | HardwareRenderer.SYNC_CONTEXT_IS_STOPPED)) == 0) return true;
+        stop();                                                   // else Android makes up for it later, unasked
+        return false;
     }
 
-    /** The picture that was begun; null when it has not come within {@code ms}. Every one has to be fetched. Not on the UI thread. */
-    Image finish(int ms) throws java.io.IOException {
-        for (long until = SystemClock.uptimeMillis() + ms; ; SystemClock.sleep(1)) {
-            Image image;
-            synchronized (this) {
-                if (reader == null) return null;
-                image = reader.acquireNextImage();
-            }
-            if (image != null) {
-                image.getFence().awaitForever();
-                return image;
-            }
+    /**
+     * The picture that was begun; null when it has not come within {@code ms}. Every one has to be fetched, and not on the UI thread.
+     *
+     * Android goes on drawing by itself, frame after frame, while something in the content is moved by the drawing thread: the ripple
+     * of a row that was tapped. Nobody fetches those. Once all buffers are full the drawing thread waits for one, and with it every
+     * window of the app: the keyboard stood still until Android offered to close it. So nothing is drawn between two pictures.
+     */
+    synchronized Image finish(int ms) throws java.io.IOException {
+        if (renderer == null) return null;
+        Image image = newest(null);                               // before anything that waits for the drawing thread: it may be waiting for this
+        stop();                                                   // it has drawn all it was asked for when this returns
+        for (long until = SystemClock.uptimeMillis() + ms; (image = newest(image)) == null; SystemClock.sleep(1)) {
             if (SystemClock.uptimeMillis() > until) {
                 close();                                          // it may still come, and must not be taken for the next one
                 return null;
             }
         }
+        image.getFence().awaitForever();
+        return image;
+    }
+
+    private Image newest(Image other) {
+        Image image = reader.acquireLatestImage();
+        if (image == null) return other;
+        if (other != null) other.close();
+        return image;
+    }
+
+    private void stop() {
+        renderer.stop();
+        stopped = true;
     }
 
     static Bitmap bitmap(Image image) {
