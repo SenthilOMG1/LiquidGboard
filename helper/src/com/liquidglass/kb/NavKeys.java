@@ -60,7 +60,7 @@ final class NavKeys {
         if (!pure && frame != null && known != null && known.get() == frame) return;    // nothing to dress, and the bar is already noted
         boolean portrait = c.getResources().getConfiguration().orientation != Configuration.ORIENTATION_LANDSCAPE;
         if (frame == null || frame.getVisibility() != View.VISIBLE || frame.getHeight() == 0) {
-            if (portrait && decor.isShown() && decor.getHeight() > 0) missing(c);
+            if (portrait && decor.isShown() && decor.getHeight() > 0) missing(decor);
             return;
         }
         missingSince = 0;
@@ -77,10 +77,12 @@ final class NavKeys {
     }
 
     /** Android adds the bar a moment after the window: only a lasting absence counts. */
-    private static void missing(Context c) {
+    private static void missing(View decor) {
         long now = SystemClock.uptimeMillis();
-        if (missingSince == 0) missingSince = now;
-        else if (now - missingSince > 1500) remember(c, "no");
+        if (missingSince == 0) {
+            missingSince = now;
+            decor.postDelayed(decor::invalidate, 1600);      // a still keyboard draws no frame that would look again
+        } else if (now - missingSince > 1500) remember(decor.getContext(), "no");
     }
 
     private static void remember(Context c, String seen) {

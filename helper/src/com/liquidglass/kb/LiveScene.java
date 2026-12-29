@@ -60,6 +60,7 @@ final class LiveScene {
     static final class Place {
         final Rect crop = new Rect();                        // on the screen
         int display, app;                                    // app: its uid. Only its own windows, never the keyboard's
+        android.os.PowerManager power;
         float scale, sigma;                                  // sigma in the picture's px
     }
 
@@ -104,6 +105,7 @@ final class LiveScene {
         if (p != null && p.crop.equals(crop) && p.app == app.getUid() && p.display == d.getDisplayId() && p.sigma == sigma * scale) return;
         Place n = new Place();
         n.crop.set(crop);
+        n.power = c.getSystemService(android.os.PowerManager.class);
         n.app = app.getUid();
         n.display = d.getDisplayId();
         n.scale = scale;
@@ -183,6 +185,13 @@ final class LiveScene {
         @Override public void run() {
             Place p = place;
             if (p == null) return;
+            if (!p.power.isInteractive()) { again(1000); return; }           // screen off with the keyboard still open
+            if (p.power.isPowerSaveMode()) {                                 // plain glass while the phone saves power
+                ui.post(() -> { if (place == p) hide(); });
+                taken = null;
+                again(2000);
+                return;
+            }
             long now = SystemClock.uptimeMillis();
             boolean fresh = p != taken || now - takenAt > ANYWAY_MS;
             if (!fresh && (now - movedAt > MOVE_MS || now - lookedAt > LOOK_MS / 2)) {
