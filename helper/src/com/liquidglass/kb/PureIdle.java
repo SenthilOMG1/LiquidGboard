@@ -159,6 +159,17 @@ final class PureIdle extends View {
         }
     }
 
+    /** The gesture going on, or the last one, began on one of the words. */
+    static boolean touched() { return ours; }
+
+    /** Lets go of the pressed word without typing it. */
+    static void release() {
+        PureIdle v = ref != null ? ref.get() : null;
+        if (v == null || v.down < 0) return;
+        v.down = -1;
+        v.invalidate();
+    }
+
     /** True: this gesture began on one of the marks. */
     static boolean onTouch(View root, MotionEvent e) {
         PureIdle v = ref != null ? ref.get() : null;

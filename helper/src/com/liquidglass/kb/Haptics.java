@@ -96,8 +96,8 @@ public final class Haptics {
         if (ev.getActionMasked() == android.view.MotionEvent.ACTION_DOWN && (touchRoot == null || touchRoot.get() != root))
             touchRoot = new java.lang.ref.WeakReference<>(root);
         try {
-            if (PureHeader.onTouch(root, ev)) {              // Pure mode: a hidden toolbar button, or the hold on ?123
-                if (PureHeader.blocking()) dismissOnly(root, ev);
+            if (PureHeader.onTouch(root, ev)) {              // Pure mode: a hidden toolbar button, a first word, or the hold on ?123
+                if (PureHeader.onBar()) dismissOnly(root, ev);
                 return true;
             }
         } catch (Throwable t) { L.e("pure header touch", t); }
@@ -297,6 +297,7 @@ public final class Haptics {
         if ((dy < 12 * dp && held > 300) || held > SWIPE_MAX_MS) { swipeArmed = false; return; }   // a slow drift never closes
         if (dy > 48 * dp && dx < dy * 0.6f) {
             swipeArmed = false;
+            PureIdle.release();                      // the word it began on must not be typed when the finger lifts
             android.inputmethodservice.InputMethodService ims = GlassWindow.ims(root.getContext());
             if (ims != null) {
                 fx(root.getContext(), "camera.click_up", true);

@@ -172,8 +172,8 @@ final class PureHeader {
         return blocking || taken;
     }
 
-    /** This gesture began on a hidden button: only the swipe that hides the keyboard still counts. */
-    static boolean blocking() { return blocking; }
+    /** This gesture began on a hidden button or one of our words: the swipe that hides the keyboard still counts. */
+    static boolean onBar() { return blocking || PureIdle.touched(); }
 
     private static void arm(View root, MotionEvent e) {
         View key = Haptics.keyAt(root, e.getX(), e.getY());
