@@ -42,6 +42,7 @@ final class GlassPage {
                 r.toggle(b, Prefs.LIVE, "Bend the app behind the keys", "Needs Shizuku. While the keyboard is open it looks at the app under it. The picture never leaves the phone and is never saved");
                 TextView state = r.live(b, LiveLink.state(r.act));
                 LiveLink.listen(() -> state.setText(LiveLink.state(r.act)));
+                state.setOnClickListener(v -> { if (Prefs.b(r.act, Prefs.LIVE)) LiveLink.turn(r.act, true); });     // Shizuku's question once more
             }
             LinearLayout l = r.section(-1, "Letters", null);
             r.toggle(l, Prefs.READABLE, "Keep letters readable", "Keys never get clearer than white letters can take");

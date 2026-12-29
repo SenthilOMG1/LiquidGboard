@@ -82,7 +82,7 @@ final class LiveLink {
         Shizuku z = shizuku;
         if (z == null || !z.alive()) return "Shizuku isn't running. Install and start it, then come back";
         if (!Prefs.b(c, Prefs.LIVE)) return "Shizuku is running";
-        return alive() ? "Working" : "Waiting for Shizuku. Allow LiquidGboard there";
+        return alive() ? "Working" : "Shizuku hasn't allowed it yet. Tap here to be asked again";
     }
 
     static void listen(Runnable r) { changed = r; }
