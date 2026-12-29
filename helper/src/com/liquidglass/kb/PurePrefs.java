@@ -10,14 +10,14 @@ import java.util.HashSet;
  *
  * Hooked into Gboard's own settings reader (every on/off setting is read through one method). While
  * Pure mode is on, the settings below read as off. Nothing is written: Gboard's saved settings stay
- * exactly as the user left them and count again the moment Pure mode is switched off.
+ * exactly as the user left them and count again the moment Pure mode is switched off. Holding a key for its
+ * digit or symbol keeps working: only the small labels go ({@link PureHints}).
  */
 public final class PurePrefs {
     private PurePrefs() {}
 
     private static final HashSet<String> OFF = new HashSet<>(Arrays.asList(
-            "enable_number_row", "enable_number_row_in_password", "enable_secondary_digits", "enable_secondary_symbols",
-            "show_comma_key", "show_period_key", "show_emoji_switch_key", "show_language_switch_key"));
+            "enable_number_row", "enable_number_row_in_password", "show_comma_key", "show_period_key", "show_emoji_switch_key", "show_language_switch_key"));
 
     /** Hook: true = Gboard sees this setting as off. Runs for every setting read: fast, never throws. */
     public static boolean off(String key) {

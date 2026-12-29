@@ -352,7 +352,7 @@ final class GlassStyle {
             ArrayList<View> all = new ArrayList<>();
             collectAll((ViewGroup) k, all);
             for (View v : all)
-                if (v instanceof TextView && v.getVisibility() == View.VISIBLE && ((TextView) v).getText() != null
+                if (v instanceof TextView && v.getVisibility() == View.VISIBLE && !PureHints.hidden(v) && ((TextView) v).getText() != null
                         && ((TextView) v).getText().length() > 0) texts++;
             if (texts >= 2) return true;
             if (++seen > 30) break;
@@ -400,6 +400,7 @@ final class GlassStyle {
         if (!(k instanceof ViewGroup) || cap == null) return;
         boolean pending = false;
         try {
+            PureHints.hide(k, PurePrefs.on(k.getContext()));
             TextView main = mainText(k);
             ArrayList<View> all = new ArrayList<>();
             collectAll((ViewGroup) k, all);
@@ -409,7 +410,7 @@ final class GlassStyle {
             float gap = 1f * dp;                         // clear space around the letter
             RectF letter = null;
             for (View v : all) {
-                if (!(v instanceof TextView) || v == main || v.getVisibility() != View.VISIBLE || v.getWidth() == 0) continue;
+                if (!(v instanceof TextView) || v == main || v.getVisibility() != View.VISIBLE || v.getWidth() == 0 || PureHints.hidden(v)) continue;
                 TextView t = (TextView) v;
                 if (t.getText() == null || t.getText().length() == 0) continue;
                 if (t.getLayout() == null) { pending = true; continue; }        // not laid out yet: the guard retries

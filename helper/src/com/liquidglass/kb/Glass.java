@@ -898,6 +898,7 @@ public final class Glass {
 
         boolean keyGlass = Prefs.b(c, Prefs.KEY_GLASS);
         if (root.getTag(TAG_POPUP_ROOT) == null) {
+            PureHints.hide(keys);
             measureKeys(keys);
             measureRows(root, keys);
             hintsCheck(keys);

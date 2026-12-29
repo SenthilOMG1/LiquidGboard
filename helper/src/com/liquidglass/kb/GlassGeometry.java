@@ -303,7 +303,7 @@ final class GlassGeometry {
         collectAll((ViewGroup) k, all);
         Rect vr = new Rect();
         for (View v : all) {
-            if (!(v instanceof TextView) || v == main || v.getVisibility() != View.VISIBLE || v.getWidth() == 0) continue;
+            if (!(v instanceof TextView) || v == main || v.getVisibility() != View.VISIBLE || v.getWidth() == 0 || PureHints.hidden(v)) continue;
             TextView t = (TextView) v;
             if (t.getText() == null || t.getText().length() == 0 || t.getLayout() == null) continue;
             android.text.Layout lay = t.getLayout();
