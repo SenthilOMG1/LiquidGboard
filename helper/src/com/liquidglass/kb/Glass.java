@@ -177,7 +177,7 @@ public final class Glass {
                         long t0 = System.nanoTime();
                         try { guard(root, restyle); } catch (Throwable t) { L.e("frame guard", t); }
                         FrameCost.add(System.nanoTime() - t0);
-                        return !PureMic.skipFrame();
+                        return !PureFrame.skip();
                     }
                 };
                 ViewTreeObserver.OnGlobalLayoutListener layout = new ViewTreeObserver.OnGlobalLayoutListener() {

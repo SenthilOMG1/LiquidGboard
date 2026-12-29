@@ -21,7 +21,7 @@ import android.widget.ImageView;
  * what they did before. Android's own views stay: only their picture and touch handling change.
  *
  * Phones with navigation buttons, and landscape, have no such bar: there the emoji key stays on the keyboard
- * and {@link PureMic} puts a voice key beside it.
+ * and {@link PureKeys} puts a voice key beside it.
  */
 final class NavKeys {
     private NavKeys() {}

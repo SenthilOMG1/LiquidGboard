@@ -53,13 +53,13 @@ final class PureHeader {
         typing = false;
         letters = null;
         mics.clear();
-        boolean micKey = PureMic.sync(root);
+        boolean micKey = PureKeys.sync(root);
         if (pure) {
             collect(root);
             // Gboard's voice button goes when there is another one: under the keyboard, in the row, or (on a
             // symbols page) one tap back on the letters, where the strip coming up for it would be a jump
             if (micKey || NavKeys.carriesEmoji(root.getContext()) || PureFloat.showing()
-                    || (letters != null && PureMic.wanted(root.getContext()))) parts.addAll(mics);
+                    || (letters != null && PureKeys.voice(root.getContext()))) parts.addAll(mics);
         }
         // told by what the page lacks, not by the menu's class: that differs between Gboard versions.
         // A page being swapped has no keys for a frame or two either, so it has to last
@@ -161,7 +161,7 @@ final class PureHeader {
             PureStrip.touched();
             returnUntil = 0;                                     // the user is typing: whatever page they are on is theirs
         }
-        if (PureMic.onTouch(root, e) || PureIdle.onTouch(root, e)) return true;
+        if (PureKeys.onTouch(root, e) || PureIdle.onTouch(root, e)) return true;
         if (a == MotionEvent.ACTION_DOWN) {
             blocking = hidden && (PureStrip.folded() ? PureStrip.inGap(root, e.getY()) : overHidden(e.getX(), e.getY(), root));
             if (!blocking && hidden) arm(root, e);
