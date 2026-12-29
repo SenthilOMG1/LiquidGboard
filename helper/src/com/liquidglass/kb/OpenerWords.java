@@ -10,7 +10,7 @@ import java.util.Map;
 final class OpenerWords {
     private OpenerWords() {}
 
-    private static final int LONGEST = 20, KEPT = 40, FULL = 200, SEEN = 2;
+    private static final int LONGEST = 20, KEPT = 40, FULL = 200, SEEN = 2, SHOWN = 3;
 
     /** Where the first word ends; the text's length while it is still being typed. */
     private static int end(String s, int from) {
@@ -78,12 +78,12 @@ final class OpenerWords {
         return sb.toString();
     }
 
-    /** The user's most used first words, at most three; one that was used only once doesn't show up. */
+    /** The user's three most used first words, none before there are three; one that was used only once doesn't count. */
     static String[] top(String saved, String lang, boolean capital) {
         List<Map.Entry<String, Integer>> l = new ArrayList<>(parse(saved).entrySet());
         l.removeIf(e -> e.getValue() < SEEN);
         l.sort((x, y) -> y.getValue() - x.getValue());                  // stable: the more recent of two equals leads
-        String[] r = new String[Math.min(3, l.size())];
+        String[] r = new String[l.size() < SHOWN ? 0 : SHOWN];
         for (int i = 0; i < r.length; i++) r[i] = shown(l.get(i).getKey(), lang, capital);
         return r;
     }
