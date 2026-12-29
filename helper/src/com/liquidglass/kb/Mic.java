@@ -63,7 +63,7 @@ final class Mic {
         return speech;
     }
 
-    private static long stoppedAt;
+    private static long stoppedAt, expectedAt;
     private static boolean foreign;   // a speech session that started without the keyboard: not ours
 
     /**
@@ -75,11 +75,14 @@ final class Mic {
      */
     private static final long START_MS = 3000, RESUME_MS = 2000;
 
+    /** One of our own voice buttons was pressed: they lie outside Gboard's keys, so no touch on a key was noted. */
+    static void expect() { expectedAt = android.os.SystemClock.uptimeMillis(); }
+
     private static void set(boolean speech) {
         long now = android.os.SystemClock.uptimeMillis();
         boolean on = speech;
         if (speech && !listening) {
-            boolean touched = now - Haptics.lastKeyboardTouchAt() < START_MS;
+            boolean touched = now - Math.max(Haptics.lastKeyboardTouchAt(), expectedAt) < START_MS;
             boolean resumed = stoppedAt != 0 && now - stoppedAt < RESUME_MS;
             on = touched || resumed;
             if (!on && !foreign) L.d("speech session not started from the keyboard: ignored");

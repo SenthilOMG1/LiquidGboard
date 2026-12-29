@@ -24,7 +24,10 @@ final class GboardEvents {
 
     static boolean emoji(Context c) { return send(c, OPEN_EXTENSION, EMOJI); }
 
-    static boolean voice(Context c) { return send(c, VOICE, ""); }
+    static boolean voice(Context c) {
+        Mic.expect();
+        return send(c, VOICE, "");
+    }
 
     /** The service can take our events: checked before a button that depends on it is shown. */
     static boolean available(Context c) {
