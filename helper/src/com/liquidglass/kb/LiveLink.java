@@ -155,6 +155,8 @@ final class LiveLink {
         finally { in.recycle(); }
     }
 
+    static volatile int said = -3;                           // the helper's last answer, for the log
+
     private static Parcel ask(int what, LiveScene.Place p, float scale) {
         IBinder s = server;
         if (s == null) return null;
@@ -173,7 +175,9 @@ final class LiveLink {
                 in.writeFloat(p.sigma);
                 in.writeIntArray(takeDone());
             }
-            good = s.transact(what, in, out, 0) && out.dataSize() >= 4 && out.readInt() == LiveServer.OK;
+            int answer = s.transact(what, in, out, 0) && out.dataSize() >= 4 ? out.readInt() : -2;
+            said = answer;
+            good = answer == LiveServer.OK;
         } catch (RemoteException e) {
             if (server == s) server = null;
             L.d("live: the helper is gone");

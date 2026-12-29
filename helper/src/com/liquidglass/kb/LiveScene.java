@@ -129,14 +129,17 @@ final class LiveScene {
         Place p = place;
         long now = SystemClock.uptimeMillis();
         ui.removeCallbacks(GONE);
-        if (!running) { running = true; openedAt = now; first = -1; }
+        if (!running) { running = true; openedAt = now; first = -1; saving = n.power.isPowerSaveMode(); }
         place = n;
         move();
-        if (n.fits(p)) return;                                             // just moved: the next look is soon enough
+        if (n.fits(p)) {                                                   // just moved
+            if (n.own) take(n, false);                                     // else the next look is soon enough
+            return;
+        }
         solid = false;                                                     // that was said of what lay there before
         cover();
         arrivedAt = now;
-        take(n);                                                           // not only with the next frame
+        take(n, false);                                                    // not only with the next frame
         worker().removeCallbacks(REST);
         lookNow();
     }
@@ -180,19 +183,29 @@ final class LiveScene {
     /** The keyboard is closed. */
     static void stop() {
         if (!running) return;
+        rest();
+        tell();
         running = false;
         place = null;
-        rest();
         ui.removeCallbacks(GONE);
         drop();
-        if (pictures > 0) L.d("live: " + pictures + " pictures" + (byHelper == pictures ? "" : " (" + (pictures - byHelper) + " softened here)") + ", "
+        worker().postDelayed(REST, 4000);
+    }
+
+    /** One line in the log when the keyboard closes, and once a minute while it is open: an update or a crash leaves no time for it. */
+    static void tell() {
+        if (!running) return;
+        long now = SystemClock.uptimeMillis();
+        if (moving) { movingMs += now - movingSince; movingSince = now; }
+        if (pictures == 0) L.d("live: no picture" + (saving ? ", the phone saves power" : place == null ? ", nothing it can look at"
+                : place.own ? " of our own page" : LiveLink.said == LiveServer.PROTECTED ? ", the app forbids it" : ", the helper found nothing (" + LiveLink.said + ")"));
+        else L.d("live: " + pictures + " pictures" + (byHelper == pictures ? "" : " (" + (pictures - byHelper) + " softened here)") + ", "
                 + (movingMs > 0 ? movingPictures * 1000L / movingMs + " a second while it moved (" + movingMs + " ms)" : "nothing moved")
                 + "; first after " + first + " ms, one takes " + busy / pictures + ", slowest " + slowest
                 + (Pace.every() > 1 ? "; every " + Pace.every() + ". frame" : "")
                 + "; held " + holds + "x, plain again " + losses + "x, " + touches + " touches, blur switched " + FrostWindow.switched() + "x");
         pictures = byHelper = movingPictures = slowest = holds = losses = touches = 0;
         busy = movingMs = 0;
-        worker().postDelayed(REST, 4000);
     }
 
     // ---- UI thread: the pictures
@@ -230,17 +243,32 @@ final class LiveScene {
             Place p = place;
             if (p == null || !moving) { ticking = false; return; }
             Choreographer.getInstance().postFrameCallback(this);
-            if (pace.due() && SystemClock.uptimeMillis() >= againAt) take(p);
+            if (!p.own && pace.due() && SystemClock.uptimeMillis() >= againAt) take(p, false);
         }
     };
 
-    private static void take(Place p) {
+    /** Our settings page is drawing a frame. Right after it is the moment for a picture: the page has nothing left to draw then. */
+    static void pageDraws() {
+        Place p = place;
+        if (p == null || !p.own) return;
+        if (!moving) {
+            move();
+            worker().post(TOUCHED);
+        }
+        if (pace.due() && SystemClock.uptimeMillis() >= againAt) take(p, true);
+    }
+
+    /** {@code pageDrew}: our own page, in this very frame. */
+    private static void take(Place p, boolean pageDrew) {
+        if (saving || p.own && !pageDrew && shown != null && shown.isLast(p)) return;
         if (takers == null) takers = new LiveTaker[]{new LiveTaker("liquid-live-1"), new LiveTaker("liquid-live-2")};
-        boolean two = !p.own && usual <= QUICK_MS;           // our own page is read through the UI thread: one at a time
+        boolean two = usual <= QUICK_MS;
         LiveTaker t = !takers[0].busy() ? takers[0] : takers[1];
         if (t.busy() || !two && takers[0].busy() != takers[1].busy()) return;   // the phone is slower than its screen: with the next frame then
         int n = ++asked;
-        t.take(p, m -> arrived(m, p, n));
+        LiveTaker.Done to = m -> arrived(m, p, n);
+        if (p.own) t.takeOwn(p, pageDrew, to);
+        else t.take(p, to);
     }
 
     private static void arrived(LiveTaker.Picture m, Place of, int n) {
@@ -251,7 +279,7 @@ final class LiveScene {
             if (now - arrivedAt > HOLD_MS) lost(of);         // LOOK tries again after a while
             return;
         }
-        if (!of.fits(place) || n < latest) { m.close(); return; }   // closed, another app, or overtaken
+        if (saving || !of.fits(place) || n < latest) { m.close(); return; }   // closed, another app, or overtaken
         arrivedAt = now;
         latest = n;
         pictures++;
@@ -282,8 +310,9 @@ final class LiveScene {
         solid = full;
         cover();
         if (moves) { move(); return; }
-        if (!moving) { take(p); return; }                    // ANYWAY_MS
+        if (!moving) { take(p, false); return; }             // ANYWAY_MS
         rest();
+        if (p.own) take(p, false);                           // its last frame, if there was no time for it
         if (shown == null || still) return;
         still = true;                                        // the app has come to rest under this picture: draw the glass once more, to keep
         redraw();
@@ -343,6 +372,7 @@ final class LiveScene {
 
     // ---- worker thread: does anything move?
     private static volatile Place place;                     // null: the keyboard is closed
+    private static volatile boolean saving;                  // the phone saves power: plain glass meanwhile
     private static Handler worker;
     private static Place looked;
     private static long movedAt, toldAt, goodAt, print;
@@ -381,8 +411,8 @@ final class LiveScene {
             Place p = place;
             if (p == null) return;
             if (!p.power.isInteractive()) { again(1000); return; }           // screen off with the keyboard still open
-            boolean saving = p.power.isPowerSaveMode();                      // plain glass while the phone saves power
-            long l = saving ? 0 : p.own ? OwnPage.print(p) : LiveLink.print(p);
+            saving = p.power.isPowerSaveMode();
+            long l = saving ? 0 : p.own ? OwnPage.print() : LiveLink.print(p);
             long now = SystemClock.uptimeMillis();
             if (l == 0) {                                                    // or a protected window, or the helper is gone
                 if (!saving && now - goodAt <= HOLD_MS) { again(RETRY_MS); return; }

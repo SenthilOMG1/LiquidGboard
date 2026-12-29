@@ -25,7 +25,14 @@ final class LiveTaker {
         private final Image image;                           // softened here, else null
         private final int loan;                              // softened by the helper: its number
 
+        private final LiveScene.Place place;
+        private int page;                                    // our own page: which of its frames
+
+        /** Our own page has drawn nothing new since, and it is still about the same part of it. */
+        boolean isLast(LiveScene.Place p) { return place == p && page == OwnPage.frames(); }
+
         private Picture(Bitmap bitmap, Image image, int loan, LiveScene.Place p, long since) {
+            place = p;
             this.bitmap = bitmap;
             this.image = image;
             this.loan = loan;
@@ -55,6 +62,7 @@ final class LiveTaker {
 
     private final Handler handler;
     private LiveBlur blur;                                   // when the helper leaves the softening to us
+    private final LiveBlur own = new LiveBlur(6);            // for our own page
     private boolean busy;                                    // UI thread
 
     LiveTaker(String name) {
@@ -80,18 +88,36 @@ final class LiveTaker {
 
     private Picture take(LiveScene.Place p) throws java.io.IOException {
         long since = SystemClock.uptimeMillis();
-        Bitmap raw;
-        if (p.own) raw = OwnPage.picture(p, p.scale);
-        else {
-            LiveLink.Shot s = LiveLink.picture(p);
-            if (s == null) return null;
-            if (s.loan != 0) return new Picture(s.bitmap, null, s.loan, p, since);
-            raw = s.bitmap;
-        }
-        if (raw == null) return null;
+        LiveLink.Shot s = LiveLink.picture(p);
+        if (s == null) return null;
+        if (s.loan != 0) return new Picture(s.bitmap, null, s.loan, p, since);
         if (blur == null) blur = new LiveBlur(6);
-        Image soft = blur.run(raw, p.sigma);
-        raw.recycle();
+        Image soft = blur.run(s.bitmap, p.sigma);
+        s.bitmap.recycle();
+        return picture(soft, p, since);
+    }
+
+    /** Of our settings page: as soon as the frame that is being made is done. {@code to} hears nothing when it is left out. */
+    void takeOwn(LiveScene.Place p, boolean justDrawn, Done to) {
+        busy = true;
+        ui.postAtFrontOfQueue(() -> {
+            long since = SystemClock.uptimeMillis();
+            int page = OwnPage.frames();
+            if (!OwnPage.draw(p, justDrawn, own)) { busy = false; return; }
+            handler.post(() -> {
+                Picture made = null;
+                try { made = picture(own.finish(200), p, since); } catch (Throwable t) { L.e("live page", t); }
+                Picture m = made;
+                if (m != null) m.page = page;
+                ui.post(() -> {
+                    busy = false;
+                    to.done(m);
+                });
+            });
+        });
+    }
+
+    private static Picture picture(Image soft, LiveScene.Place p, long since) {
         Bitmap b = soft != null ? LiveBlur.bitmap(soft) : null;
         if (b != null) return new Picture(b, soft, 0, p, since);
         if (soft != null) soft.close();
@@ -102,6 +128,7 @@ final class LiveTaker {
         handler.post(() -> {
             if (blur != null) blur.close();
             blur = null;
+            own.close();
         });
     }
 }

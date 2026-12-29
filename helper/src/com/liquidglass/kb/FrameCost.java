@@ -20,7 +20,9 @@ final class FrameCost {
         long now = System.nanoTime();
         if (count[ALL] + count[CHANGED] == 0) since = now;
         put(HonorGlass.available() || GuardPace.all ? ALL : CHANGED, ns);
-        if (now - since >= WINDOW_NS) tell();
+        if (now - since < WINDOW_NS) return;
+        tell();
+        LiveScene.tell();
     }
 
     static void pass(long ns) { put(PASS, ns); }

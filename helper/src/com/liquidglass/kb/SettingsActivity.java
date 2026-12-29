@@ -28,6 +28,7 @@ public class SettingsActivity extends Activity {
     private static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
     private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
 
+    private PageRoot root;
     private KeyboardStatus status;
 
     @Override protected void onCreate(Bundle b) {
@@ -47,8 +48,7 @@ public class SettingsActivity extends Activity {
             default: title = "Mods"; subtitle = "LiquidGboard: glass, haptics, Rambler and more"; page = null;
         }
 
-        FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(t.bg);
+        final PageRoot root = this.root = new PageRoot(this, t.bg);
 
         // the scrolling column, no wider than MAX_WIDTH on big screens
         final ScrollView scroll = new ScrollView(this);
@@ -127,12 +127,12 @@ public class SettingsActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
-        OwnPage.open(this);
+        OwnPage.open(root);
         if (status != null) status.refresh();   // back from the keyboard picker / settings
     }
 
     @Override protected void onPause() {
-        OwnPage.closed(this);
+        OwnPage.closed(root);
         super.onPause();
     }
 }
