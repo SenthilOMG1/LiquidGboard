@@ -62,6 +62,7 @@ final class GlassBody {
     static void drawUniversalStrip(View v, boolean dark, float dp) {
         Drawable bg = v.getBackground();
         if (Floating.active()) {                           // floating: no glass strip (nor its rim) at the bottom
+            StripHold.forget(v);
             if (bg instanceof BodyDrawable) { ((BodyDrawable) bg).resetBlur(); v.setBackground(null); }
             return;
         }
@@ -70,6 +71,7 @@ final class GlassBody {
             nav = new BodyDrawable(v, dark, dp);
             nav.flat = true;
             v.setBackground(nav);
+            StripHold.keep(v, nav);
         }
         nav.setSlab(new Rect(0, 0, v.getWidth(), v.getHeight()));
     }

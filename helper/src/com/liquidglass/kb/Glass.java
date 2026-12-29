@@ -352,6 +352,7 @@ public final class Glass {
                 if (HonorGlass.available() && nw.getNavigationBarColor() != Color.TRANSPARENT) navBar(root);
                 else if (nf != null && nf.getBackground() != null && !(nf.getBackground() instanceof BodyDrawable)) navBarViews(root);
             }
+            if (!HonorGlass.available()) StripHold.hold(root);
         }
         if (root.getTag(TAG_POPUP_ROOT) == null) {
             try { PureHeader.sync(root); } catch (Throwable t) { L.e("pure header", t); }

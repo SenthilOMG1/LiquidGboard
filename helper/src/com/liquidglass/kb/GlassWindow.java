@@ -241,6 +241,7 @@ final class GlassWindow {
 
     static void removeUniversalBody(View v) {
         Drawable bg = v.getBackground();
+        StripHold.forget(v);
         if (bg instanceof BodyDrawable) {
             ((BodyDrawable) bg).resetBlur();
             v.setBackground(null);
