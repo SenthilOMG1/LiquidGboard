@@ -48,7 +48,8 @@ pressed key that swells under its letter. The Transparency and Frost sliders wor
 apps, so this needs [Shizuku](https://github.com/RikkaApps/Shizuku): install and start it, turn on *Bend the app behind the keys* in
 Glass options and allow LiquidGboard when Shizuku asks. While the keyboard is open, a small helper then takes pictures of the
 app under it. They stay in memory, are never saved or sent, and windows that block screenshots are left out. It rests with the screen
-off and in battery saver. So far it has only been tried on Android 17.
+off and in battery saver. It also notices that a finger touches the app, never where, so the picture can wake up in time. So far it has
+only been tried on Android 17.
 
 ### Pure mode
 Just letters, space and return, off by default (LiquidGboard settings > Pure mode). Your Gboard settings come back when you turn it off.
