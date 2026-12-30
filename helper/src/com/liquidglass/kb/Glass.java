@@ -362,6 +362,7 @@ public final class Glass {
         }
         if (root.getTag(TAG_POPUP_ROOT) == null) {
             try { PureHeader.sync(root); } catch (Throwable t) { L.e("pure header", t); }
+            try { Chips.follow(root); } catch (Throwable t) { L.e("chip follow", t); }
             try { PureFloat.sync(root); } catch (Throwable t) { L.e("pure float", t); }
             try { GlassHeader.holdBackgrounds(); } catch (Throwable t) { L.e("header hold", t); }   // every frame, unthrottled
             try { headerTick(root); } catch (Throwable t) { L.e("header tick", t); }

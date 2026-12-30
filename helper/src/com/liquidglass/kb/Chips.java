@@ -101,6 +101,26 @@ final class Chips {
         if (!r.contains((int) x, (int) y)) hide(true);
     }
 
+    static boolean showing(View root) { return chip != null && host == root; }
+
+    /**
+     * Before every frame: the chip stays in the toolbar row when the keyboard changes its height. Pure mode opens a
+     * folded bar only after the chip is there, which left the chip a whole row too low, over the letters.
+     */
+    static void follow(View root) {
+        if (!showing(root) || !(root.getTag(Glass.TAG_SIG + 1) instanceof Rect)) return;
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) chip.getLayoutParams();
+        float off = rowTop(root, lp.height, root.getResources().getDisplayMetrics().density) - lp.topMargin;
+        if (chip.getTranslationY() != off) chip.setTranslationY(off);
+    }
+
+    /** Where a chip of this height sits in the middle of the toolbar row: top of the glass slab + half the header. */
+    private static int rowTop(View root, int h, float dp) {
+        Object slab = root.getTag(Glass.TAG_SIG + 1);
+        int top = slab instanceof Rect && !((Rect) slab).isEmpty() ? ((Rect) slab).top + (int) (10 * dp) : Math.max(0, root.getHeight() - (int) (300 * dp));
+        return top + Math.max(0, ((int) (48 * dp) - h) / 2);
+    }
+
     static void recolor(View root, boolean dark) {
         if (host == root && chip != null)
             GlassLabels.paintUniversal(chip, GlassLabels.universalColor(dark));
@@ -223,10 +243,7 @@ final class Chips {
         int h = (int) (40 * dp);
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, h,
                 Gravity.TOP | Gravity.CENTER_HORIZONTAL);
-        // float in the middle of the toolbar row (top of the glass slab + half the header)
-        Object slab = host.getTag(0x6c6b0002 + 1);
-        int top = slab instanceof Rect && !((Rect) slab).isEmpty() ? ((Rect) slab).top + (int) (10 * dp) : Math.max(0, host.getHeight() - (int) (300 * dp));
-        lp.topMargin = top + Math.max(0, ((int) (48 * dp) - h) / 2);
+        lp.topMargin = rowTop(host, h, dp);
         v.setLayoutParams(lp);
         v.setElevation(6 * dp);
         v.setOnClickListener(new View.OnClickListener() {

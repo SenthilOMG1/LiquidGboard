@@ -78,7 +78,7 @@ final class PureStrip {
         strip = new WeakReference<>(s);
         Context c = root.getContext();
         boolean bar = PureField.wantsBar(c);
-        offer(c, s, now, bar);
+        offer(root, s, now, bar);
         boolean close = idle && now > openUntil && !bar && !offered;
         String state = "strip " + (idle ? "idle" : "menu") + (bar ? " bar" : offered ? " offer" : " no bar") + (close ? " folded" : " open") + " h=" + s.getHeight();
         if (!state.equals(lastState)) { lastState = state; L.d("pure mode: " + state); }
@@ -98,9 +98,11 @@ final class PureStrip {
 
     /**
      * A saved login or a copied code may open the bar of a box that has none, but only before the first
-     * key is pressed; once open it stays for this box.
+     * key is pressed; once open it stays for this box. Our own chip ({@link Chips}) always gets its row: it comes
+     * from copying something, not from typing, and without the row it would lie over the letters.
      */
-    private static void offer(Context c, View s, long now, boolean bar) {
+    private static void offer(View root, View s, long now, boolean bar) {
+        Context c = root.getContext();
         InputMethodService ims = GlassWindow.ims(c);
         EditorInfo e = ims != null ? ims.getCurrentInputEditorInfo() : null;
         if (e != box) {
@@ -108,7 +110,7 @@ final class PureStrip {
             if (now - touchedAt > TYPING_MS) { offered = false; touchedAt = 0; }     // apps also start the same box again mid-word
         }
         if (bar || PureField.mode(c) == PureField.NEVER) offered = false;
-        else if (!offered && touchedAt == 0) offered = has(s, false);
+        else if (!offered) offered = Chips.showing(root) || touchedAt == 0 && has(s, false);
     }
 
     private static float gap(View s) {
