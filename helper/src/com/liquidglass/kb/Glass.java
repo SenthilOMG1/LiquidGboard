@@ -744,7 +744,7 @@ public final class Glass {
             walk((ViewGroup) root, root, slab, keys, false);
         } finally {
             passPanel = panelShowing;
-            if (!popupPass) { PurePad.sync(keys); PureRow.sync(keys); PureDigits.sync(keys); }
+            if (!popupPass) { PurePad.sync(keys); PureSpare.sync(keys); PureRow.sync(keys); PureDigits.sync(keys); }
             passAi = aiSeen;
             if (popupPass) { panelShowing = mainPanel; aiSeen = mainAi; }
         }
@@ -910,6 +910,7 @@ public final class Glass {
         boolean keyGlass = Prefs.b(c, Prefs.KEY_GLASS);
         if (root.getTag(TAG_POPUP_ROOT) == null) {
             PureHints.hide(keys);
+            LetterLevel.measure(keys);
             measureKeys(keys);
             measureRows(root, keys);
             hintsCheck(keys);

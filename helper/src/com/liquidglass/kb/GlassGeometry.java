@@ -324,7 +324,7 @@ final class GlassGeometry {
     }
 
     /** Visual centre of a key's label in key coordinates: text by baseline + size, icons by bounds. */
-    private static float[] labelCentre(View k) {
+    static float[] labelCentre(View k) {
         if (!(k instanceof ViewGroup)) return null;
         TextView best = null;
         ImageView icon = null;

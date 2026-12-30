@@ -45,10 +45,10 @@ final class NavIcon extends Drawable {
         if (kind == EMOJI) {
             p.setStyle(Paint.Style.STROKE);
             c.drawCircle(0, 0, 9.4f, p);
-            c.drawArc(-4.8f, -4.4f, 4.8f, 5.2f, 25, 130, false, p);
-            p.setStyle(Paint.Style.FILL);
-            c.drawCircle(-3.3f, -2.6f, 1.25f, p);
-            c.drawCircle(3.3f, -2.6f, 1.25f, p);
+            p.setStyle(Paint.Style.FILL);                    // an open smile and round eyes, like the emoji panel's own button
+            c.drawArc(-5.2f, -3.6f, 5.2f, 6.2f, 8, 164, false, p);
+            c.drawCircle(-3.5f, -2.7f, 1.5f, p);
+            c.drawCircle(3.5f, -2.7f, 1.5f, p);
         } else if (kind == GLOBE) {
             p.setStyle(Paint.Style.STROKE);
             c.drawCircle(0, 0, 9.4f, p);

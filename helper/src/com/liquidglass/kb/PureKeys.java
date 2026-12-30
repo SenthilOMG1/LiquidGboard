@@ -35,7 +35,7 @@ final class PureKeys {
     private static int[] wanted(Context c) {
         if (!PurePrefs.on(c) || !Prefs.b(c, Prefs.GLASS_ON) || !GboardEvents.available(c)) return NONE;
         boolean many = Languages.many(c), away = NavKeys.carriesEmoji(c);       // away: Gboard's own emoji key is not in the row
-        if (away || PureFloat.showing()) return many && away ? EMOJI : NONE;
+        if (away || PureFloat.showing()) return many && away && !PureField.address(c) ? EMOJI : NONE;
         return many ? GLOBE_VOICE : VOICE;
     }
 

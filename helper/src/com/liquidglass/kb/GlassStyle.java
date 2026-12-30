@@ -382,7 +382,7 @@ final class GlassStyle {
     private static boolean hintLogged;
 
     /** Ink box of a TextView's first line in key coordinates (layout position, no translation). */
-    private static RectF glyphBox(ViewGroup k, TextView t, Rect tmp) {
+    static RectF glyphBox(ViewGroup k, TextView t, Rect tmp) {
         if (t == null || t.getLayout() == null || t.getText() == null || t.getText().length() == 0) return null;
         android.text.Layout lay = t.getLayout();
         t.getDrawingRect(tmp);
@@ -452,9 +452,10 @@ final class GlassStyle {
                 }
             }
             if (main != null && !pending) {                 // a key that lost its symbol gets its letter back in the middle
-                float drop = hinted ? cap.height() * LETTER_DROP : 0f;
-                if ((hinted || main.getTag(TAG_DROPPED) != null) && Math.abs(main.getTranslationY() - drop) > 0.5f) main.setTranslationY(drop);
-                main.setTag(TAG_DROPPED, hinted ? Boolean.TRUE : null);
+                float drop = hinted ? cap.height() * LETTER_DROP : LetterLevel.of(main);
+                boolean moved = drop != 0f;
+                if ((moved || main.getTag(TAG_DROPPED) != null) && Math.abs(main.getTranslationY() - drop) > 0.5f) main.setTranslationY(drop);
+                main.setTag(TAG_DROPPED, moved ? Boolean.TRUE : null);
             }
         } catch (Throwable t) {
             pending = true;
@@ -479,7 +480,7 @@ final class GlassStyle {
         TextView m = mainText(k);
         CharSequence label = m != null ? m.getText() : null;
         if (!HonorGlass.available() && label != null) label = label.toString();
-        return new Object[]{cap, label, hintsOn, HonorGlass.available() ? null : GlassGeometry.hintInputs(k)};
+        return new Object[]{cap, label, hintsOn, HonorGlass.available() ? null : GlassGeometry.hintInputs(k), LetterLevel.of(m)};
     }
 
     static boolean hintCurrent(View k, RectF cap) {
@@ -488,7 +489,7 @@ final class GlassStyle {
         Object[] a = (Object[]) o;
         TextView m = mainText(k);
         CharSequence label = m != null ? m.getText() : null;
-        return a[0] == cap && a[2].equals(hintsOn) && (HonorGlass.available() ? a[1] == label
+        return a[0] == cap && a[2].equals(hintsOn) && a[4].equals(LetterLevel.of(m)) && (HonorGlass.available() ? a[1] == label
                 : android.text.TextUtils.equals((CharSequence) a[1], label) && a[3] instanceof Long && (Long) a[3] == GlassGeometry.hintInputs(k));
     }
 }

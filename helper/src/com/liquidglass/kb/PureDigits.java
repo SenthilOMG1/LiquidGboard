@@ -19,17 +19,24 @@ final class PureDigits {
             if (now == null) continue;
             Object full = t.getTag(TAG_FULL);
             if (PurePrefs.on(t.getContext())) {
-                if (!marked(now)) continue;
+                String digits = digits(now.toString());
+                if (digits == null) continue;
                 t.setTag(TAG_FULL, now.toString());
-                t.setText(now.subSequence(1, now.length()));
+                t.setText(digits);
             } else if (full instanceof String) {
                 t.setTag(TAG_FULL, null);
-                if (now.toString().equals(((String) full).substring(1))) t.setText((String) full);
+                if (now.toString().equals(digits((String) full))) t.setText((String) full);
             }
         }
     }
 
-    private static boolean marked(CharSequence s) {
-        return s.length() > 2 && (s.charAt(0) == '?' || s.charAt(0) == '\u061f') && Character.isDigit(s.charAt(1));
+    /** The label without its question mark, which Arabic writes after the digits. Null: some other label. */
+    private static String digits(String s) {
+        int n = s.length();
+        if (n < 3) return null;
+        if (mark(s.charAt(0)) && Character.isDigit(s.charAt(1))) return s.substring(1);
+        return mark(s.charAt(n - 1)) && Character.isDigit(s.charAt(n - 2)) ? s.substring(0, n - 1) : null;
     }
+
+    private static boolean mark(char c) { return c == '?' || c == '\u061f'; }
 }

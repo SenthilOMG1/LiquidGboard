@@ -45,6 +45,16 @@ final class PureField {
         return open;
     }
 
+    /** A box for a web or mail address: nobody types emoji there. */
+    static boolean address(Context c) {
+        InputMethodService ims = GlassWindow.ims(c);
+        EditorInfo e = ims != null ? ims.getCurrentInputEditorInfo() : null;
+        if (e == null || (e.inputType & InputType.TYPE_MASK_CLASS) != InputType.TYPE_CLASS_TEXT) return false;
+        int v = e.inputType & InputType.TYPE_MASK_VARIATION;
+        return v == InputType.TYPE_TEXT_VARIATION_URI || v == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+                || v == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS;
+    }
+
     /** A box for writing sentences in, as opposed to looking something up or filling something in. */
     static boolean words(int type, int options) {
         if ((type & InputType.TYPE_MASK_CLASS) != InputType.TYPE_CLASS_TEXT) return false;   // numbers, dates, a terminal's raw keys
