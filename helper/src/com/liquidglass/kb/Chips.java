@@ -38,6 +38,7 @@ final class Chips {
     private static final Pattern DIGITS = Pattern.compile("(?<![\\d.,])(\\d{4,8})(?!\\d)(?![.,]\\d)");
     // a code written in two groups: "123-456", "482 913"
     private static final Pattern GROUPED = Pattern.compile("(?<![\\d+])(\\d{3})[- ](\\d{3})(?![\\d]|[- ]\\d)");
+    private static final float KEY_GAP = 8f;                 // dp from the toolbar row's end to the glass of the first keys
     private static final long FRESH_MS = 120_000, SHOW_MS = 10_000;
 
     private static ClipboardManager cm;
@@ -114,11 +115,20 @@ final class Chips {
         if (chip.getTranslationY() != off) chip.setTranslationY(off);
     }
 
-    /** Where a chip of this height sits in the middle of the toolbar row: top of the glass slab + half the header. */
+    /** Top of a chip of this height in the middle of the room between the glass's upper edge and the first keys. */
     private static int rowTop(View root, int h, float dp) {
         Object slab = root.getTag(Glass.TAG_SIG + 1);
-        int top = slab instanceof Rect && !((Rect) slab).isEmpty() ? ((Rect) slab).top + (int) (10 * dp) : Math.max(0, root.getHeight() - (int) (300 * dp));
-        return top + Math.max(0, ((int) (48 * dp) - h) / 2);
+        int top = slab instanceof Rect && !((Rect) slab).isEmpty() ? ((Rect) slab).top : Math.max(0, root.getHeight() - (int) (310 * dp));
+        View row = GlassHeader.header(root);
+        // folded away, the row lies under the keys: its own place says nothing, its height still does
+        float middle = row != null && row.getHeight() > 0 ? row.getHeight() / 2f : 24 * dp;
+        if (row != null && row.getHeight() > 0 && !PureStrip.folded()) {
+            int[] r = new int[2], p = new int[2];
+            root.getLocationInWindow(r);
+            row.getLocationInWindow(p);
+            if (Math.abs(p[1] - r[1] - top) < row.getHeight() / 2) top = p[1] - r[1];
+        }
+        return Math.round(top + middle + KEY_GAP * dp / 2f - h / 2f);
     }
 
     static void recolor(View root, boolean dark) {
