@@ -35,11 +35,19 @@ final class Shizuku {
 
     boolean alive() { return server.isBinderAlive(); }
 
-    void attach(Context c) throws RemoteException {
+    /** Shizuku announces itself more than once: still the same one? */
+    boolean is(IBinder b) { return server == b; }
+
+    private boolean known;
+
+    /** Only once: Shizuku (13.6) fails with an exception when a process it knows already says so again. */
+    synchronized void attach(Context c) throws RemoteException {
+        if (known) return;
         Bundle b = new Bundle();
         b.putInt("shizuku:attach-api-version", 13);
         b.putString("shizuku:attach-package-name", c.getPackageName());
         call(ATTACH, app, b, null);
+        known = true;
     }
 
     boolean allowed() throws RemoteException { return call(ALLOWED, null, null, null) != 0; }

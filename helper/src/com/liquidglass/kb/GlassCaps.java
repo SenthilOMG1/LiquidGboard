@@ -60,7 +60,10 @@ final class GlassCaps {
 
         boolean isBare() { return cap == null; }
 
-        @Override public void draw(Canvas c) { if (flash != null) flash.draw(c, getBounds()); }
+        @Override public void draw(Canvas c) {
+            RimLight.draw(key, c);
+            if (flash != null) flash.draw(c, getBounds());
+        }
         @Override public boolean isStateful() { return true; }
 
         @Override protected boolean onStateChange(int[] state) {
@@ -218,7 +221,13 @@ final class GlassCaps {
             o.setAlpha(0f);
         }
 
-        float capRadius() { return pill != null ? Math.min(cap.width(), cap.height()) / 2f : round ? cap.height() / 2f : GlassStyle.capRadius(cap, dp); }
+        /** A card in a list: its own corner radius (0: a key's). It is too large to swell under a finger. */
+        float corner;
+
+        float capRadius() {
+            if (corner > 0f) return corner;
+            return pill != null ? Math.min(cap.width(), cap.height()) / 2f : round ? cap.height() / 2f : GlassStyle.capRadius(cap, dp);
+        }
 
         /** Already the glass of this popup, whatever its size. */
         boolean isPanel(View view, boolean dark, float dp) {
@@ -402,6 +411,7 @@ final class GlassCaps {
          * same swell / lift / wobble as the Honor path's Probe.jelly, so both paths feel alike.
          */
         private void animate(final boolean down) {
+            if (corner > 0f) return;
             if (Goo.owns(key)) {           // the finger-tracked spring owns scale: never fight it
                 if (!down) resetPress();   // and nothing of an earlier press animation may stay lit
                 return;

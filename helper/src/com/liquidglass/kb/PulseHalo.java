@@ -33,7 +33,7 @@ final class PulseHalo extends Drawable {
     private final RectF shape = new RectF(), next = new RectF();
     private final ValueAnimator pulse = ValueAnimator.ofFloat(0f, 1f);
     private float phase;
-    private final int[] hostAt = new int[2], chipAt = new int[2];
+    private final int[] hostAt = new int[2], chipAt = new int[2], rowAt = new int[2];
 
     private PulseHalo(View host) {
         this.host = host;
@@ -85,7 +85,7 @@ final class PulseHalo extends Drawable {
         } else if (!halo.pulse.isStarted()) halo.pulse.start();         // its frames redraw the ring (called before every frame: no extra invalidate)
     }
 
-    static PulseHalo showUniversal(PulseHalo current, View sel, int left, int right) {
+    static PulseHalo showUniversal(PulseHalo current, View sel) {
         // Use the window overlay to escape both the scrolling track and the toolbar outline.
         View host = sel.getRootView();
         if (current == null || current.host != host) {
@@ -98,16 +98,6 @@ final class PulseHalo extends Drawable {
         } else if (!current.attached) {                // its pulse stopped it while the keyboard hid: back on
             host.getOverlay().add(current);
             current.attached = true;
-        }
-        // the row's edges hide a chip scrolled out of view, but the ring itself reaches 13 dp past
-        // its chip: clipped at the row, the first / last category's glow was cut flat on the outside
-        int pad = Math.round(REACH * sel.getResources().getDisplayMetrics().density);
-        left -= pad;
-        right += pad;
-        if (current.clipLeft != left || current.clipRight != right) {
-            current.clipLeft = left;
-            current.clipRight = right;
-            current.invalidateSelf();
         }
         current.host.getLocationInWindow(current.hostAt);
         sel.getLocationInWindow(current.chipAt);
@@ -122,9 +112,40 @@ final class PulseHalo extends Drawable {
                     (int) Math.ceil(current.shape.right + reach), (int) Math.ceil(current.shape.bottom + reach));
             current.invalidateSelf();
         }
+        int left = current.clipLeft, right = current.clipRight;
+        current.findRowEnds(sel, REACH * sel.getResources().getDisplayMetrics().density);
+        if (current.clipLeft != left || current.clipRight != right) current.invalidateSelf();
         // breathe like the Honor ring (it stops itself once the keyboard hides; Slider clears it with the panel)
         if (!current.pulse.isStarted() && !Prefs.reducedMotion(sel.getContext())) current.pulse.start();
         return current;
+    }
+
+    /**
+     * What can be seen of the chip's row, left and right in the host's px. The row may run on behind the button beside it, and
+     * there the ring of a chip that is cut off stops with it. Past a chip that is whole there is room for its ring.
+     */
+    private void findRowEnds(View chip, float reach) {
+        clipLeft = Integer.MIN_VALUE / 2;
+        clipRight = Integer.MAX_VALUE / 2;
+        View v = chip;
+        for (int i = 0; i < 4 && v.getParent() instanceof View; i++) {
+            v = (View) v.getParent();
+            v.getLocationInWindow(rowAt);
+            clipLeft = Math.max(clipLeft, rowAt[0] - hostAt[0]);
+            clipRight = Math.min(clipRight, rowAt[0] - hostAt[0] + v.getWidth());
+        }
+        if (shape.left >= clipLeft) clipLeft -= Math.round(reach);
+        if (shape.right <= clipRight) clipRight += Math.round(reach);
+    }
+
+    /** On a low row the glass sheet's edge is nearer than the ring reaches: a finer ring then, not one that runs over it. */
+    private float fine(float dp) {
+        View body = GlassBody.bodyRoot();
+        android.graphics.Rect sheet = body == null ? null : GlassBody.slabRect(body);
+        if (sheet == null || sheet.isEmpty()) return dp;
+        body.getLocationInWindow(rowAt);
+        float room = hostAt[1] + shape.top - rowAt[1] - sheet.top;
+        return room <= 0f ? dp : dp * Math.max(0.5f, Math.min(1f, room / (REACH * dp)));
     }
 
     /** The ring starts at the chip's own glass edge: a circle for an icon, a wide pill for a word (GIF categories). */
@@ -171,7 +192,7 @@ final class PulseHalo extends Drawable {
         if (universal) {
             int saved = c.save();
             c.clipRect(clipLeft, getBounds().top, clipRight, getBounds().bottom);
-            ring.draw(c, shape, phase, dp);
+            ring.draw(c, shape, phase, fine(dp));
             c.restoreToCount(saved);
             return;
         }
@@ -181,7 +202,11 @@ final class PulseHalo extends Drawable {
         k.getLocationInWindow(chipAt);
         chipShape(k, shape);
         shape.offset(chipAt[0] - hostAt[0], chipAt[1] - hostAt[1]);
-        ring.draw(c, shape, phase, dp);
+        findRowEnds(k, REACH * dp);
+        int saved = c.save();
+        c.clipRect(clipLeft, shape.top - REACH * dp, clipRight, shape.bottom + REACH * dp);
+        ring.draw(c, shape, phase, fine(dp));
+        c.restoreToCount(saved);
     }
 
     @Override public void setAlpha(int alpha) {}

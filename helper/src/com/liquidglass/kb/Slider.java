@@ -1,7 +1,6 @@
 package com.liquidglass.kb;
 
 import android.graphics.Rect;
-import android.graphics.Point;
 import android.graphics.RectF;
 import android.view.Choreographer;
 import android.view.View;
@@ -71,9 +70,6 @@ final class Slider {
             View.OnAttachStateChangeListener {
         private final ViewGroup track;
         private final Rect visible = new Rect();
-        private final Rect viewport = new Rect();
-        private final Rect rootBounds = new Rect();
-        private final Point rootOffset = new Point();
         private final IdentityHashMap<View, StockIndicator> indicators = new IdentityHashMap<>();
         private ViewTreeObserver observer;
         private Object visToken;
@@ -167,12 +163,11 @@ final class Slider {
             }
             prune();
             if (selected == null) selected = activated != null ? activated : fallback;
-            if (selected == null || !selected.getGlobalVisibleRect(visible) || !track.getGlobalVisibleRect(viewport)
-                    || !track.getRootView().getGlobalVisibleRect(rootBounds, rootOffset)) {
+            if (selected == null || !selected.getGlobalVisibleRect(visible)) {
                 clearHalo();
                 return;
             }
-            halo = PulseHalo.showUniversal(halo, selected, viewport.left - rootOffset.x, viewport.right - rootOffset.x);
+            halo = PulseHalo.showUniversal(halo, selected);
         }
 
         private static final class StockIndicator {

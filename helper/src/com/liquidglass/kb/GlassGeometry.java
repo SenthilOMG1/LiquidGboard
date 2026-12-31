@@ -5,7 +5,6 @@ import static com.liquidglass.kb.GlassCandidates.isCandidate;
 import static com.liquidglass.kb.GlassLabels.firstText;
 import static com.liquidglass.kb.GlassLabels.mainText;
 import static com.liquidglass.kb.GlassSkin.collectAll;
-import static com.liquidglass.kb.GlassStyle.TAG_HINT;
 import static com.liquidglass.kb.GlassStyle.shiftContent;
 
 import android.graphics.Rect;
@@ -27,12 +26,13 @@ final class GlassGeometry {
         ArrayList<View> all = new ArrayList<>();
         collectAll((ViewGroup) k, all);
         for (View v : all) {
+            LabelFit.forget(v);
             if (!(v instanceof TextView)) continue;
             if (v.getTranslationX() != 0 || v.getTranslationY() != 0) { v.setTranslationX(0); v.setTranslationY(0); }
             if (v.getScaleX() != 1f) { v.setScaleX(1f); v.setScaleY(1f); }
         }
         shiftContent(k, 0f);                      // the header drop goes with the glass
-        k.setTag(TAG_HINT, null);
+        k.setTag(KeyHints.TAG_HINT, null);
     }
 
     /**
@@ -40,8 +40,13 @@ final class GlassGeometry {
      * size: the first and last keys are a little narrower than the others and used to get smaller circles.
      * Only a key too narrow for that circle gets a smaller one (4 dp stay free between neighbours).
      */
-    static float roundSize(float width, float height, float dp) {
+    static float usualRound(float width, float height, float dp) {
         return Math.max(0f, Math.min(height - 10 * dp, width - 4 * dp));
+    }
+
+    /** The same, larger when the row's icons do not fit (a low row), as far as the key goes. */
+    static float roundSize(float width, float height, float dp) {
+        return Math.max(usualRound(width, height, dp), Math.min(HeaderFit.need(), Math.min(height - 5 * dp, width - dp)));
     }
 
     private static android.graphics.Bitmap inkBitmap;
@@ -232,7 +237,7 @@ final class GlassGeometry {
             // key view: the cap grows to hold them, so they read as part of the key, not stray marks
             // Vertically the cap keeps the row's height: a two-label key (comma with the emoji above it,
             // period with its symbol) grew to hold BOTH labels' glyphs and came out taller than its row
-            // neighbours; placeHints moves the secondary label into the cap instead.
+            // neighbours; KeyHints moves the secondary label into the cap instead.
             float capTop = r.top, capBottom = r.bottom;
             includeHints(k, r, dp);
             r.top = capTop;

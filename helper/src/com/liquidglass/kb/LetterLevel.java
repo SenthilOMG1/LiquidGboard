@@ -30,7 +30,7 @@ final class LetterLevel {
         for (View k : keys) {
             TextView t = k instanceof ViewGroup ? GlassLabels.mainText(k) : null;
             if (!hanging(t)) continue;
-            RectF ink = GlassStyle.glyphBox((ViewGroup) k, t, tmp);
+            RectF ink = KeyHints.glyphBox((ViewGroup) k, t, tmp);
             float[] middle = GlassGeometry.labelCentre(k);
             if (ink == null || middle == null) continue;
             off.add(middle[1] - ink.centerY());

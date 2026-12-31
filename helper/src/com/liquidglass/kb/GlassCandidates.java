@@ -45,10 +45,11 @@ final class GlassCandidates {
         float dp = key.getResources().getDisplayMetrics().density;
         float width = Math.max(0, Math.min(key.getWidth() - 8 * dp,
                 Math.max(label.getPaint().measureText(word) + 36 * dp, 64 * dp)));
-        float height = Math.max(0, Math.min(key.getHeight() - 20 * dp, 44 * dp));
         float drop = inHeader(key) ? headerDrop(dp) : 0f;
         float cx = key.getWidth() / 2f, cy = key.getHeight() / 2f + drop;
-        shiftContent(key, drop);
+        float[] box = WordRoom.of(key, label, word, cy, drop, dp);
+        float height = Math.max(0, box[0]);
+        shiftContent(key, box[1]);
         RectF shape = new RectF(cx - width / 2f, cy - height / 2f, cx + width / 2f, cy + height / 2f);
         pill.setPill(shape);
         // like Honor's candidatePill: the pill's box + radius are what the liquid merge reads
@@ -68,10 +69,11 @@ final class GlassCandidates {
         }
         float tw = label.getPaint().measureText(word) + 36 * dp;
         float w = Math.min(k.getWidth() - 8 * dp, Math.max(tw, 64 * dp));
-        float h = Math.max(8 * dp, Math.min(k.getHeight() - 20 * dp, 44 * dp));
         float drop = inHeader(k) ? headerDrop(dp) : 0f;
+        float[] box = WordRoom.of(k, label, word, k.getHeight() / 2f + drop, drop, dp);
+        float h = Math.max(8 * dp, box[0]);
         RectF cap = new RectF((k.getWidth() - w) / 2f, (k.getHeight() - h) / 2f + drop, (k.getWidth() + w) / 2f, (k.getHeight() + h) / 2f + drop);
-        if (drop > 0f) shiftContent(k, drop);
+        if (box[1] != 0f) shiftContent(k, box[1]);
         HonorGlass.apply(k, HonorGlass.Kind.KEY, cap, h / 2f, dark, 0, 0, -1);
         k.setTag(TAG_CAP, cap);
         k.setTag(TAG_CAP_R, h / 2f);

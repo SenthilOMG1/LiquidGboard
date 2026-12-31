@@ -21,24 +21,26 @@ import android.widget.FrameLayout;
  *
  * Gboard builds a new tab row for every tab, in the middle of the glide. So there is one lens per process, in
  * window coordinates, on top of the window; whichever {@link TabBar} is on screen is only its current row.
+ * On large screens the tabs stand below each other: the lens then travels down that column in the same way.
  */
 final class TabLens {
     private TabLens() {}
 
-    private static final float GROW = 8f, MAGNIFY = 0.2f;
-    private static final long MIN_SHOWN = 180, HOLD = 700, REMEMBER = 1500;
+    private static final float GROW = 8f, MAGNIFY = 0.2f, MIN_SHOWN = 0.18f, ARRIVED = 0.25f;
+    private static final long HOLD = 700, REMEMBER = 1500;
 
-    private static final Spring x = new Spring(0, 194.96f, 0.8f);
+    private static final Spring x = new Spring(0, 194.96f, 0.8f), y = new Spring(0, 194.96f, 0.8f);
     private static final Spring zoomX = new Spring(1, 300f, 0.48f), zoomY = new Spring(1, 300f, 0.42f);
     private static final Spring pullX = new Spring(1, 194.96f, 0.3f), pullY = new Spring(1, 194.96f, 0.2f);
     private static final Spring show = new Spring(0, 438.65f, 1f);
 
     private static ViewGroup track;              // the row on screen
-    private static View selected, held;          // held: just opened by the finger, Gboard hasn't switched yet
-    private static long heldAt, downAt, seenAt;
-    private static float y, w, h;                // the item under the lens, window pixels
-    private static boolean touching, dragging, running;
-    private static float lastDragX;
+    private static View selected, held, aimed;   // held: just opened by the finger, Gboard hasn't switched yet
+    private static long heldAt, seenAt;
+    private static float w, h;                   // the item under the lens, window pixels
+    private static float shownFor;               // seconds of animation since the touch: a stalled phone doesn't eat it up
+    private static boolean touching, dragging, running, column;
+    private static float lastDrag;
     private static long lastNs;
 
     private static View lens;
@@ -68,14 +70,19 @@ final class TabLens {
         track.getLocationInWindow(at);
         float cx = at[0] + item.getLeft() + item.getWidth() / 2f - track.getScrollX();
         float cy = at[1] + item.getTop() + item.getHeight() / 2f - track.getScrollY();
-        boolean same = cx == x.to && cy == y && item.getWidth() == w && item.getHeight() == h;
-        y = cy;
+        boolean same = cx == x.to && cy == y.to && item.getWidth() == w && item.getHeight() == h;
         w = item.getWidth();
         h = item.getHeight();
-        if (jump) x.jump(cx);
+        column = TabBar.column(track);
+        jump |= item == aimed && !running;           // the same tab somewhere else: its row was scrolled or laid out anew
+        aimed = item;
+        // along the tabs it glides; across them it stays on its row, wherever that goes
+        if (jump || column) x.jump(cx);
         else x.to = cx;
+        if (jump || !column) y.jump(cy);
+        else y.to = cy;
         if (jump || (!same && !running)) place();
-        if (x.x != x.to || (show.to != 0 && !touching)) start();
+        if (x.x != x.to || y.x != y.to || (show.to != 0 && !touching)) start();
         else if (!running && !(track.getBackground() instanceof Pill)) place();     // new row, lens already there
     }
 
@@ -84,8 +91,9 @@ final class TabLens {
         touching = true;
         dragging = false;
         held = null;
-        downAt = SystemClock.uptimeMillis();
+        shownFor = 0f;
         x.tune(194.96f, 0.8f);
+        y.tune(194.96f, 0.8f);
         aim(item, false);
         float grow = 2f * GROW * track.getResources().getDisplayMetrics().density;
         zoomX.to = (w + grow) / w;
@@ -95,34 +103,36 @@ final class TabLens {
         start();
     }
 
-    /** The finger carries the lens; {@code rowX} in the row's coordinates. */
-    static void drag(float rowX) {
+    /** The finger carries the lens along the tabs; {@code rowX}, {@code rowY} in the row's coordinates. */
+    static void drag(float rowX, float rowY) {
         if (track == null || !touching) return;
         float min = Float.MAX_VALUE, max = -Float.MAX_VALUE;
         for (int i = 0; i < track.getChildCount(); i++) {
             View item = track.getChildAt(i);
             if (item.getVisibility() != View.VISIBLE) continue;
-            float mid = item.getLeft() + item.getWidth() / 2f;
+            float mid = column ? item.getTop() + item.getHeight() / 2f : item.getLeft() + item.getWidth() / 2f;
             min = Math.min(min, mid);
             max = Math.max(max, mid);
         }
         if (max < min) return;
+        float along = column ? rowY : rowX;
+        Spring go = column ? y : x, pull = column ? pullY : pullX, across = column ? pullX : pullY;
         if (!dragging) {
             dragging = true;
-            lastDragX = rowX;
-            x.tune(986.96f, 0.5f);
+            lastDrag = along;
+            go.tune(986.96f, 0.5f);
         }
         track.getLocationInWindow(at);
-        x.to = at[0] + Math.max(min, Math.min(max, rowX));
+        go.to = at[column ? 1 : 0] + Math.max(min, Math.min(max, along));
         // MagicOS' deformation: a small pull along the movement, half of it back across, and a kick of speed
-        float dx = (rowX - lastDragX) / track.getResources().getDisplayMetrics().density;
-        lastDragX = rowX;
-        float pull = 0.05f * dx / (0.05f + Math.abs(dx));
-        if (pull < 0) pull *= 0.6f;
-        pullX.v = Math.max(-6f, Math.min(6f, pullX.v + 0.03f * dx));
-        pullY.v = -pullX.v;
-        pullX.to = 1f + pull;
-        pullY.to = 1f - 0.5f * pull;
+        float d = (along - lastDrag) / track.getResources().getDisplayMetrics().density;
+        lastDrag = along;
+        float much = 0.05f * d / (0.05f + Math.abs(d));
+        if (much < 0) much *= 0.6f;
+        pull.v = Math.max(-6f, Math.min(6f, pull.v + 0.03f * d));
+        across.v = -pull.v;
+        pull.to = 1f + much;
+        across.to = 1f - 0.5f * much;
         start();
     }
 
@@ -132,6 +142,7 @@ final class TabLens {
         touching = dragging = false;
         pullX.to = pullY.to = 1;
         x.tune(194.96f, 0.8f);
+        y.tune(194.96f, 0.8f);
         held = open;
         heldAt = SystemClock.uptimeMillis();
         View to = open != null ? open : selected;
@@ -157,12 +168,15 @@ final class TabLens {
                     || (!track.isShown() && SystemClock.uptimeMillis() - seenAt > 400)) { stop(); return; }
             float dt = lastNs == 0 ? 1f / 120f : Math.min(0.05f, (ns - lastNs) / 1e9f);
             lastNs = ns;
-            // a quick tap still shows the lens for a moment
-            if (!touching && show.to != 0 && SystemClock.uptimeMillis() - downAt >= MIN_SHOWN) {
+            shownFor += dt;
+            // a quick tap still shows the lens for a moment, and until it is there
+            if (!touching && show.to != 0 && shownFor >= MIN_SHOWN
+                    && Math.abs(x.to - x.x) < ARRIVED * w && Math.abs(y.to - y.x) < ARRIVED * h) {
                 zoomX.to = zoomY.to = 1;
                 show.to = 0;
             }
             boolean moving = x.step(dt, 0.3f);
+            moving |= y.step(dt, 0.3f);
             moving |= zoomX.step(dt, 0.001f);
             moving |= zoomY.step(dt, 0.001f);
             moving |= pullX.step(dt, 0.001f);
@@ -184,8 +198,9 @@ final class TabLens {
 
     private static void stop() {
         running = touching = dragging = false;
-        held = null;
+        held = aimed = null;
         x.jump(x.to);
+        y.jump(y.to);
         zoomX.jump(1);
         zoomY.jump(1);
         pullX.jump(1);
@@ -220,24 +235,25 @@ final class TabLens {
         // resting pill: the row's own background, behind the icons. Gboard's own background is never replaced
         Drawable bg = track.getBackground();
         if (bg == null) track.setBackground(bg = new Pill());
-        if (bg instanceof Pill) ((Pill) bg).set(x.x - at[0], y - at[1], w * sx, h * sy,
+        if (bg instanceof Pill) ((Pill) bg).set(x.x - at[0], y.x - at[1], w * sx, h * sy,
                 Glass.dark(track.getContext()), 1f - a);
         for (int i = 0; i < track.getChildCount(); i++) {
             View item = track.getChildAt(i);
             if (item.getWidth() == 0) continue;
-            float d = Math.abs(x.x - at[0] - (item.getLeft() + item.getWidth() / 2f));
-            float s = 1f + MAGNIFY * a * Math.max(0f, 1f - d / (0.9f * item.getWidth()));
+            float d = column ? Math.abs(y.x - at[1] - (item.getTop() + item.getHeight() / 2f)) / item.getHeight()
+                    : Math.abs(x.x - at[0] - (item.getLeft() + item.getWidth() / 2f)) / item.getWidth();
+            float s = 1f + MAGNIFY * a * Math.max(0f, 1f - d / 0.9f);
             if (item.getScaleX() != s) { item.setScaleX(s); item.setScaleY(s); }
         }
         if (track.getParent() instanceof View) {        // drawn glass bends the row itself; Honor's lens does it alone
             View host = (View) track.getParent();
-            LensBend.lens(host, x.x - at[0] + track.getLeft(), y - at[1] + track.getTop(), w * sx / 2f, h * sy / 2f, a);
+            LensBend.lens(host, x.x - at[0] + track.getLeft(), y.x - at[1] + track.getTop(), w * sx / 2f, h * sy / 2f, a);
         }
         if (a == 0f && show.to == 0f) return;
         if (!ensureLens()) return;
         lensHost.getLocationInWindow(at);
         lens.setTranslationX(x.x - at[0] - w / 2f);
-        lens.setTranslationY(y - at[1] - h / 2f);
+        lens.setTranslationY(y.x - at[1] - h / 2f);
         lens.setScaleX(sx);
         lens.setScaleY(sy);
         lens.setAlpha(a);
@@ -275,7 +291,7 @@ final class TabLens {
     /** MagicOS' resting tab: flat, 12% white on dark, 6% black on light. */
     private static final class Pill extends Drawable {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final RectF r = new RectF();
+        private final RectF r = new RectF(), in = new RectF();
 
         void set(float cx, float cy, float w, float h, boolean dark, float alpha) {
             r.set(cx - w / 2f, cy - h / 2f, cx + w / 2f, cy + h / 2f);
@@ -285,7 +301,10 @@ final class TabLens {
         }
 
         @Override public void draw(Canvas c) {
-            if (paint.getAlpha() > 0) c.drawRoundRect(r, r.height() / 2f, r.height() / 2f, paint);
+            // a tab half scrolled out of its row: a shorter pill, not one with a straight end
+            if (paint.getAlpha() == 0 || !in.setIntersect(r, new RectF(getBounds()))) return;
+            float round = Math.min(in.width(), in.height()) / 2f;
+            c.drawRoundRect(in, round, round, paint);
         }
 
         @Override public void setAlpha(int a) {}

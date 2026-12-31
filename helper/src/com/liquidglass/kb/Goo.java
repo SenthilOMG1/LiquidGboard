@@ -121,6 +121,7 @@ final class Goo {
         g.press.velocity += 5f;
         g.setOffsetTarget();
         unclip(key, root);
+        SlabClip.hold(root, key);
         g.light(0);
         g.start();
     }
@@ -850,7 +851,9 @@ final class Goo {
 
     /** Every spring has settled and no key is held: the containers clip as Gboard set them again. */
     private static void reclipIfIdle() {
-        if (!active.isEmpty() || !resting.isEmpty() || unclipped.isEmpty()) return;
+        if (!active.isEmpty() || !resting.isEmpty()) return;
+        SlabClip.release();
+        if (unclipped.isEmpty()) return;
         for (java.util.Map.Entry<ViewGroup, boolean[]> e : unclipped.entrySet()) {
             ViewGroup g = e.getKey();
             if (g == null) continue;

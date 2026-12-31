@@ -116,7 +116,7 @@ final class HonorGlass {
                 // elevation): the blur shape counts from the surface, so shift by them
                 Rect in = surfaceInsets(anyView);
                 if (in != null && (in.left != 0 || in.top != 0)) { shape = new RectF(shape); shape.offset(in.left, in.top); }
-                m.setShapeParamEx(rectShape(shape, radius));
+                m.setShapeParamEx(picker ? rectShape(shape, radius) : sheetOutline(shape, radius));
             }
             boolean on = Prefs.b(c, Prefs.WINDOW_BLUR);
             HnMaterialManager.setWindowLiquidGlassEnable(sc, on, m);
@@ -176,9 +176,18 @@ final class HonorGlass {
      * @param touch -1 none, else EnvironmentLight touch event (0 down, 1 up)
      */
     static boolean apply(View v, Kind kind, RectF rect, float radius, boolean dark, float tx, float ty, int touch) {
+        if (!plainMissing && RimLight.paints(kind, rect, radius)) try {
+            float r = Math.min(radius, Math.min(rect.width(), rect.height()) / 2f), lens = plainLens(rect, r);
+            HnMaterialManager.setHnMaterial(v, build(v, kind, plainShape(rect, r, lens), dark, tx, ty, touch, CURVED * r / lens, true), opt());
+            RimLight.put(v, kind, rect, r, Prefs.i(v.getContext(), Prefs.EDGE) / 100f, dark);
+            return true;
+        } catch (Throwable t) {
+            plainMissing = true;                    // this firmware has no plain corner shape: the curved one for everything
+            L.e("plain corner shape failed on " + v.getClass().getSimpleName(), t);
+        }
         try {
-            HnLiquidGlassMaterial m = build(v, kind, rectShape(rect, radius), dark, tx, ty, touch);
-            HnMaterialManager.setHnMaterial(v, m, opt());
+            HnMaterialManager.setHnMaterial(v, build(v, kind, rectShape(rect, radius), dark, tx, ty, touch, 1f, false), opt());
+            RimLight.clear(v);
             return true;
         } catch (Throwable t) {
             L.e("material failed on " + v.getClass().getSimpleName(), t);
@@ -186,12 +195,42 @@ final class HonorGlass {
         }
     }
 
+    private static boolean plainMissing;
+
+    /** The system measures a lens (how wide and how deep it bends) by the corner's radius, and a curved corner counts this much larger. */
+    private static final float CURVED = 1.6f;
+
+    /**
+     * The radius the quick, plain corner shape is given, so its lens gets the width of the curved one: the larger one, but
+     * never more than the system takes (half the piece). {@link #plainShape} scales the corner itself back to its size.
+     */
+    private static float plainLens(RectF rect, float radius) {
+        return Math.min(radius * CURVED, Math.min(rect.width(), rect.height()) / 2f);
+    }
+
+    private static ShapeParamEx plainShape(RectF rect, float radius, float lens) {
+        ShapeParamEx shape = smooth(new ShapeParamEx(ShapeParamEx.Shape.RRect, lens, rect));
+        if (lens > radius) shape.setScale(radius / lens, radius / lens);
+        return shape;
+    }
+
+    /** For the blur behind the keyboard's sheet: the same corners as the sheet over it. */
+    private static ShapeParamEx sheetOutline(RectF rect, float radius) {
+        if (!plainMissing) try {
+            return smooth(new ShapeParamEx(ShapeParamEx.Shape.RRect, radius, rect));
+        } catch (Throwable t) {
+            plainMissing = true;
+        }
+        return rectShape(rect, radius);
+    }
+
     /** One glass body with an arbitrary outline (a merged liquid drop), in the view's coordinates. */
     static boolean applyShape(View v, Kind kind, android.graphics.Path outline, boolean dark, float tx, float ty, int touch) {
         try {
             ShapeParamEx ps = new ShapeParamEx(ShapeParamEx.Shape.Path, outline);
             try { ps.setEnableAA(true); } catch (Throwable ignored) {}
-            HnMaterialManager.setHnMaterial(v, build(v, kind, ps, dark, tx, ty, touch), opt());
+            HnMaterialManager.setHnMaterial(v, build(v, kind, ps, dark, tx, ty, touch, 1f, false), opt());
+            RimLight.clear(v);                      // the merged drop has the system's light
             return true;
         } catch (Throwable t) {
             L.e("shape material failed", t);
@@ -209,9 +248,12 @@ final class HonorGlass {
     }
 
     static ShapeParamEx rectShape(RectF rect, float radius) {
-        ShapeParamEx shape = rect != null
+        return smooth(rect != null
                 ? new ShapeParamEx(ShapeParamEx.Shape.G2Rect, radius, rect)
-                : new ShapeParamEx(ShapeParamEx.Shape.G2Rect, radius);
+                : new ShapeParamEx(ShapeParamEx.Shape.G2Rect, radius));
+    }
+
+    private static ShapeParamEx smooth(ShapeParamEx shape) {
         try { shape.setEnableAA(true); } catch (Throwable ignored) {}
         try { shape.setHighQualitySdfEnabled(true); } catch (Throwable ignored) {}
         return shape;
@@ -224,7 +266,8 @@ final class HonorGlass {
         return opt;
     }
 
-    private static HnLiquidGlassMaterial build(View v, Kind kind, ShapeParamEx shape, boolean dark, float tx, float ty, int touch) {
+    private static HnLiquidGlassMaterial build(View v, Kind kind, ShapeParamEx shape, boolean dark, float tx, float ty, int touch,
+                                               float deeper, boolean ownLight) {
         {
             Context c = v.getContext();
             float refraction = Prefs.i(c, Prefs.REFRACTION) / 100f;
@@ -347,7 +390,7 @@ final class HonorGlass {
             float boost = kind == Kind.POPUP ? 0f : kind == Kind.BODY || kind == Kind.PANEL ? 0.35f : kind == Kind.HIGHLIGHT || kind == Kind.SELECT || kind == Kind.CHOSEN ? 2.2f : 1f;
             g.setRefraction(Math.min(1f, refraction * boost));
             g.setThickness(thickness);
-            g.setDepth(depth);
+            g.setDepth(depth * deeper);
             g.setDispersion(Math.min(1f, dispersion * boost));
             m.setGlassParamEx(g);
 
@@ -364,15 +407,11 @@ final class HonorGlass {
                 EdgeLightParamEx e = new EdgeLightParamEx((int) aiEdgeAngle, aiEdgeThickness);
                 e.setColor(aiEdgeColor);
                 m.setEdgeLightParamEx(e);
-            } else if (edge > 0.01f) {
-                // Honor's own icon edge light (launcher: thickness 4, maxLinearRatio 1.2, spread 0.65,
-                // #99ffffff): the lit arcs fade out round the shape instead of stopping dead. Ours ran
-                // the colour to full white as the slider rose: the arcs saturated and their ends read as
-                // hard cuts. The slider now mostly widens the light; brightness stays below saturation.
-                float k = edge / 0.7f;
-                int ea = (int) Math.min(dark ? 0xc0 : 0xd8, (dark ? 0x99 : 0xb3) * Math.min(1f, 0.5f + 0.5f * k));
-                EdgeLightParamEx e = new EdgeLightParamEx(235, Math.min(7f, 4f * (0.6f + 0.4f * k)));
-                e.setColor((ea << 24) | 0xffffff);
+            } else if (edge > 0.01f && !ownLight) {
+                // Honor's own icon edge light (launcher: maxLinearRatio 1.2, spread 0.65): the lit arcs
+                // fade out round the shape instead of stopping dead
+                EdgeLightParamEx e = new EdgeLightParamEx(RimLight.ANGLE, RimLight.thickness(edge));
+                e.setColor(RimLight.colour(edge, dark));
                 edgeFalloff(e, 1.2f, 0.65f);
                 m.setEdgeLightParamEx(e);
             }
@@ -411,6 +450,7 @@ final class HonorGlass {
 
     static void clear(View v) {
         try {
+            RimLight.clear(v);
             HnMaterialManager.setHnMaterial(v, (HnMaterial) null, null);
         } catch (Throwable ignored) {
         }

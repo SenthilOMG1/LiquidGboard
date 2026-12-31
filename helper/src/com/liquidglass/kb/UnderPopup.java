@@ -1,6 +1,7 @@
 package com.liquidglass.kb;
 
 import android.graphics.RectF;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ImageView;
@@ -74,10 +75,20 @@ final class UnderPopup {
         if (!leaf || v.getWidth() == 0 || v.getHeight() == 0) return;
         if (v.getTransitionAlpha() == 0f && !covered(v)) return;       // hidden by somebody else: not ours to show again
         v.getLocationOnScreen(at);
-        float w = v.getWidth(), h = v.getHeight();
-        float over = Math.max(0f, Math.min(box.right, at[0] + w) - Math.max(box.left, at[0]))
+        float w = v.getWidth(), h = v.getHeight(), left = at[0], enough = 0.35f;
+        CharSequence word = v instanceof TextView ? ((TextView) v).getText() : null;
+        if (word != null && word.length() > 1) {                       // a word: its letters count, not the wide cell they stand in
+            TextView t = (TextView) v;
+            float own = Math.min(w, t.getPaint().measureText(word, 0, word.length()));
+            int side = Gravity.getAbsoluteGravity(t.getGravity(), t.getLayoutDirection()) & Gravity.HORIZONTAL_GRAVITY_MASK;
+            left += side == Gravity.LEFT ? Math.min(w - own, t.getTotalPaddingLeft())
+                    : side == Gravity.RIGHT ? Math.max(0f, w - own - t.getTotalPaddingRight()) : (w - own) / 2f;
+            w = own;
+            enough = 0.2f;                                             // half a word beside a bubble reads as a mistake
+        }
+        float over = Math.max(0f, Math.min(box.right, left + w) - Math.max(box.left, left))
                 * Math.max(0f, Math.min(box.bottom, at[1] + h) - Math.max(box.top, at[1]));
         // its middle is covered, or a good part of it: a letter merely brushed by the edge stays
-        if (box.contains(at[0] + w / 2f, at[1] + h / 2f) || over > 0.35f * w * h) out.add(new WeakReference<>(v));
+        if (box.contains(left + w / 2f, at[1] + h / 2f) || over > enough * w * h) out.add(new WeakReference<>(v));
     }
 }

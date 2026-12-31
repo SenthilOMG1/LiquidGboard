@@ -67,6 +67,20 @@ final class GlassLabels {
         }
     }
 
+    /** The small symbol beside a letter is softer than the letter; less so for somebody who needs large print. */
+    static int soft(View v, int color, int usual) {
+        return color & 0x00ffffff | Math.round(LargeText.of(v.getContext(), usual, 0xd0)) << 24;
+    }
+
+    /** The quieter tone of a label colour. A solid one: see-through letters show every overlap of a joined font. */
+    static int quiet(View v, int color) {
+        if (color == 0) return 0;
+        float k = LargeText.of(v.getContext(), 0.72f, 0.84f);
+        return Color.argb(Color.alpha(color), quiet(Color.red(color), k), quiet(Color.green(color), k), quiet(Color.blue(color), k));
+    }
+
+    private static int quiet(int c, float k) { return Math.round(c * k + (255 - c) * (1f - k)); }
+
     private static TextView universalMain;
     /** One key: its letter in full strength, the small long-press symbol beside it softer (as with Honor's glass). */
     static void paintUniversalKey(View key, int color) {
@@ -78,10 +92,11 @@ final class GlassLabels {
         if (v instanceof TextView) {
             TextView text = (TextView) v;
             if (color != 0 && universalMain != null && text != universalMain && text.getTextSize() < universalMain.getTextSize() * 0.8f)
-                color = (color & 0x00ffffff) | 0xb0000000;
+                color = soft(text, color, 0xb0);
             ownTextColor(text, TAG_UNIVERSAL_COLOR, color, false);
             Halo.text(text, color != 0);
-            if (text instanceof android.widget.EditText) ownTextColor(text, TAG_HINT_COLOR, color, true);
+            if (text instanceof android.widget.EditText || text.length() == 0 && text.getHint() != null)       // (the word "Search" is a hint)
+                ownTextColor(text, TAG_HINT_COLOR, color, true);
         } else if (v instanceof ImageView) {
             ImageView icon = (ImageView) v;
             Halo.icon(icon, color != 0);
@@ -97,9 +112,10 @@ final class GlassLabels {
             }
         } else if (v instanceof ViewGroup && (color == 0 || !GlassSkin.isCard(v))) {
             // page dots: which one is brighter says which page this is, one colour for all hid that
-            if (color != 0 && v.getClass().getName().endsWith("PageIndicatorView")) return;
+            boolean dots = v.getClass().getName().endsWith("PageIndicatorView");
             ViewGroup group = (ViewGroup) v;
-            for (int i = 0; i < group.getChildCount(); i++) paintUniversal(group.getChildAt(i), color);
+            for (int i = 0; i < group.getChildCount(); i++)
+                if (dots) PanelInk.sign(group.getChildAt(i), color); else paintUniversal(group.getChildAt(i), color);
         }
     }
 
@@ -122,6 +138,7 @@ final class GlassLabels {
             int col = labelColor(root.getContext());
             for (Object k : (ArrayList<?>) o) { paintLabels((View) k, col); ((View) k).setTag(TAG_LBL, col != 0 ? Boolean.TRUE : null); }
             NoticeText.recolor();
+            PanelInk.sync(root);
             FieldColor.paintAll(col);                                   // Translate / search fields follow the labels
             root.invalidate();
         } catch (Throwable t) {
@@ -146,13 +163,13 @@ final class GlassLabels {
     private static void paintLabels0(View v, int colIn) {
         if (v instanceof TextView) {
             TextView t = (TextView) v;
-            int col = colIn != 0 && paintMain != null && t != paintMain ? (colIn & 0x00ffffff) | 0x8c000000 : colIn;
+            int col = colIn != 0 && paintMain != null && t != paintMain ? soft(t, colIn, 0x8c) : colIn;
             Object orig = t.getTag(TAG_ORIG_COLOR);
             int cur = t.getCurrentTextColor();
             if (col != 0) {
                 Object mine = t.getTag(TAG_PAINTED);
                 boolean ours = (mine instanceof Integer && cur == (Integer) mine)                 // last colour we set (mid-glide greys too)
-                        || cur == 0xff000000 || cur == 0xffffffff || cur == 0x8c000000 || cur == 0x8cffffff;
+                        || cur == 0xff000000 || cur == 0xffffffff || cur == soft(t, 0, 0x8c) || cur == soft(t, 0xffffff, 0x8c);
                 if (orig == null ? !ours || cur != col : (cur != col && !ours && cur != (Integer) orig)) {
                     t.setTag(TAG_ORIG_COLOR, cur);
                     t.setTag(TAG_ORIG_LIST, t.getTextColors());

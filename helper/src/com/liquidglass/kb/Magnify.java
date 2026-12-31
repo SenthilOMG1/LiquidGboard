@@ -16,6 +16,9 @@ final class Magnify {
     private static final int TAG = 0x6c6b0097;               // on a key: its label while it is enlarged
     private static final float GROW = 0.17f;
 
+    /** This key's label is enlarged at the moment. */
+    static boolean holds(View key) { return key.getTag(TAG) != null; }
+
     /** {@code strength} 0..1, {@code x} {@code y}: the finger in the key's own px, on the key or beyond it. */
     static void set(View key, float strength, float x, float y) {
         if (HonorGlass.available()) return;
@@ -24,15 +27,13 @@ final class Magnify {
         if (strength < 0.02f) {
             if (label == null) return;
             key.setTag(TAG, null);
-            label.setScaleX(1f);
-            label.setScaleY(1f);
-            label.resetPivot();
+            LabelFit.rest(label);
             return;
         }
         if (label == null) {
             label = GlassLabels.mainText(key);
             if (label == null) label = icon(key);
-            if (label == null || label == key || label.getScaleX() != 1f) return;      // scaled by somebody else: not ours
+            if (label == null || label == key || label.getScaleX() != LabelFit.size(label)) return;      // scaled by somebody else: not ours
             key.setTag(TAG, label);
         }
         // measured from the middle of the glass and never far from it: at its edge the letter was pushed out of the glass
@@ -40,11 +41,7 @@ final class Magnify {
         RectF cap = c instanceof RectF ? (RectF) c : new RectF(0, 0, key.getWidth(), key.getHeight());
         float px = near(x, cap.centerX(), cap.width()), py = near(y, cap.centerY(), cap.height());
         for (View v = label; v != key && v.getParent() instanceof View; v = (View) v.getParent()) { px -= v.getLeft(); py -= v.getTop(); }
-        label.setPivotX(px);
-        label.setPivotY(py);
-        float s = 1f + GROW * Math.min(1f, strength) * Math.min(1.6f, GlassTune.refraction(key.getContext()));
-        label.setScaleX(s);
-        label.setScaleY(s);
+        LabelFit.grow(label, 1f + GROW * Math.min(1f, strength) * Math.min(1.6f, GlassTune.refraction(key.getContext())), px, py);
     }
 
     private static float near(float finger, float middle, float size) {

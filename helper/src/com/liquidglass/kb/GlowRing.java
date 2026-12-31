@@ -19,23 +19,24 @@ final class GlowRing {
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Shader[] ends = new Shader[LEVELS + 1], bands = new Shader[LEVELS + 1];
     private final float[] reaches = new float[LEVELS + 1];
-    private float radius = Float.NaN;
+    private float radius = Float.NaN, scale;
 
-    /** @param chip the chip's glass shape, @param phase 0..1 of a breath, @param dp the display density */
+    /** @param chip the chip's glass shape, @param phase 0..1 of a breath, @param dp the display density, less for a finer ring */
     void draw(Canvas c, RectF chip, float phase, float dp) {
         float r = Math.min(chip.width(), chip.height()) / 2f;
         if (r <= 0f) return;
-        if (r != radius) {                                               // another chip size: new gradients
+        if (r != radius || Math.abs(dp - scale) > 0.01f) {               // another chip size: new gradients
             java.util.Arrays.fill(ends, null);
             java.util.Arrays.fill(bands, null);
             radius = r;
+            scale = dp;
         }
         int q = Math.max(0, Math.min(LEVELS, Math.round(phase * LEVELS)));
         if (ends[q] == null) make(q, r, dp);
         float reach = reaches[q];
         int half = Math.round(chip.width() / 2f - r);                    // whole pixels: no seam where the parts meet
         int saved = c.save();
-        c.translate(chip.centerX(), chip.centerY());
+        c.translate(half > 0 ? Math.round(chip.centerX()) : chip.centerX(), chip.centerY());
         p.setShader(ends[q]);
         if (half <= 0) {
             c.drawCircle(0f, 0f, reach, p);

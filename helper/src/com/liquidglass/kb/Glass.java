@@ -44,11 +44,6 @@ import static com.liquidglass.kb.GlassSkin.isEffect;
 import static com.liquidglass.kb.GlassSkin.paintsShape;
 import static com.liquidglass.kb.GlassSkin.stripBackgrounds;
 import static com.liquidglass.kb.GlassStyle.TAG_CAP;
-import static com.liquidglass.kb.GlassStyle.TAG_HINT_TRIES;
-import static com.liquidglass.kb.GlassStyle.detectHints;
-import static com.liquidglass.kb.GlassStyle.hintCurrent;
-import static com.liquidglass.kb.GlassStyle.hintsOn;
-import static com.liquidglass.kb.GlassStyle.placeHints;
 import static com.liquidglass.kb.GlassStyle.sampleKey;
 import static com.liquidglass.kb.GlassStyle.styleKey;
 import static com.liquidglass.kb.GlassWindow.TAG_HOLD;
@@ -160,6 +155,7 @@ public final class Glass {
                             root.postDelayed(refreshNav, 300);
                         }
                         if (root.getTag(TAG_POPUP_ROOT) == null) Chips.attach(root);
+                        if (root.getTag(TAG_POPUP_ROOT) == null && ThemeColours.changed(root.getContext())) { generation++; root.setTag(TAG_STALE, Boolean.TRUE); }
                         // the window surface (and with it the window blur layer) is recreated on
                         // every show: force a full glass pass now and twice more as it settles
                         styled.remove(root);
@@ -364,6 +360,7 @@ public final class Glass {
             try { PureHeader.sync(root); } catch (Throwable t) { L.e("pure header", t); }
             try { Chips.follow(root); } catch (Throwable t) { L.e("chip follow", t); }
             try { PureFloat.sync(root); } catch (Throwable t) { L.e("pure float", t); }
+            try { ClipCards.follow(root); } catch (Throwable t) { L.e("clip cards", t); }
             try { GlassHeader.holdBackgrounds(); } catch (Throwable t) { L.e("header hold", t); }   // every frame, unthrottled
             try { headerTick(root); } catch (Throwable t) { L.e("header tick", t); }
             // a floating keyboard is dragged / resized with setX / setY: no layout pass, so the glass
@@ -421,10 +418,12 @@ public final class Glass {
                 if (!cur.equals(kw)) candidatePill(k, lt, cur, dark(c), k.getResources().getDisplayMetrics().density);
             }
             Object kc = k.getTag(TAG_CAP);
-            if (kc instanceof RectF && !hintCurrent(k, (RectF) kc)) placeHints(k, (RectF) kc, k.getResources().getDisplayMetrics().density);
+            if (kc instanceof RectF && !KeyHints.current(k, (RectF) kc)) KeyHints.place(k, (RectF) kc, k.getResources().getDisplayMetrics().density);
+            if (kc instanceof RectF) GlassStyle.followCap(k, (RectF) kc);
             if (honor && (lc != 0 || k.getTag(TAG_LBL) != null)) labelCheck(k, lc);
         }
-        if (!honor) {
+        if (honor) PanelInk.follow(root);
+        else {
             GlassHeader.styleUniversalLabels(root, GlassLabels.universalColor(dark(c)), !GuardPace.labels);
             Chips.recolor(root, dark(c));
         }
@@ -525,6 +524,8 @@ public final class Glass {
                 if (!(v.getWidth() < rootW * 0.7f || isCandidate(v))) continue;
                 Drawable bg = v.getBackground();
                 if (!(bg instanceof Probe) && !(bg instanceof KeyDrawable)) return true;
+            } else if (ClipCards.fresh(v)) {
+                return true;
             } else if (v instanceof ViewGroup) {
                 if (hasFresh((ViewGroup) v, rootW)) return true;
             }
@@ -846,11 +847,6 @@ public final class Glass {
                     body = applyBody(root, panel, r, dark, dp);
                 }
                 root.setTag(TAG_SIG + 1, new Rect(slab));
-                if (root.getTag(TAG_POPUP_ROOT) == null) {
-                    // floating: no clip (it would lag a dragged keyboard by a frame and cut it off)
-                    if (floating) SlabClip.off(root);
-                    else SlabClip.update(root, slab, 28 * dp, dockedAtBottom(root, slab));
-                }
                 if (win && body) { styled.put(root, sig); root.setTag(TAG_RETRY, null); reveal(root); }
                 else {
                     // surface not ready: retry, but one pending retry at a time and at most 8 in a row
@@ -894,8 +890,6 @@ public final class Glass {
             body.setDocked(docked);
             body.setSlab(slab);
             GlassBody.markBody(root, slab);
-            if (floating) SlabClip.off(root);                         // a clip would lag a dragged keyboard
-            else SlabClip.update(root, slab, 26 * dp, docked);
             }
             reveal(root);
         }
@@ -911,12 +905,17 @@ public final class Glass {
         if (root.getTag(TAG_POPUP_ROOT) == null) {
             PureHints.hide(keys);
             LetterLevel.measure(keys);
+            LetterRoom.measure(keys);
             measureKeys(keys);
             measureRows(root, keys);
             hintsCheck(keys);
+            if (keyGlass) HeaderFit.measure(keys, dp);
         }
-        final String ksigBase = (honor ? sig : dark + ":" + keyGlass + ":" + dp) + (hintsOn ? ":hints" : "");
+        final String ksigBase = (honor ? sig : dark + ":" + keyGlass + ":" + dp) + (KeyHints.on ? ":hints" : "");
         if (!honor) GlassHeader.styleUniversalLabels(root, GlassLabels.universalColor(dark));
+        else PanelInk.sync(root);
+        try { TileWords.fit(keys, dp); } catch (Throwable t) { L.e("menu captions", t); }
+        try { ClipCards.follow(root); } catch (Throwable t) { L.e("clip cards", t); }
         if (root.getTag(TAG_POPUP_ROOT) == null) {
             if (honor || springRoot == null || springRoot.get() != root || !keys.equals(root.getTag(TAG_KEYS))) {
                 Goo.setKeys(keys);
@@ -929,6 +928,11 @@ public final class Glass {
             if (lc != 0) { paintLabels(k, lc); k.setTag(TAG_LBL, Boolean.TRUE); }
         }
         root.setTag(TAG_KEYS, keys);
+        if (root.getTag(TAG_POPUP_ROOT) == null && !(honor && FloatHost.idle(root))) {
+            // floating: no clip (it would lag a dragged keyboard by a frame and cut it off)
+            if (floating) SlabClip.off(root);
+            else SlabClip.update((ViewGroup) root, slab, (honor ? 28 : 26) * dp, dockedAtBottom(root, slab));
+        }
         if (!honor) root.setTag(TAG_DONE + 10, layoutSig(root, 0));
     }
 
@@ -939,16 +943,16 @@ public final class Glass {
      * Symbol hints (Gboard's long-press hints) follow Gboard's setting both ways. Judged on letter
      * layouts only: ?123 / emoji layouts never show hints and must not switch them off. Off needs 3
      * letter passes in a row without hints (hint labels can be set a moment after the key appears,
-     * and the corner radius must not flicker 9 <-> 12 dp). hintsOn is part of every key's style
+     * and the corner radius must not flicker 9 <-> 12 dp). KeyHints.on is part of every key's style
      * signature, so a change re-glasses the keys in this same pass.
      */
     private static void hintsCheck(ArrayList<View> keys) {
         if (!letterLayout(keys)) return;
-        if (detectHints(keys)) {
+        if (KeyHints.detect(keys)) {
             hintlessLetterPasses = 0;
-            if (!hintsOn) { hintsOn = true; L.d("symbol hints on: tighter key corners"); }
-        } else if (hintsOn && ++hintlessLetterPasses >= 3) {
-            hintsOn = false;
+            if (!KeyHints.on) { KeyHints.on = true; L.d("symbol hints on: tighter key corners"); }
+        } else if (KeyHints.on && ++hintlessLetterPasses >= 3) {
+            KeyHints.on = false;
             hintlessLetterPasses = 0;
             L.d("symbol hints off: normal key corners");
         }
@@ -1031,7 +1035,7 @@ public final class Glass {
         if (o instanceof ArrayList) for (Object k : (ArrayList<?>) o) {
             if (!(k instanceof View)) continue;
             resetHints((View) k);
-            ((View) k).setTag(TAG_HINT_TRIES, null);
+            ((View) k).setTag(KeyHints.TAG_HINT_TRIES, null);
             if (!honor) {
                 styled.remove((View) k);
                 ROW_CY.remove((View) k);
@@ -1068,6 +1072,7 @@ public final class Glass {
         for (int i = 0; i < g.getChildCount(); i++) {
             View v = g.getChildAt(i);
             if (v.getVisibility() != View.VISIBLE) continue;
+            if (ClipCards.is(v)) { ClipCards.found(root, g); continue; }
             String cls = v.getClass().getName();
             if (DEBUG_TREES) treeSig = treeSig * 31 + cls.hashCode() + v.getId();
             boolean isKey = cls.endsWith("SoftKeyView");

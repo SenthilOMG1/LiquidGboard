@@ -23,7 +23,7 @@ import android.widget.TextView;
  * Pages are chosen by the "section" extra (Gboard's settings list uses "ai"): none = the Mods home.
  */
 public class SettingsActivity extends Activity {
-    static final String VERSION = "1.10";
+    static final String VERSION = "1.11";
 
     private static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
     private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
@@ -33,6 +33,7 @@ public class SettingsActivity extends Activity {
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
+        HonorGlass.forceUniversal = Prefs.b(this, Prefs.UNIVERSAL);     // no keyboard may have opened in this process yet: the wrong look's options showed
         L.init(this);
         final SettingsTheme t = new SettingsTheme(this);
 

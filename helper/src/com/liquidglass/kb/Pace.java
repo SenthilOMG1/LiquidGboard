@@ -3,6 +3,7 @@ package com.liquidglass.kb;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.view.FrameMetrics;
 import android.view.Window;
 
@@ -18,12 +19,16 @@ import java.util.ArrayList;
 final class Pace {
     private static final int FRAMES = 30;                    // between two decisions
     private static final int SLOWEST = 4, LONGEST = 64;
+    /** A keyboard that has just opened is still being built: those frames are late whatever moves in them. */
+    private static final int OPENING_MS = 1200;
 
     private static final ArrayList<Pace> moving = new ArrayList<>();
     private static final Handler ui = new Handler(Looper.getMainLooper());
     private static WeakReference<Window> watched;
     private static int every = 1;
     private static int frames, late, calm, patience = 4;     // calm: decisions in a row without a late frame to speak of
+    private static boolean tried;                            // it was made faster and hasn't been too fast since
+    private static long countFrom;
 
     private int waited;
 
@@ -36,6 +41,7 @@ final class Pace {
         if (w == null || watched != null && watched.get() == w) return;
         unwatch();
         frames = late = 0;
+        countFrom = SystemClock.uptimeMillis() + OPENING_MS;
         try {
             w.addOnFrameMetricsAvailableListener(FRAME, ui);
             watched = new WeakReference<>(w);
@@ -66,7 +72,7 @@ final class Pace {
     }
 
     private static final Window.OnFrameMetricsAvailableListener FRAME = (w, m, dropped) -> {
-        if (m.getMetric(FrameMetrics.FIRST_DRAW_FRAME) != 0) return;
+        if (m.getMetric(FrameMetrics.FIRST_DRAW_FRAME) != 0 || SystemClock.uptimeMillis() < countFrom) return;
         frame(m.getMetric(FrameMetrics.TOTAL_DURATION) > m.getMetric(FrameMetrics.DEADLINE));
     };
 
@@ -77,7 +83,8 @@ final class Pace {
         if (late * 3 >= frames) {
             if (every < SLOWEST) {
                 every++;
-                patience = Math.min(LONGEST, patience * 2);  // it has just been too fast: longer until the next try
+                if (tried) patience = Math.min(LONGEST, patience * 2);  // the last try was one too many: longer until the next
+                tried = false;
                 L.d("pace: " + late + " of " + frames + " frames late, every " + every + ". now");
             }
             calm = 0;
@@ -85,7 +92,7 @@ final class Pace {
             calm = 0;
         } else if (++calm >= patience) {
             calm = 0;
-            if (every > 1) every--;
+            if (every > 1) { every--; tried = true; }
             else patience = Math.max(4, patience / 2);
         }
         frames = late = 0;

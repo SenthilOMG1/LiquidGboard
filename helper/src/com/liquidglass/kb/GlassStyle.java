@@ -11,7 +11,6 @@ import static com.liquidglass.kb.GlassCaps.KeyDrawable;
 import static com.liquidglass.kb.GlassCaps.Probe;
 import static com.liquidglass.kb.GlassGeometry.ROW_CY;
 import static com.liquidglass.kb.GlassGeometry.capRect;
-import static com.liquidglass.kb.GlassGeometry.renderedInk;
 import static com.liquidglass.kb.GlassGeometry.resetHints;
 import static com.liquidglass.kb.GlassGeometry.winTop;
 import static com.liquidglass.kb.GlassHeader.accentKeys;
@@ -174,7 +173,7 @@ final class GlassStyle {
                 cap.refreshCap();
             }
         }
-        if (!hintCurrent(key, bounds)) placeHints(key, bounds, dp);
+        if (!KeyHints.current(key, bounds)) KeyHints.place(key, bounds, dp);
     }
 
     static void styleKey(View k, boolean honor, boolean keyGlass, boolean dark, float dp, String sig) {
@@ -193,7 +192,8 @@ final class GlassStyle {
         // the row band (mapped into this key) is part of the look: a language switch that reuses a key
         // view at the same size but in a new row position re-measures its cap
         String ksig = sig + ":" + k.getWidth() + "x" + k.getHeight() + ":" + honor + (bareHeader ? ":bare" : cand ? ":" + word : "")
-                + (band != null ? ":r" + Math.round(band[0] - winTop(k)) + "/" + Math.round(band[1]) : "");
+                + (band != null ? ":r" + Math.round(band[0] - winTop(k)) + "/" + Math.round(band[1]) : "")
+                + (HeaderFit.need() > 0f && inHeader(k) ? ":o" + Math.round(HeaderFit.need()) : "");
         Drawable background = k.getBackground();
         if (!honorAvailable) {
             // Chip rows keep their transparent wrapper as the inner pills change.
@@ -224,7 +224,7 @@ final class GlassStyle {
             if (!ksig.equals(styled.get(k))) {
                 styled.put(k, ksig);
                 k.setTag(TAG_CAP_INPUTS, null);
-                k.setTag(TAG_HINT, null);
+                k.setTag(KeyHints.TAG_HINT, null);
             }
             reconcileUniversalKey(k, cap, dark);
             cap.refreshTuning();
@@ -287,7 +287,7 @@ final class GlassStyle {
             float radius = Math.min(keyRadiusDp() * dp, cap.height() / 2f);
             HonorGlass.apply(k, isAccentKey(k) ? HonorGlass.Kind.ACCENT : HonorGlass.Kind.KEY, cap, radius, dark, 0, 0, -1);
             k.setTag(TAG_CAP, cap);
-            placeHints(k, cap, dp);
+            KeyHints.place(k, cap, dp);
             k.setTag(TAG_CAP_R, null);
             k.setBackground(new Probe(k, cap, radius));
         } else {
@@ -299,7 +299,7 @@ final class GlassStyle {
             k.setTag(TAG_CAP_INPUTS, GlassGeometry.capInputs(k));
             RectF ucap = capRect(k, dp);
             k.setTag(TAG_CAP, ucap);   // before attaching: the drawable sizes its cap from it; the merge reads it too
-            placeHints(k, ucap, dp);
+            KeyHints.place(k, ucap, dp);
             if (kd.round) {   // round toolbar button: the merge must see the circle, not the rounded-rect box
                 float d = GlassGeometry.roundSize(k.getWidth(), k.getHeight(), dp);
                 k.setTag(TAG_CAP, new RectF((k.getWidth() - d) / 2f, (k.getHeight() - d) / 2f + kd.drop,
@@ -321,6 +321,11 @@ final class GlassStyle {
 
     static float headerDrop(float dp) { return HEADER_DROP_DP * dp; }
 
+    /** Gboard changes the picture in a toolbar button (grid, cross) after the button got its glass: the new one has to drop as well. */
+    static void followCap(View k, RectF cap) {
+        if (k.getTag(TAG_CAP_R) instanceof Float && !isCandidate(k) && inHeader(k)) shiftContent(k, cap.centerY() - k.getHeight() / 2f);
+    }
+
     static void shiftContent(View k, float px) {
         if (!(k instanceof ViewGroup)) return;
         ViewGroup g = (ViewGroup) k;
@@ -337,27 +342,8 @@ final class GlassStyle {
         return Math.min(keyRadiusDp() * dp, cap.height() / 2f);
     }
 
-    /** Symbol hints ("show symbols on keys") are on: caps use a tighter corner so they fit. */
-    static volatile boolean hintsOn;
-
     static float keyRadiusDp() {
-        return hintsOn ? 9f : 12f;
-    }
-
-    static boolean detectHints(ArrayList<View> keys) {
-        int seen = 0;
-        for (View k : keys) {
-            if (!(k instanceof ViewGroup) || isCandidate(k)) continue;
-            int texts = 0;
-            ArrayList<View> all = new ArrayList<>();
-            collectAll((ViewGroup) k, all);
-            for (View v : all)
-                if (v instanceof TextView && v.getVisibility() == View.VISIBLE && !PureHints.hidden(v) && ((TextView) v).getText() != null
-                        && ((TextView) v).getText().length() > 0) texts++;
-            if (texts >= 2) return true;
-            if (++seen > 30) break;
-        }
-        return false;
+        return KeyHints.on ? 9f : 12f;
     }
 
     /** Corner radius stored with a key's cap (pills, circles), else the normal key radius. */
@@ -366,130 +352,5 @@ final class GlassStyle {
     static float capRadius(View k, RectF r, float dp) {
         Object t = k != null ? k.getTag(TAG_CAP_R) : null;
         return t instanceof Float ? (Float) t : capRadius(r, dp);
-    }
-
-    /**
-     * Long-press symbol hints ("show symbols on keys"): Gboard draws them in the corner of the whole
-     * key view, outside our inset glass cap (stray marks between keys). Move each one to the top
-     * centre of its own cap, above the letter, like the original keyboard. Translation only: positions are recomputed from the untranslated
-     * layout every time the key is styled.
-     */
-    static final int TAG_HINT = 0x6c6b001b;
-    private static final int TAG_DROPPED = 0x6c6b0086;       // on a letter this code moved down
-    /** Share of the cap's height: where the symbol's middle sits, how far the letter moves down for it. */
-    private static final float HINT_AT = 0.18f, LETTER_DROP = 0.11f;
-
-    private static boolean hintLogged;
-
-    /** Ink box of a TextView's first line in key coordinates (layout position, no translation). */
-    static RectF glyphBox(ViewGroup k, TextView t, Rect tmp) {
-        if (t == null || t.getLayout() == null || t.getText() == null || t.getText().length() == 0) return null;
-        android.text.Layout lay = t.getLayout();
-        t.getDrawingRect(tmp);
-        k.offsetDescendantRectToMyCoords(t, tmp);
-        float ox = tmp.left + t.getTotalPaddingLeft() + lay.getLineLeft(0) - t.getScrollX();
-        float base = tmp.top + t.getTotalPaddingTop() + lay.getLineBaseline(0) - t.getScrollY();
-        CharSequence s = t.getText();
-        int end = lay.getLineEnd(0);
-        Rect ink = new Rect();
-        t.getPaint().getTextBounds(s.toString(), 0, Math.max(1, Math.min(end, s.length())), ink);   // real glyph ink
-        return new RectF(ox + ink.left, base + ink.top, ox + ink.right, base + ink.bottom);
-    }
-
-    static void placeHints(View k, RectF cap, float dp) {
-        if (!(k instanceof ViewGroup) || cap == null) return;
-        boolean pending = false;
-        try {
-            PureHints.hide(k, PurePrefs.on(k.getContext()));
-            TextView main = mainText(k);
-            ArrayList<View> all = new ArrayList<>();
-            collectAll((ViewGroup) k, all);
-            Rect vr = new Rect();
-            boolean hinted = false;
-            float e = 2f * dp;                           // margin inside the glass edge
-            float gap = 1f * dp;                         // clear space around the letter
-            RectF letter = null;
-            for (View v : all) {
-                if (!(v instanceof TextView) || v == main || v.getVisibility() != View.VISIBLE || v.getWidth() == 0 || PureHints.hidden(v)) continue;
-                TextView t = (TextView) v;
-                if (t.getText() == null || t.getText().length() == 0) continue;
-                if (t.getLayout() == null) { pending = true; continue; }        // not laid out yet: the guard retries
-                RectF ink = glyphBox((ViewGroup) k, t, vr);                    // Gboard's own placement, untranslated
-                if (ink == null) continue;
-                if (letter == null && main != null) {
-                    letter = renderedInk((ViewGroup) k, main);                  // the letter as actually drawn
-                    if (letter == null) { pending = true; break; }
-                    letter.inset(-gap, -gap);
-                }
-                // a phone pad's "ABC" next to its 2: Gboard's place beside the digit is already right
-                if (letter != null && ink.left >= letter.right - 2 * gap && ink.centerY() > letter.top && ink.centerY() < letter.bottom
-                        && main.getText() != null && main.getText().length() == 1 && Character.isDigit(main.getText().charAt(0))) {
-                    if (t.getTranslationX() != 0f || t.getTranslationY() != 0f) { t.setTranslationX(0f); t.setTranslationY(0f); }
-                    if (t.getScaleX() != 1f) { t.setScaleX(1f); t.setScaleY(1f); }
-                    continue;
-                }
-                // Gboard's own look: the symbol centred at the top of the key, the letter a little under the
-                // middle. Placed by text size and baseline, not by ink: "_" stays low and "'" high, as typed.
-                float mid = letter != null ? letter.centerX() : cap.centerX();
-                float size = t.getTextSize();
-                float baseline = vr.top + t.getTotalPaddingTop() + t.getLayout().getLineBaseline(0) - t.getScrollY();
-                float hintMid = baseline - size * 0.36f;                    // middle of a capital's height
-                float want = cap.top + cap.height() * HINT_AT;
-                float scale = Math.max(0.55f, Math.min(0.75f, (want - cap.top - e) / (size * 0.42f)));   // short keys: smaller, inside the glass
-                boolean found = letter == null || want + size * 0.42f * scale <= letter.top + cap.height() * LETTER_DROP;
-                float bestDx = mid - (ink.left + ink.right) / 2f, bestDy = want - hintMid;
-                hinted = true;
-                t.setPivotX((ink.left + ink.right) / 2f - vr.left);
-                t.setPivotY(hintMid - vr.top);
-                if (Math.abs(t.getScaleX() - scale) > 0.01f) { t.setScaleX(scale); t.setScaleY(scale); }
-                if (Math.abs(t.getTranslationX() - bestDx) > 0.5f) t.setTranslationX(bestDx);
-                if (Math.abs(t.getTranslationY() - bestDy) > 0.5f) t.setTranslationY(bestDy);
-                if (!hintLogged) {
-                    hintLogged = true;
-                    CharSequence hs = t.getText();          // a layout symbol ("@", "1"); anything longer is not logged
-                    L.d("hint '" + (hs != null && Character.codePointCount(hs, 0, hs.length()) == 1 ? hs : "?") + "' ink=" + ink.toShortString() + " letter=" + (letter != null ? letter.toShortString() : "-")
-                            + " -> dx=" + bestDx + " dy=" + bestDy + " scale=" + scale + (found ? "" : " (no fit)"));
-                }
-            }
-            if (main != null && !pending) {                 // a key that lost its symbol gets its letter back in the middle
-                float drop = hinted ? cap.height() * LETTER_DROP : LetterLevel.of(main);
-                boolean moved = drop != 0f;
-                if ((moved || main.getTag(TAG_DROPPED) != null) && Math.abs(main.getTranslationY() - drop) > 0.5f) main.setTranslationY(drop);
-                main.setTag(TAG_DROPPED, moved ? Boolean.TRUE : null);
-            }
-        } catch (Throwable t) {
-            pending = true;
-            if (loggedFills.add("hint error")) L.e("hint placement", t);
-        }
-        if (pending) {
-            // not laid out / not drawable yet: retry a few times, then wait for the next real change
-            Object n = k.getTag(TAG_HINT_TRIES);
-            int tries = n instanceof Integer ? (Integer) n : 0;
-            k.setTag(TAG_HINT_TRIES, tries + 1);
-            k.setTag(TAG_HINT, tries + 1 >= 6 ? hintSig(k, cap) : null);
-        } else {
-            k.setTag(TAG_HINT_TRIES, null);
-            k.setTag(TAG_HINT, hintSig(k, cap));
-        }
-    }
-
-    static final int TAG_HINT_TRIES = 0x6c6b001d;
-
-    /** Placement key (no allocation to compare): this cap, this letter text object, this corner mode. */
-    private static Object[] hintSig(View k, RectF cap) {
-        TextView m = mainText(k);
-        CharSequence label = m != null ? m.getText() : null;
-        if (!HonorGlass.available() && label != null) label = label.toString();
-        return new Object[]{cap, label, hintsOn, HonorGlass.available() ? null : GlassGeometry.hintInputs(k), LetterLevel.of(m)};
-    }
-
-    static boolean hintCurrent(View k, RectF cap) {
-        Object o = k.getTag(TAG_HINT);
-        if (!(o instanceof Object[])) return false;
-        Object[] a = (Object[]) o;
-        TextView m = mainText(k);
-        CharSequence label = m != null ? m.getText() : null;
-        return a[0] == cap && a[2].equals(hintsOn) && a[4].equals(LetterLevel.of(m)) && (HonorGlass.available() ? a[1] == label
-                : android.text.TextUtils.equals((CharSequence) a[1], label) && a[3] instanceof Long && (Long) a[3] == GlassGeometry.hintInputs(k));
     }
 }

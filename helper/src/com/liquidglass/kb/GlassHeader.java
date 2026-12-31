@@ -217,7 +217,10 @@ final class GlassHeader {
             GlassLabels.paintUniversal(v, color);
             return;
         }
-        if (!(v instanceof ViewGroup)) return;
+        if (!(v instanceof ViewGroup)) {
+            PanelInk.sign(v, color);
+            return;
+        }
         ViewGroup group = (ViewGroup) v;
         for (int i = 0; i < group.getChildCount(); i++) styleUniversalLabels(group.getChildAt(i), color, changed);
     }
@@ -538,6 +541,7 @@ final class GlassHeader {
                 }
                 RectF fr = new RectF(2 * dp, 3 * dp, v.getWidth() - 2 * dp, v.getHeight() - 3 * dp);
                 HonorGlass.apply(v, HonorGlass.Kind.KEY, fr, fr.height() / 2f, dark, 0, 0, -1);
+                RimLight.over(v);
                 // Gboard's blue focus ring (drawn by the field's frame) becomes the AI rainbow
                 if (v.getParent() instanceof View) {
                     View pf = (View) v.getParent();

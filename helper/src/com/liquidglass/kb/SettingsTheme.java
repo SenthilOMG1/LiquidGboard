@@ -37,7 +37,7 @@ final class SettingsTheme {
         stroke = dark ? 0x1fffffff : 0x14000000;
         divider = dark ? 0x14ffffff : 0x0f000000;
         text = dark ? 0xfff1f2f5 : 0xff17191e;
-        sub = dark ? 0xa6f1f2f5 : 0x9917191e;
+        sub = dark ? 0xffa7a8ac : 0xff707175;           // solid: see-through letters show every overlap of a joined font
         control = dark ? 0x1fffffff : 0x0f000000;       // unselected segments, value chips
         track = dark ? 0x4dffffff : 0x40000000;         // switch track, off
         int a = dark ? 0xff9db8ff : 0xff3b66d6;
